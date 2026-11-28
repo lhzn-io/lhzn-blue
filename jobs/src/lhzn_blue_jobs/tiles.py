@@ -239,6 +239,13 @@ class TileStore:
         path = Path(self.root) / rel
         return path.read_bytes() if path.exists() else None
 
+    def delete(self, rel: str) -> None:
+        """Delete one object (a missing one is fine)."""
+        if self._s3:
+            self._s3.delete_object(Bucket=self.bucket, Key=self._key(rel))
+        else:
+            (Path(self.root) / rel).unlink(missing_ok=True)
+
     def runs(self, under: str) -> list[str]:
         """The run folders under `under` (names only)."""
         if self._s3:

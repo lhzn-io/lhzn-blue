@@ -89,6 +89,25 @@ class Archive:
     def name(self, run: datetime) -> str:
         return self._name(run)
 
+    def names(self, months: list[str]) -> list[str]:
+        """The archived paths under each "YYYY/MM" folder that match the pattern."""
+        out: list[str] = []
+        for m in months:
+            if self.dir is not None:
+                d = self.dir / m
+                found = [f"{m}/{p.name}" for p in d.iterdir()] if d.is_dir() else []
+            else:
+                pre = f"{self.prefix}/{m}/" if self.prefix else f"{m}/"
+                found = [b.name[len(self.prefix) + 1:] if self.prefix else b.name for b in self.bucket.list_blobs(prefix=pre)]
+            out.extend(n for n in found if self.pattern.fullmatch(n))
+        return sorted(out)
+
+    def get(self, name: str) -> bytes:
+        """An archived file's bytes."""
+        if self.dir is not None:
+            return (self.dir / name).read_bytes()
+        return self.bucket.blob(f"{self.prefix}/{name}" if self.prefix else name).download_as_bytes()
+
     def put(self, run: datetime, data: bytes) -> bool:
         """Write the run; False if it was already archived (the object exists and is never overwritten)."""
         name = self.name(run)
@@ -201,13 +220,27 @@ def page_file(prev: dict | None, new: dict[str, dict], archived: list[str], end:
     }
 
 
+def field_mesh(g: dict) -> dict:
+    """The map layer's cells from a run's grid (read_points' "grid")."""
+    from .fields import arrow_levels
+    from .hrrr_grid import corners
+
+    lon2, lat2 = np.meshgrid(g["lon"].astype(np.float64), g["lat"].astype(np.float64))
+    r4 = lambda a: np.round(a, 4).ravel().tolist()  # noqa: E731
+    return {
+        "nx": int(lon2.shape[1]), "ny": int(lon2.shape[0]),
+        "corner_lon": r4(corners(lon2)), "corner_lat": r4(corners(lat2)),
+        "centre_lon": r4(lon2), "centre_lat": r4(lat2),
+        "land": (~np.isfinite(g["hs"]).any(axis=0)).astype(int).ravel().tolist(),
+        "arrow_level": arrow_levels(lon2.ravel() / 2, lat2.ravel() / 2).astype(int).tolist(),
+        "version": FIELD_MESH_VERSION,
+    }
+
+
 def field_file(prev: dict | None, runs: dict[str, dict], end: datetime) -> dict | None:
     """The map layer: frames from 24 h back to 72 h ahead, each from the newest run covering its hour; the previous
     file's frames are kept where no newer run covers them. ``runs``: {issue key: read_points output with "grid"}."""
     import base64
-
-    from .fields import arrow_levels
-    from .hrrr_grid import corners
 
     if prev and (prev.get("encoding", {}).get("step") != FIELD_STEP or prev.get("mesh", {}).get("version") != FIELD_MESH_VERSION):
         prev = None
@@ -222,17 +255,8 @@ def field_file(prev: dict | None, runs: dict[str, dict], end: datetime) -> dict 
         if not g:
             continue
         issue = datetime.strptime(key, "%Y-%m-%dT%HZ")
-        lon2, lat2 = np.meshgrid(g["lon"].astype(np.float64), g["lat"].astype(np.float64))
         if mesh is None:
-            r4 = lambda a: np.round(a, 4).ravel().tolist()  # noqa: E731
-            mesh = {
-                "nx": int(lon2.shape[1]), "ny": int(lon2.shape[0]),
-                "corner_lon": r4(corners(lon2)), "corner_lat": r4(corners(lat2)),
-                "centre_lon": r4(lon2), "centre_lat": r4(lat2),
-                "land": (~np.isfinite(g["hs"]).any(axis=0)).astype(int).ravel().tolist(),
-                "arrow_level": arrow_levels(lon2.ravel() / 2, lat2.ravel() / 2).astype(int).tolist(),
-                "version": FIELD_MESH_VERSION,
-            }
+            mesh = field_mesh(g)
         for k, lead in enumerate(runs[key]["steps"]):
             valid = issue + timedelta(hours=lead)
             if not lo <= valid <= hi:

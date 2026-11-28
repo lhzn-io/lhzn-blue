@@ -86,13 +86,14 @@ if [ -n "${TILES_R2_BUCKET:-}" ] && [ -n "${TILES_R2_ENDPOINT:-}" ]; then
     --tasks 1 --max-retries 1 --task-timeout 60m \
     --cpu 1 --memory 4Gi
   # Wind over the shelf (shelf_wind.py): HRRR and GFS every 6 hours, to the same tile store. About 300 MB of byte-range
-  # reads and under a minute of decoding a run; 2 GiB holds one lead at a time.
+  # reads and under a minute of decoding a run; 2 GiB holds one lead at a time. The same job then folds the new NWPS
+  # and NECOFS runs from our archives into the waves' day files (waves_days.py): about 2 minutes per NWPS run.
   gcloud run jobs deploy "lhzn-blue-shelf-wind" \
     --project "$GCP_PROJECT" --region "$GCP_REGION" --image "$IMAGE" \
     --service-account "$JOB_SA" --args "shelf-wind" \
-    --set-env-vars "LHZN_BLUE_OUT=${DATA_STORE},LHZN_BLUE_TILES=r2://${TILES_R2_BUCKET},TILES_R2_ENDPOINT=${TILES_R2_ENDPOINT}" \
+    --set-env-vars "LHZN_BLUE_OUT=${DATA_STORE},LHZN_BLUE_TILES=r2://${TILES_R2_BUCKET},TILES_R2_ENDPOINT=${TILES_R2_ENDPOINT},LHZN_BLUE_NWPS=${NWPS_STORE},LHZN_BLUE_NECOFS_WAVES=${NECOFS_WAVES_STORE}" \
     --set-secrets "${SECRETS},TILES_R2_ACCESS_KEY_ID=lhzn-blue-r2-key-id:latest,TILES_R2_SECRET_ACCESS_KEY=lhzn-blue-r2-secret:latest" \
-    --tasks 1 --max-retries 1 --task-timeout 20m \
+    --tasks 1 --max-retries 1 --task-timeout 30m \
     --cpu 1 --memory 2Gi
 else
   echo "TILES_R2_BUCKET or TILES_R2_ENDPOINT not set: lhzn-blue-shelf and lhzn-blue-shelf-wind not deployed"

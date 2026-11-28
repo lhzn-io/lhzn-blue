@@ -11,6 +11,7 @@ import argparse
 import logging
 import sys
 import os
+from datetime import datetime
 from pathlib import Path
 
 from . import build, merlin, outages, rivers, shore, tides, turbidity, usgs_tidal, waves, weather
@@ -18,7 +19,7 @@ from . import build, merlin, outages, rivers, shore, tides, turbidity, usgs_tida
 
 def _main() -> None:
     parser = argparse.ArgumentParser(prog="lhzn-blue-jobs")
-    parser.add_argument("command", choices=["history", "live", "latest", "fields", "shelf", "shelf-wind", "shelf-days", "shelf-prov", "shelf-obs", "snapshot", "forecast", "forecast-backfill", "gfs-backfill", "hrdps-backfill", "hrrr-history-seed", "hrrr-wind-backfill", "panels", "region-live", "region-daily", "region-wind", "import-verification", "import-archive", "import-waves", "import-weather", "hfradar"])
+    parser.add_argument("command", choices=["history", "live", "latest", "fields", "shelf", "shelf-wind", "waves-days", "shelf-days", "shelf-prov", "shelf-obs", "snapshot", "forecast", "forecast-backfill", "gfs-backfill", "hrdps-backfill", "hrrr-history-seed", "hrrr-wind-backfill", "panels", "region-live", "region-daily", "region-wind", "import-verification", "import-archive", "import-waves", "import-weather", "hfradar"])
     parser.add_argument(
         "--out",
         default=os.environ.get("LHZN_BLUE_OUT", "out"),
@@ -70,6 +71,7 @@ def _main() -> None:
     parser.add_argument("--end", help="forecast-backfill, gfs-backfill, hrdps-backfill: last cycle, UTC; hfradar: last day")
     parser.add_argument("--model", choices=["hrrr", "gfs", "hrdps"], default="hrrr", help="import-verification: the model to score (default hrrr)")
     parser.add_argument("--days", type=int, default=14, help="hrrr-wind-backfill: days back to fill (default 14)")
+    parser.add_argument("--since", help="waves-days: fold in the archived runs from this day on (YYYY-MM-DD; default 9 days back)")
     parser.add_argument("--vintage", help="import-archive: fallback snapshot folder when stations.json names none")
     parser.add_argument("--full", action="store_true", help="live: refetch the whole 45-day window")
     parser.add_argument("-v", "--verbose", action="store_true")
@@ -129,6 +131,15 @@ def _main() -> None:
         from . import shelf_wind  # HRRR and GFS 10 m wind over the shelf, to the tile store
 
         _failed.extend(shelf_wind.publish(store))
+        # The waves' past and future by day, for the Waves maps (waves_days.py), to the same tile store.
+        from . import tiles, waves_days
+
+        _failed.extend(waves_days.publish(tiles.store_for(store.root), args.nwps, args.necofs_waves))
+    elif args.command == "waves-days":
+        from . import tiles, waves_days  # by hand, e.g. a backfill: --since 2026-11-20
+
+        since = datetime.strptime(args.since, "%Y-%m-%d") if args.since else None
+        _failed.extend(waves_days.publish(tiles.store_for(store.root), args.nwps, args.necofs_waves, since=since))
     elif args.command == "shelf-days":
         from . import shelf
 

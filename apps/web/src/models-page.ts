@@ -23,15 +23,13 @@ import maplibregl from "maplibre-gl";
 import type { Feature, FeatureCollection } from "geojson"; // types that come with maplibre-gl
 import { dualCells, pointLevels } from "./dual-cells";
 import { Streamlets, gridMesh, type FlowMesh } from "./streamlets";
+import { BASEMAP_STYLES } from "./basemap";
 
 const DATA = "/data/v1";
 const $ = (id: string) => document.getElementById(id)!;
 const MS_TO_KT = 1.943844;
 const TZ = "America/New_York";
-const STYLES = {
-  dark: "https://tiles.openfreemap.org/styles/dark",
-  light: "https://tiles.openfreemap.org/styles/positron",
-};
+const STYLES = BASEMAP_STYLES;
 type Theme = keyof typeof STYLES;
 const VIEW: [number, number, number, number] = [-74.05, 40.75, -71.75, 41.45];
 const ARROW = { light: "#1c2a48", dark: "#f4f1e8" };

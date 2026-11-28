@@ -34,15 +34,13 @@ import { CURRENTS_RAMP, CURRENTS_RAMP_DARK } from "@lhzn-io/timecharts/currents-
 import "maplibre-gl/dist/maplibre-gl.css";
 import maplibregl from "maplibre-gl";
 import type { Feature, FeatureCollection } from "geojson";
+import { BASEMAP_STYLES } from "./basemap";
 
 const TILES = import.meta.env.DEV ? "/tiles/shelf/v1/" : "https://tiles.lhzn.blue/shelf/v1/";
 const $ = (id: string) => document.getElementById(id)!;
 const MS_TO_KT = 1.943844;
 const TZ = "America/New_York";
-const STYLES = {
-  dark: "https://tiles.openfreemap.org/styles/dark",
-  light: "https://tiles.openfreemap.org/styles/positron",
-};
+const STYLES = BASEMAP_STYLES;
 type Theme = keyof typeof STYLES;
 const ARROW = { light: "#1c2a48", dark: "#f4f1e8" };
 const PLAY_MS = 900;

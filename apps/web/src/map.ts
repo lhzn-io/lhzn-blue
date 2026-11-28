@@ -1,4 +1,4 @@
-/** Locator map: OpenFreeMap basemaps (OpenStreetMap data, no API key) with a bright pin per buoy (round) and
+/** Locator map: coast basemaps (OpenStreetMap data via OpenFreeMap, no API key) with a bright pin per buoy (round) and
  * per shore station (square), dark or light to match the page theme. In the Rivers view it shows each river's
  * watershed down to its mouth on the Sound (faint, dashed) and, within it, the basin above the gauge (what the
  * gauge's flow measures), with a triangle at the gauge; pointing at a river highlights both and fits the map to
@@ -6,6 +6,7 @@
  * MapLibre. */
 import "maplibre-gl/dist/maplibre-gl.css";
 import maplibregl from "maplibre-gl";
+import { BASEMAP_STYLES } from "./basemap";
 
 // partial: weather live, water sensors offline; asof: observed at the timeline cursor's time
 type PinState = "live" | "delayed" | "offline" | "partial" | "asof" | "virtual"; // virtual: a point read from the models, with no readings of its own
@@ -35,10 +36,7 @@ function setBar(el: HTMLElement, v: number | null | undefined): void {
   bar.classList.toggle("down", v < 0);
 }
 
-const STYLES = {
-  dark: "https://tiles.openfreemap.org/styles/dark",
-  light: "https://tiles.openfreemap.org/styles/positron",
-} as const;
+const STYLES = BASEMAP_STYLES;
 type Theme = keyof typeof STYLES;
 
 /** The Sound, the map's home view: the NWS marine zones' extent (ANZ335, ANZ331, ANZ332), to the shore. */

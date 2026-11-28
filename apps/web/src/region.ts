@@ -84,6 +84,8 @@ const wind = (kt: number) => `${windFmt(kt)} ${UL()}`;
 
 let L: Live = { generated_at: "" };
 let H: RiverHist = {};
+/** HRRR's last forecast before each hour at each buoy, the last 30 days (region.py standin): drawn where a buoy is out. */
+let HH: Record<string, Frame> | undefined;
 const tNow = () => AT ?? now(); // the time bar's time (waterway/cursor.ts; null: now)
 type Layer = FieldKind | "none";
 const LINK = new URLSearchParams(location.search);
@@ -406,7 +408,7 @@ function riversHtml(html: string[]): void {
 /** What the buoy views draw with: the page's data, units and colours. */
 function buoyCtx(): BuoyCtx {
   return {
-    buoys: BUOYS.filter((b) => want(b.id)), live: L.buoys, hist: H.buoys, now: now(),
+    buoys: BUOYS.filter((b) => want(b.id)), live: L.buoys, hist: H.buoys, model: HH, now: now(),
     wind: { label: UL(), perKt: perKt(), digits: WIND_UNITS[WU].digits },
     colors: { measured: MEASURED(), second: SECOND(), dim: cssVar("--dim"), asOf: cssVar("--rg-time") },
   };
@@ -772,6 +774,17 @@ async function main(): Promise<void> {
   drawNotice();
   drawStatus();
   renderStations();
+  // The buoys' HRRR stand-in is only drawn under Weather, so it loads after the page and redraws only that view.
+  void fetch(`${DATA}/hrrr-history.json`, { cache: "no-cache" })
+    .then((r) => (r.ok ? (r.json() as Promise<{ buoys?: Record<string, Frame> }>) : null))
+    .then((d) => {
+      HH = d?.buoys;
+      if (HH && theme === "weather") {
+        renderStations();
+        markAsOf(AT);
+      }
+    })
+    .catch(() => undefined);
   void drawMap().then(() => revealLinked()); // again once the map and time bar are in, which move the page
   // Jumps to a station or plot are history entries, and every plot and card has a chain button (links.ts); a row of
   // the status table goes to its station. A linked anchor is revealed once the sections draw.

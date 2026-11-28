@@ -94,7 +94,7 @@ const FILES: Record<string, number> = {
   // The /piscataqua-region/ waterway (jobs: region.py), under its own prefix.
   ...Object.fromEntries(
     ([["live.json", 300], ["history.json", 3600], ["fields/currents.bin", 3600], ["fields/currents-mesh.json", 86400],
-      ["fields/sst.json", 3600], ["fields/sst-90d.bin", 3600], ["fields/hrrr-wind.json", 600]] as const).map(([f, s]) => [`v1/piscataqua-region/${f}`, s]),
+      ["fields/sst.json", 3600], ["fields/sst-90d.bin", 3600], ["fields/hrrr-wind.json", 600], ["hrrr-history.json", 3600]] as const).map(([f, s]) => [`v1/piscataqua-region/${f}`, s]),
   ),
 };
 

@@ -9,9 +9,11 @@ Its stations live in one registry (stations/piscataqua-region.json) and its outp
   Pease airport (asos.live). Each part keeps the previous file's copy when its source fails.
 - region-daily: v1/piscataqua-region/history.json (the rivers' daily record and day-of-year percentiles), then the
   NECOFS surface currents over the box, hourly, and the MUR SST raster with its 90-day history.
-- region-wind, every third hour: the HRRR 10 m wind over the box (no history file).
+- region-wind, every third hour: the HRRR 10 m wind over the box (no history file), then
+  v1/piscataqua-region/hrrr-history.json: HRRR's last forecast before each hour at the UNH buoys, the last 30 days,
+  the stand-in the page draws where a buoy has no reading (``standin``).
 
-About 37 writes a day in all.
+About 45 writes a day in all.
 """
 
 from __future__ import annotations
@@ -413,7 +415,7 @@ def publish_fields(store: Store, end: datetime | None = None) -> list[str]:
 
 
 def publish_wind(store: Store) -> list[str]:
-    """The HRRR 10 m wind over the box (with a margin for the map's wider views); no history file."""
+    """The HRRR 10 m wind over the box (with a margin for the map's wider views), then the buoys' HRRR stand-in."""
     reg = load()
     x0, y0, x1, y1 = reg["waterway"]["bbox"]
     box = (x0 - 0.15, y0 - 0.1, x1 + 0.15, y1 + 0.1)
@@ -422,4 +424,92 @@ def publish_wind(store: Store) -> list[str]:
         hrrr_grid.publish(store, key(reg, "fields/hrrr-wind.json"), box, with_history=False)
     except Exception as exc:
         outages.record(failed, "region hrrr-wind", exc, log)
+    try:
+        standin(store)
+    except Exception as exc:
+        outages.record(failed, "region hrrr-history", exc, log)
     return failed
+
+
+# ---------------------------------------------------------------------------------------------
+# The buoys' HRRR stand-in: the model's last forecast before each hour, for the hours a buoy is out
+
+
+STANDIN_COLUMNS = ["wind_kt", "gust_kt", "dir_deg", "air_f", "pressure_mb", "lead_h"]
+STANDIN_MAX_CYCLES = 360  # cycles read per run, newest missing hours first (150 took 47 s); a first run fills 15 days
+STANDIN_SETTLE_H = 2  # the newest hours are asked for again until their lead-1 cycle has been read
+
+
+def _standin_missing(held: dict[str, pd.DataFrame], hours: pd.DatetimeIndex) -> pd.DatetimeIndex:
+    """The valid hours some buoy lacks, or holds only from a longer lead than 1 h (a later run may find the 1 h one)."""
+    out = set()
+    for frame in held.values():
+        if frame.empty:
+            return hours
+        f = frame.reindex(hours)
+        out.update(hours[f["wind_kt"].isna().to_numpy() | (f["lead_h"].fillna(99) > 1).to_numpy()])
+    return pd.DatetimeIndex(sorted(out))
+
+
+def _standin_fetch(cycles: list[pd.Timestamp], leads: list[int], pts: dict[str, tuple[float, float]]) -> dict[str, pd.DataFrame]:
+    from forcingkit.fetchers.hrrr_points import fetch_points
+
+    from . import forecast, hrrr_history
+
+    if not cycles:
+        return {}
+    rows = fetch_points([c.tz_localize(None) for c in cycles], leads, pts, hrrr_history.FIELDS, max_km=forecast.MAX_KM)
+    if rows.empty:
+        return {}
+    return hrrr_history.frames(hrrr_history._wide_from_rows(rows))
+
+
+def standin(store: Store, end: datetime | None = None, max_cycles: int = STANDIN_MAX_CYCLES) -> list[str]:
+    """Refresh hrrr-history.json: per buoy, HRRR's last forecast before each hour of the last WINDOW_DAYS (lead 1 h, or
+    2 or 3 h where the 1 h cycle is missing), as the Sound's hrrr_history.py keeps for its stations. Each run reads
+    only the cycles for hours not yet held at lead 1, newest first, at most ``max_cycles``; the rest wait for the next
+    run. Returns the buoys written."""
+    from . import hrrr_history
+
+    end = end or now_utc()
+    reg = load()
+    rel = key(reg, "hrrr-history.json")
+    prev = (store.read_json(rel) or {}).get("buoys", {})
+    pts = {b["id"]: (b["lon"], b["lat"]) for b in reg["buoys"]}
+    now = pd.Timestamp(end).floor("h")
+    hours = pd.date_range(now - pd.Timedelta(days=WINDOW_DAYS) + pd.Timedelta(hours=1), now, freq="h")
+    held = {sid: _held(prev.get(sid, {}), STANDIN_COLUMNS).reindex(columns=STANDIN_COLUMNS) for sid in pts}
+    missing = _standin_missing(held, hours)
+    want = sorted(missing, reverse=True)[:max_cycles]
+    # Lead 1 for every hour wanted; then 2 and 3 h for the hours whose 1 h cycle gave nothing.
+    fresh = _standin_fetch([t - pd.Timedelta(hours=1) for t in want], [1], pts)
+    got = set().union(*(set(f.index) for f in fresh.values())) if fresh else set()
+    left = [t for t in want if t not in got and t < now - pd.Timedelta(hours=STANDIN_SETTLE_H)]
+    if left:  # HRRR rarely misses a cycle, so these are few; capped on their own
+        cycles = sorted({t - pd.Timedelta(hours=h) for t in left for h in (2, 3)}, reverse=True)[:max_cycles]
+        for sid, f in _standin_fetch(cycles, [2, 3], pts).items():
+            f = f[f.index.isin(left)]
+            fresh[sid] = f.combine_first(fresh[sid]) if sid in fresh else f
+    out, written = {}, []
+    for sid in pts:
+        new = fresh.get(sid, pd.DataFrame(columns=STANDIN_COLUMNS))
+        old = held[sid]
+        # A held hour is replaced only by a shorter lead.
+        if not old.empty and not new.empty:
+            both = new.index.intersection(old.index)
+            keep_old = both[(old.loc[both, "lead_h"] <= new.loc[both, "lead_h"]).to_numpy()]
+            new = new.drop(index=keep_old)
+        frame = new.combine_first(old) if not old.empty else new
+        frame = frame[frame.index > now - pd.Timedelta(days=WINDOW_DAYS)].reindex(columns=STANDIN_COLUMNS)
+        obj = encode_frame(frame.sort_index(), hrrr_history.DECIMALS)
+        obj["station"] = sid
+        out[sid] = obj
+        if not frame.empty:
+            written.append(sid)
+    log.info("region hrrr-history: %d hours missing, %d cycles read; %s", len(missing), len(want), written)
+    store.write_json(rel, {
+        "schema": SCHEMA, "waterway": reg["waterway"]["id"], "generated_at": iso(end),
+        "source": "NOAA HRRR, read at each buoy through forcingkit; each hour from the most recent cycle before it (lead 1 to 3 h)",
+        "label": "model stand-in", "buoys": out,
+    }, max_age=3600)
+    return written

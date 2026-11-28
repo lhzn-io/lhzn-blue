@@ -24,6 +24,8 @@ export interface BuoyCtx {
   buoys: BuoyMeta[];
   live: Record<string, Frame & { last_obs?: Record<string, unknown> | null }> | undefined;
   hist: Record<string, Frame> | undefined;
+  /** HRRR's last forecast before each hour at each buoy (region.py standin), drawn only where the buoy has no reading. */
+  model?: Record<string, Frame> | undefined;
   now: number;
   wind: { label: string; perKt: number; digits: number };
   colors: { measured: string; second: string; dim: string; asOf: string };
@@ -40,6 +42,18 @@ const VARS: Record<string, { col: string; title: string; unit: (b: BuoyMeta) => 
 const VIEW_VARS: Record<Exclude<BuoyView, "weather">, string[]> = { temp: ["temp"], salinity: ["salinity"], oxygen: ["oxygen"], quality: ["chl", "turb"] };
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+
+/** The stand-in's label, as on the Sound's plots (waterway/forecast.ts HRRR_HIST_LABEL). */
+const MODEL_LABEL = "HRRR, last forecast before each hour";
+const STALE_S = 3 * HOUR; // a buoy reading older than this is not shown as the current one
+const fmtWhen = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/New_York" });
+const COMPASS = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"];
+const compass = (deg: number) => COMPASS[Math.round((((deg % 360) + 360) % 360) / 22.5) % 16];
+
+/** The model's values where the buoy has none: NaN wherever the buoy has a reading. */
+function gapFill(xs: number[], observed: Hourly | null, model: Hourly | null, scale = 1): number[] {
+  return xs.map((t) => (!model || Number.isFinite(observed?.at(t) ?? NaN) ? NaN : model.at(t) * scale));
+}
 
 // ---------- Series ----------
 
@@ -114,9 +128,26 @@ export function buoyCardsHtml(ctx: BuoyCtx, view: BuoyView): string {
     const record = first ? `Record from ${new Date(first).getUTCFullYear()}` : "No longer record";
     let body = "";
     if (view === "weather") {
-      const w = ctx.live?.[b.id]?.last_obs as Record<string, number | null> | undefined;
-      body = `<p class="rg-read">${w?.wind_kt != null ? `<b>Wind ${(w.wind_kt * ctx.wind.perKt).toFixed(ctx.wind.digits)} ${ctx.wind.label}</b>${w.gust_kt != null ? `, gusts ${(w.gust_kt * ctx.wind.perKt).toFixed(ctx.wind.digits)}` : ""}` : "No recent wind"}${w?.air_f != null ? `; air ${w.air_f.toFixed(1)} °F` : ""}${w?.pressure_mb != null ? `; ${w.pressure_mb.toFixed(1)} mbar` : ""}. Direction not shown: UNH flags it suspect.</p>` +
-        fig(`${b.id}-wind`, "Wind", `${ctx.wind.label}, the last 30 days: hourly, with each day's peak gust`, `Wind at the ${b.name}`) +
+      const w = ctx.live?.[b.id]?.last_obs as (Record<string, number | null> & { time?: string }) | undefined;
+      const wt = w?.time ? Date.parse(w.time) / 1000 : NaN;
+      const k = ctx.wind.perKt, dg = ctx.wind.digits, u = ctx.wind.label;
+      let read: string;
+      if (w && Number.isFinite(wt) && ctx.now - wt <= STALE_S) {
+        read = `${w.wind_kt != null ? `<b>Wind ${(w.wind_kt * k).toFixed(dg)} ${u}</b>${w.gust_kt != null ? `, gusts ${(w.gust_kt * k).toFixed(dg)}` : ""}` : "No recent wind"}${w.air_f != null ? `; air ${w.air_f.toFixed(1)} °F` : ""}${w.pressure_mb != null ? `; ${w.pressure_mb.toFixed(1)} mbar` : ""}. Direction not shown: UNH flags it suspect.`;
+      } else {
+        // The buoy is out: say since when, and give the model's latest hour as a model.
+        const m = ctx.model?.[b.id];
+        const ws = hourly(m, "wind_kt"), t = ws?.lastValid();
+        const since = Number.isFinite(wt) ? `No readings since ${fmtWhen.format(new Date(wt * 1000))}` : "No recent readings";
+        if (ws && t != null && Number.isFinite(ws.at(t))) {
+          const g = hourly(m, "gust_kt")?.at(t) ?? NaN, d = hourly(m, "dir_deg")?.at(t) ?? NaN;
+          read = `${since}. <b>Model: wind ${(ws.at(t) * k).toFixed(dg)} ${u}${Number.isFinite(d) ? ` from the ${compass(d)}` : ""}</b>${Number.isFinite(g) ? `, gusts ${(g * k).toFixed(dg)}` : ""} at ${fmtWhen.format(new Date(t * 1000))} (${MODEL_LABEL}; never a measurement).`;
+        } else {
+          read = `${since}.`;
+        }
+      }
+      body = `<p class="rg-read">${read}</p>` +
+        fig(`${b.id}-wind`, "Wind", `${ctx.wind.label}, the last 30 days: hourly, with each day's peak gust; dashed where the buoy has no reading, the HRRR model's last forecast before each hour`, `Wind at the ${b.name}`) +
         fig(`${b.id}-air`, "Air and water", `${tempUnit()}, the last 30 days`, `Air and water temperature at the ${b.name}`) +
         fig(`${b.id}-pres`, "Pressure", "mbar, the last 30 days", `Pressure at the ${b.name}`);
     } else {
@@ -157,18 +188,24 @@ export function drawBuoyFigures(ctx: BuoyCtx, view: BuoyView): void {
         return Number.isFinite(m) ? m * k : NaN;
       });
       const wfmt = (v: number) => `${v.toFixed(ctx.wind.digits)} ${ctx.wind.label}`;
+      // The model stands in only for hours the buoy has no reading, dashed and fainter, as on the Sound's plots.
+      const m = ctx.model?.[b.id];
+      const dashed = { width: 1, opacity: 0.7, dash: "4 3" };
       const w = el(`${b.id}-wind`);
       if (w) rl(w, { xs, unit: ` ${ctx.wind.label}`, ...marks(ctx), empty: "No wind readings.", lines: [
+        { ys: gapFill(xs, hourly(live, "wind_kt"), hourly(m, "wind_kt"), k), color: ctx.colors.measured, ...dashed, label: MODEL_LABEL, fmt: wfmt },
         { ys: gustDaily, color: ctx.colors.second, dots: true, width: 3, label: "Day's peak gust", fmt: wfmt },
         { ys: at("wind_kt", k), color: ctx.colors.measured, width: 1.4, label: "Wind", fmt: wfmt },
       ] });
       const a = el(`${b.id}-air`);
       if (a) rl(a, { xs, unit: "°F", ...marks(ctx), empty: "No readings.", lines: [
+        { ys: gapFill(xs, hourly(live, "air_f"), hourly(m, "air_f")), color: ctx.colors.second, ...dashed, label: `Air, ${MODEL_LABEL}`, fmt: (v) => `${v.toFixed(1)} °F` },
         { ys: at("air_f"), color: ctx.colors.second, width: 1.2, label: "Air", fmt: (v) => `${v.toFixed(1)} °F` },
         { ys: at("water_f"), color: ctx.colors.measured, width: 1.8, label: "Water", fmt: (v) => `${v.toFixed(1)} °F` },
       ] });
       const p = el(`${b.id}-pres`);
       if (p) rl(p, { xs, unit: "", ...marks(ctx), empty: "No pressure readings.", lines: [
+        { ys: gapFill(xs, hourly(live, "pressure_mb"), hourly(m, "pressure_mb")), color: ctx.colors.measured, ...dashed, label: `Pressure, ${MODEL_LABEL}`, fmt: (v) => `${v.toFixed(1)} mbar` },
         { ys: at("pressure_mb"), color: ctx.colors.measured, width: 1.6, label: "Pressure", fmt: (v) => `${v.toFixed(1)} mbar` },
       ] });
       continue;

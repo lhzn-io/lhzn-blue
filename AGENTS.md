@@ -100,4 +100,5 @@ scripts/deploy-web.sh                                            # build site an
 scripts/setup-gcp.sh && scripts/deploy-jobs.sh && scripts/schedule-jobs.sh
 cd jobs && uv run pytest                                          # job tests
 scripts/release-package.sh timecharts 0.2.0                      # build and pack; --publish for npm (npm login)
+uv run scripts/build-basemap.py                                  # rebuild the coast basemap styles (public/basemap)
 ```

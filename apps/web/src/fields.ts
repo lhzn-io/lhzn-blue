@@ -102,6 +102,16 @@ export interface WindHistory {
   frames: WindField["frames"];
 }
 
+/** One UTC day of NWPS waves (the jobs' waves_days.py, in the tile store): the map file's frames and encoding, on the
+ * same cells (`mesh` is the cells' version), each hour from the newest run that holds it. */
+export interface WaveDay {
+  model: string;
+  day: string;
+  encoding: { step: number; tp_step?: number };
+  mesh: number;
+  frames: WindField["frames"];
+}
+
 /** The last 90 days of a raster, one frame per UTC day (see the jobs' fields.py for the file layout). */
 export interface RasterHistory {
   header: {
@@ -225,6 +235,9 @@ export interface FieldControls {
   point?: () => Promise<PointSources>;
   /** HRRR wind before the main file (Wind & waves): fetched once, when the time bar goes back past the main file. */
   windHistory?: () => Promise<WindHistory>;
+  /** NWPS waves for one UTC day ("YYYY-MM-DD") before the main waves file, from the tile store: fetched when the time
+   * bar goes back past the main file. */
+  waveDay?: (day: string) => Promise<WaveDay>;
   /** HRRR wind for the streamlines over the wave crests: loaded when they are turned on. */
   windField?: () => Promise<WindField | undefined>;
   /** The wave buoys' measurements, for gold rings on the waves layer. */
@@ -826,11 +839,12 @@ function rawSwitch(): string {
 function flowSwitch(): string {
   const pick = (k: FlowMode, label: string, title: string) => `<button type="button" data-flow="${k}" aria-pressed="${flowMode === k}" title="${title}">${label}</button>`;
   const anim = flowMode === "lines"
-    ? `<span class="field-range"><button type="button" data-anim aria-pressed="${flowAnimate}" title="Move the streamlets at the current's own speed">${flowAnimate ? "pause" : "animate"}</button></span>` : "";
+    ? `<span class="field-range"><button type="button" data-anim aria-pressed="${flowAnimate}" title="Move the streamlets at the flow's own speed">${flowAnimate ? "pause" : "animate"}</button></span>` : "";
   return `<span class="field-range" role="group" aria-label="Direction">${pick("lines", "lines", "Streamlines: direction along evenly spaced lines")}${pick("arrows", "arrows", "An arrow at each model element")}</span>${anim}${rawSwitch()}`;
 }
 
 const FLOW_NOTE = " Lines: streamlines through the model's triangles; marks move at the current's speed.";
+const WIND_NOTE = " Lines: streamlines through HRRR's 3 km cells; marks move at the wind's speed.";
 
 function arrowImage(map: maplibregl.Map): void {
   if (map.hasImage("cur-arrow")) return;
@@ -1318,6 +1332,19 @@ function addWind(map: maplibregl.Map, w: WindField): void {
         paintWindLines();
       });
     }
+  }
+  if (!isWaves() && flowMode === "lines") {
+    // Wind: HRRR streamlines traced through its own 3 km cells in place of the arrows, the marks moving at the wind's
+    // speed (one speed-up for every line). Drawn light with a dark rim (dark on the dark theme), as over the waves, so
+    // wind never reads as the currents' dark ink.
+    map.setLayoutProperty("wind-arrows", "visibility", "none");
+    const light = mapTheme() === "light";
+    windLineField = w;
+    windFlow = new Streamlets(map, cellMesh(w.mesh, false).mesh, { floor: 0.5, crossS: 2 });
+    windFlow.setRaw(rawMode);
+    windFlow.setStyle(light ? "#ffffff" : "#0b1424", light ? "#1c2a48" : "#f4f1e8", 0.55);
+    windFlow.setAnimate(flowAnimate);
+    announceFlow();
   }
   if (isWaves() && controls?.measuredWaves) {
     const gold = getComputedStyle(document.documentElement).getPropertyValue("--now").trim() || "#d8a23a";
@@ -2625,6 +2652,7 @@ function frameAt(c: CurrentsField): number {
 export async function setFieldTime(t: number | null): Promise<void> {
   fieldT = t;
   void maybeWindHistory();
+  void maybeWaveDays();
   if (probePoint) refreshPopup();
   if (cellAt && cellCursor == null) renderCell();
   if (data.history) return showHistoryFrame(historyIndex(data.history));
@@ -2712,6 +2740,7 @@ function hrrrInUse(): WindField[] {
   if (data.wind && !isWaves() && isHrrr(data.wind)) out.add(data.wind);
   if (isHrrr(data.comfort?.wind)) out.add(data.comfort!.wind!);
   if (isHrrr(hazard?.wind)) out.add(hazard!.wind!);
+  if (isWaves() && windFlow && isHrrr(windLineField)) out.add(windLineField!); // the wind lines over the crests
   if ((probePoint || cellAt) && isHrrr(pointSrc?.wind)) out.add(pointSrc!.wind!);
   return [...out];
 }
@@ -2754,7 +2783,7 @@ async function maybeWindHistory(): Promise<void> {
     windHistFrames = h.frames;
     windHist = "done";
     note.close();
-    for (const w of [data.wind, data.comfort?.wind, hazard?.wind, pointSrc?.wind]) mergeWindHistory(w);
+    for (const w of [data.wind, data.comfort?.wind, hazard?.wind, pointSrc?.wind, windLineField]) mergeWindHistory(w);
     await refreshWindFrames();
   } catch (err) {
     console.warn(err);
@@ -2762,6 +2791,62 @@ async function maybeWindHistory(): Promise<void> {
     windHistFailedAt = Date.now();
     note.close("HRRR history unavailable", 4000);
   }
+}
+
+/* Waves before the main file: one day file per UTC day, fetched when the time bar goes back past the main file's
+ * first hour, and merged into whichever waves field is drawn (the near file is replaced by the whole one). */
+const waveDays = new Map<string, WindField["frames"] | "loading" | "failed">();
+const waveDaysMerged = new WeakMap<WindField, Set<string>>();
+
+function mergeWaveDays(w: WindField): boolean {
+  const done = waveDaysMerged.get(w) ?? new Set<string>();
+  waveDaysMerged.set(w, done);
+  const have = new Set(w.frames.map((f) => f.valid_time));
+  let added = false;
+  for (const [day, frames] of waveDays) {
+    if (typeof frames === "string" || done.has(day)) continue;
+    done.add(day);
+    const add = frames.filter((f) => !have.has(f.valid_time));
+    if (add.length) {
+      w.frames.push(...add);
+      added = true;
+    }
+  }
+  if (added) {
+    w.frames.sort((a, b) => Date.parse(a.valid_time) - Date.parse(b.valid_time));
+    frameTimes.delete(w);
+  }
+  return added;
+}
+
+async function maybeWaveDays(): Promise<void> {
+  const w = data.wind;
+  const load = controls?.waveDay;
+  if (!isWaves() || !w || !load || fieldT == null) return;
+  if (mergeWaveDays(w)) void refreshWindFrames();
+  if (!w.frames.length || fieldT >= Date.parse(w.frames[0].valid_time) / 1000) return;
+  // The day of the time bar, and its neighbour when the hour sits at a day's edge.
+  const days = [...new Set([fieldT - 3600, fieldT, fieldT + 3600].map((t) => new Date(t * 1000).toISOString().slice(0, 10)))];
+  const want = days.filter((d) => !waveDays.has(d));
+  if (!want.length) return;
+  for (const d of want) waveDays.set(d, "loading");
+  const note = mapToast("Fetching past waves…");
+  let got = 0;
+  for (const d of want) {
+    try {
+      const doc = await load(d);
+      const same = doc.encoding?.step === w.encoding.step && (w.mesh.version == null || doc.mesh === w.mesh.version);
+      if (!same) throw new Error(`waves day ${d}: another grid or encoding than the waves file`);
+      waveDays.set(d, doc.frames);
+      got++;
+    } catch (err) {
+      console.warn(err);
+      waveDays.set(d, "failed");
+    }
+  }
+  if (got) note.close();
+  else note.close("No past waves for this day", 4000);
+  if (data.wind && mergeWaveDays(data.wind)) await refreshWindFrames();
 }
 
 /** Work out the HRRR frames on the map again after a merge, and redraw the key, the field and any open readout. */
@@ -2947,9 +3032,9 @@ function renderPanel(fallback: HTMLElement): void {
     const in3d = c && !cm && !wt && !r && location.pathname.startsWith("/long-island-sound/")
       ? `<a class="field-3d" href="/long-island-sound/currents-3d/" title="The same model in 3D, below the surface">In 3D</a>` : "";
     body = `<div class="field-key"><span class="field-name" title="${meta.title}">${name}</span><span class="field-when">${when}</span>
-      ${active === "sst" && r ? rangeSwitch() : ""}${active === "currents" && c ? flowSwitch() : ""}${isWaves() && w ? flowSwitch() + waveSwitch() : ""}<button type="button" class="field-info" aria-haspopup="dialog" aria-label="About this layer" title="About this layer">i</button>${in3d}</div>
+      ${active === "sst" && r ? rangeSwitch() : ""}${active === "currents" && c ? flowSwitch() : ""}${active === "wind" && w ? flowSwitch() : ""}${isWaves() && w ? flowSwitch() + waveSwitch() : ""}<button type="button" class="field-info" aria-haspopup="dialog" aria-label="About this layer" title="About this layer">i</button>${in3d}</div>
       ${scaleHtml(meta)}${isWaves() && controls?.measuredWaves?.().length ? `<span class="obs-key" title="Measured at the LISICOS wave buoys; click a ring">measured</span>` : ""}
-      <p class="field-note" hidden><b>${meta.title}.</b> ${meta.note}${active === "currents" && flowMode === "lines" ? FLOW_NOTE : ""}${isWaves() ? waveNote() : ""}${span}${run} <span class="field-credit">${credit}</span></p>`;
+      <p class="field-note" hidden><b>${meta.title}.</b> ${meta.note}${active === "currents" && flowMode === "lines" ? FLOW_NOTE : ""}${active === "wind" && flowMode === "lines" ? WIND_NOTE : ""}${isWaves() ? waveNote() : ""}${span}${run} <span class="field-credit">${credit}</span></p>`;
     if (overlay && !wt) {
       const of = watFrame >= 0 ? overlay.frames[watFrame] : null;
       body += `<div class="field-key field-overlay"><span class="field-name" title="${META.wat.title}">+ ${META.wat.short}</span><span class="field-when">${of ? `NWPS ${of.cycle.slice(11, 13)}Z run` : "no model hour"}</span>
@@ -3178,6 +3263,7 @@ export async function showField(kind: FieldKind | null, payload: FieldData, ctl:
   const box = document.getElementById("map");
   if (box) renderPanel(box);
   void maybeWindHistory(); // a layer shown with the time bar already back past the main wind file
+  void maybeWaveDays(); // the same for the waves
   const map = await mapReady();
   if (!clickBound) {
     clickBound = true;

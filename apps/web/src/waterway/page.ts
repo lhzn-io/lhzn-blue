@@ -1139,7 +1139,9 @@ function meterPlace(): { lon: number; lat: number; zoom: number } | null {
  * current-phase file's 15 days, so the strip under the bar spans a spring-neap cycle beside the moon's phases); a day
  * elsewhere. */
 const METER_HOURS_BACK = 14 * 24;
-const hoursBack = () => (VK === "wind" ? WS_BACK / HOUR : meterPlace() || VK === "tides" ? METER_HOURS_BACK : 24);
+// The Waves view reaches back as far as the Wind view: the models' past days (the tile store's day files) stand in for
+// the buoys' often missing wave readings.
+const hoursBack = () => (VK === "wind" || VK === "waves" ? WS_BACK / HOUR : meterPlace() || VK === "tides" ? METER_HOURS_BACK : 24);
 
 /** The Tides view's diagram is the Sound's gauges; a current meter's page shows the map in its place. */
 function syncDiagram(): void {
@@ -1922,7 +1924,7 @@ function linkUrl(plot?: string): string {
   if (fieldPick !== "none" && !EMBED) p.set("layer", fieldPick); // a plot page or an embed has no map
   const ovs = VIEW_LAYERS[VK].overlay ? [overlayWat && "wat", overlayHaz && "dz"].filter(Boolean) : [];
   if (ovs.length && !EMBED) p.set("ov", ovs.join(","));
-  if ((fieldPick === "currents" || fieldPick === "waves") && !EMBED) for (const [k, v] of flowLink) p.set(k, v);
+  if ((fieldPick === "currents" || fieldPick === "waves" || fieldPick === "wind") && !EMBED) for (const [k, v] of flowLink) p.set(k, v);
   const tl = timelineModule?.position();
   if (tl && tl.offset !== 0) p.set("t", tl.scale === "days" ? `${Math.round(tl.offset / 24)}d` : `${tl.offset > 0 ? "+" : ""}${tl.offset}h`);
   if (PLOT_PAGE && PLOT_DEPTH) p.set("depth", PLOT_DEPTH.toLowerCase()); // a plot page's depth tab
@@ -2059,6 +2061,15 @@ function prefetchField(): void {
 }
 
 /** HRRR wind before hrrr-wind.json (14 days back): fetched only when the time bar goes back past the main file. */
+/** One UTC day of NWPS waves from the tile store (the jobs' waves_days.py). */
+const TILES = import.meta.env.DEV ? "/tiles/" : "https://tiles.lhzn.blue/";
+function waveDayData(day: string): Promise<import("../fields").WaveDay> {
+  return fetch(`${TILES}waves/nwps/${day.replace(/-/g, "")}.json`).then((r) => {
+    if (!r.ok) throw new Error(`waves day ${day}: HTTP ${r.status}`);
+    return r.json() as Promise<import("../fields").WaveDay>;
+  });
+}
+
 let windHistoryLoad: Promise<import("../fields").WindHistory> | null = null;
 function windHistoryData(): Promise<import("../fields").WindHistory> {
   windHistoryLoad ??= getJson<import("../fields").WindHistory>(`${DATA}/fields/hrrr-wind-history.json`).catch((err) => {
@@ -2175,6 +2186,7 @@ function fieldControls(): import("../fields").FieldControls {
         }
       : undefined,
     windHistory: VIEW_LAYERS[VK].overlay ? windHistoryData : undefined,
+    waveDay: VIEW_LAYERS[VK].overlay ? waveDayData : undefined,
     // The wave buoys' measurements for the gold rings on the waves layer, and each buoy's Waves plot.
     measuredWaves: () =>
       STATIONS.filter((d) => d.kind === "buoy" && d.waves?.hs).map((d) => ({

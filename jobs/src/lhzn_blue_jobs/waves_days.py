@@ -243,12 +243,17 @@ def publish(ts, nwps_root: str | None, necofs_root: str | None, end: datetime | 
         if not root:
             log.info("waves days: no %s archive given; skipped", model)
             continue
-        if model == "nwps":
-            arch = nwps.Archive(root)
-            runs = _runs(arch, lo, now, _parse_nwps)
-        else:
-            arch = nwps.Archive(root, name=wave_grids.archive_name, pattern=wave_grids.ARCHIVE_NAME)
-            runs = _runs(arch, lo, now, _parse_necofs)
+        try:  # a model whose archive cannot be listed (e.g. no read access) leaves the other to run
+            if model == "nwps":
+                arch = nwps.Archive(root)
+                runs = _runs(arch, lo, now, _parse_nwps)
+            else:
+                arch = nwps.Archive(root, name=wave_grids.archive_name, pattern=wave_grids.ARCHIVE_NAME)
+                runs = _runs(arch, lo, now, _parse_necofs)
+        except Exception as exc:
+            log.warning("waves days: %s archive not listed (%s)", model, exc)
+            failed.append(f"waves days {model} archive")
+            continue
         done = set(index["runs"].get(model, []))
         days = Days(ts, model)
         mesh_version = None

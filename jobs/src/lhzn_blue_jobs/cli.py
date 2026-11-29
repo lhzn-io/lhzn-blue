@@ -134,7 +134,7 @@ def _main() -> None:
         # The waves' past and future by day, for the Waves maps (waves_days.py), to the same tile store.
         from . import tiles, waves_days
 
-        _failed.extend(waves_days.publish(tiles.store_for(store.root), args.nwps, args.necofs_waves))
+        _shore(lambda: _failed.extend(waves_days.publish(tiles.store_for(store.root), args.nwps, args.necofs_waves)), "waves days")
     elif args.command == "waves-days":
         from . import tiles, waves_days  # by hand, e.g. a backfill: --since 2026-11-20
 

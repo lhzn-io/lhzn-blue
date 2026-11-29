@@ -60,6 +60,21 @@ HFRADAR_STORE="${HFRADAR_STORE:-${FORECAST_STORE%/*}/hfradar-usegc}"  # the Soun
 HFRADAR_PREFIX="${HFRADAR_STORE#gs://$SNAP_BUCKET}"; HFRADAR_PREFIX="${HFRADAR_PREFIX#/}"
 gcloud storage buckets add-iam-policy-binding "gs://$SNAP_BUCKET" "${P[@]}" \
   --member "serviceAccount:$JOB_SA" --role roles/storage.objectCreator >/dev/null
+# Read only, and only the NWPS and NECOFS wave archives: the waves' day files (waves_days.py) are built from them. An
+# IAM condition on the object names and on listing prefixes (it needs uniform bucket-level access); the rest of the
+# bucket stays create-only for the jobs.
+NECOFS_WAVES_STORE="${NECOFS_WAVES_STORE:-${FORECAST_STORE%/*}/necofs-waves}"
+NEC_PREFIX="${NECOFS_WAVES_STORE#gs://$SNAP_BUCKET}"; NEC_PREFIX="${NEC_PREFIX#/}"
+WAVES_COND="$(mktemp)"
+O="projects/_/buckets/$SNAP_BUCKET/objects/"
+LP='api.getAttribute("storage.googleapis.com/objectListPrefix", "")'
+cat > "$WAVES_COND" <<JSON
+{"title": "wave-archives-read", "description": "Read the NWPS and NECOFS wave archives only (waves_days.py)",
+ "expression": "(resource.type == \"storage.googleapis.com/Object\" && (resource.name.startsWith(\"$O${NWPS_PREFIX%/}/\") || resource.name.startsWith(\"$O${NEC_PREFIX%/}/\"))) || (resource.type == \"storage.googleapis.com/Bucket\" && (${LP//\"/\\\"}.startsWith(\"${NWPS_PREFIX%/}/\") || ${LP//\"/\\\"}.startsWith(\"${NEC_PREFIX%/}/\")))"}
+JSON
+gcloud storage buckets add-iam-policy-binding "gs://$SNAP_BUCKET" "${P[@]}" \
+  --member "serviceAccount:$JOB_SA" --role roles/storage.objectViewer --condition-from-file "$WAVES_COND" >/dev/null
+rm -f "$WAVES_COND"
 # Copies older than 30 days move to Coldline (read rarely, kept indefinitely). The second prefix covers the
 # notebook's earlier copies, whose object names begin with a slash.
 LIFECYCLE="$(mktemp)"

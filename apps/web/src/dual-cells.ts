@@ -8,6 +8,38 @@
  * one edge midpoint round to the other and back through the node itself.
  */
 export type Ring = [number, number][];
+import type { FlowMesh } from "./streamlets";
+
+/** The same cells as triangles, for tracing lines through a node-centred field: each mesh triangle cut in six by its
+ * centroid and edge midpoints, every piece in the dual cell of the node it touches. `cell` gives that node per piece,
+ * so a line in raw mode follows each node's own value and turns only at the cells' edges. */
+export function dualMesh(lon: ArrayLike<number>, lat: ArrayLike<number>, tri: ArrayLike<number>): { mesh: FlowMesh; cell: Int32Array } {
+  const n = lon.length;
+  const nt = Math.floor(tri.length / 3);
+  const nodes: [number, number][] = Array.from({ length: n }, (_, i) => [lon[i], lat[i]]);
+  const mid = new Map<number, number>();
+  const midOf = (a: number, b: number): number => {
+    const key = a < b ? a * n + b : b * n + a;
+    let k = mid.get(key);
+    if (k == null) {
+      k = nodes.length;
+      nodes.push([(lon[a] + lon[b]) / 2, (lat[a] + lat[b]) / 2]);
+      mid.set(key, k);
+    }
+    return k;
+  };
+  const triangles: [number, number, number][] = [];
+  const cell = new Int32Array(nt * 6);
+  for (let t = 0; t < nt; t++) {
+    const a = tri[3 * t], b = tri[3 * t + 1], c = tri[3 * t + 2];
+    const g = nodes.length;
+    nodes.push([(lon[a] + lon[b] + lon[c]) / 3, (lat[a] + lat[b] + lat[c]) / 3]);
+    const ab = midOf(a, b), bc = midOf(b, c), ca = midOf(c, a);
+    triangles.push([a, ab, g], [a, g, ca], [b, bc, g], [b, g, ab], [c, ca, g], [c, g, bc]);
+    cell.set([a, a, b, b, c, c], 6 * t);
+  }
+  return { mesh: { nodes, triangles }, cell };
+}
 
 export function dualCells(lon: ArrayLike<number>, lat: ArrayLike<number>, tri: ArrayLike<number>): Ring[] {
   const n = lon.length;

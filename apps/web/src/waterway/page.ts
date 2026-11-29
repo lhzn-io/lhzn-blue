@@ -1905,13 +1905,16 @@ let pendingOffset: { hours: number; scale: "hours" | "days" } | null = (() => {
 })();
 
 /** How the currents and waves layers draw, as fields.ts last announced it (lhzn-flow): "flow=arrows" or "anim=0",
- * and for waves "wshade=height" and "wl=0" (no wind lines); "raw=1" for no smoothing. */
+ * and for waves "wshade=height" and "wl=0" (no wind lines); "raw=1" for no smoothing; "cells=1" for the cells' edges. */
 let flowLink: [string, string][] = [
   ...(LINK.get("flow") === "arrows" ? [["flow", "arrows"]] : LINK.get("anim") === "0" ? [["anim", "0"]] : []),
   ...(LINK.get("wshade") === "height" ? [["wshade", "height"]] : []),
   ...(LINK.get("wl") === "0" ? [["wl", "0"]] : []),
   ...(LINK.get("raw") === "1" ? [["raw", "1"]] : []),
+  ...(LINK.get("cells") === "1" ? [["cells", "1"]] : []),
 ] as [string, string][];
+/** The waves layer's model: NWPS, or NECOFS on its mesh nodes ("wm=necofs"). */
+let waveModel: "nwps" | "necofs" = LINK.get("wm") === "necofs" ? "necofs" : "nwps";
 document.addEventListener("lhzn-flow", (e) => {
   flowLink = (e as CustomEvent<[string, string][]>).detail;
   syncUrl(true);
@@ -1925,6 +1928,7 @@ function linkUrl(plot?: string): string {
   const ovs = VIEW_LAYERS[VK].overlay ? [overlayWat && "wat", overlayHaz && "dz"].filter(Boolean) : [];
   if (ovs.length && !EMBED) p.set("ov", ovs.join(","));
   if ((fieldPick === "currents" || fieldPick === "waves" || fieldPick === "wind") && !EMBED) for (const [k, v] of flowLink) p.set(k, v);
+  if (fieldPick === "waves" && waveModel === "necofs" && !EMBED) p.set("wm", "necofs");
   const tl = timelineModule?.position();
   if (tl && tl.offset !== 0) p.set("t", tl.scale === "days" ? `${Math.round(tl.offset / 24)}d` : `${tl.offset > 0 ? "+" : ""}${tl.offset}h`);
   if (PLOT_PAGE && PLOT_DEPTH) p.set("depth", PLOT_DEPTH.toLowerCase()); // a plot page's depth tab
@@ -2061,13 +2065,42 @@ function prefetchField(): void {
 }
 
 /** HRRR wind before hrrr-wind.json (14 days back): fetched only when the time bar goes back past the main file. */
-/** One UTC day of NWPS waves from the tile store (the jobs' waves_days.py). */
+/** One UTC day of NWPS or NECOFS waves from the tile store (the jobs' waves_days.py). */
 const TILES = import.meta.env.DEV ? "/tiles/" : "https://tiles.lhzn.blue/";
-function waveDayData(day: string): Promise<import("../fields").WaveDay> {
-  return fetch(`${TILES}waves/nwps/${day.replace(/-/g, "")}.json`).then((r) => {
+function waveDayData(day: string, model: "nwps" | "necofs"): Promise<import("../fields").WaveDay> {
+  return fetch(`${TILES}waves/${model}/${day.replace(/-/g, "")}.json`).then(async (r) => {
     if (!r.ok) throw new Error(`waves day ${day}: HTTP ${r.status}`);
-    return r.json() as Promise<import("../fields").WaveDay>;
+    const doc = await r.json();
+    if (model !== "necofs") return doc as import("../fields").WaveDay;
+    const f = await import("../fields");
+    return { ...doc, frames: f.necofsWaveFrames(doc.frames, doc.encoding) } as import("../fields").WaveDay;
   });
+}
+
+/** NECOFS's waves for the map, from the models page's file (v1/fields/wave-grids.json: every 3 hours of its newest
+ * run, on its mesh nodes), drawn when the key's NWPS | NECOFS switch says so. */
+type WaveGridModel = {
+  id: string;
+  attribution: string;
+  grid: { type: string; n: number; lon: number[]; lat: number[]; tri: number[] };
+  frames: { valid_time: string; issue_time?: string | null; lead_h?: number | null; hs: string; dir: string; tp?: string }[]; // NECOFS: no run named
+};
+let necofsWavesLoad: Promise<FieldData> | null = null;
+function necofsWavesData(): Promise<FieldData> {
+  necofsWavesLoad ??= Promise.all([
+    getJson<{ generated_at: string; encoding: import("../fields").NecofsEncoding; models: WaveGridModel[] | Record<string, WaveGridModel> }>(`${DATA}/fields/wave-grids.json`),
+    import("../fields"),
+  ]).then(([wg, f]) => {
+    const m = (Array.isArray(wg.models) ? wg.models : Object.values(wg.models)).find((x) => x.id === "necofs");
+    if (!m || m.grid.type !== "nodes") throw new Error("wave-grids.json: no NECOFS nodes");
+    const frames = f.necofsWaveFrames(m.frames.map((x) => ({ valid_time: x.valid_time, cycle: x.issue_time ?? "", lead: x.lead_h ?? NaN, hs: x.hs, dir: x.dir, tp: x.tp })), wg.encoding);
+    const source = "NECOFS/UMASSD wave forecast (UMass Dartmouth SMAST), on the GOM7 mesh's nodes";
+    return { wind: f.necofsWaveField(m.grid, frames, { generated_at: wg.generated_at, source, attribution: m.attribution || "NECOFS/UMASSD" }) };
+  });
+  necofsWavesLoad.catch(() => {
+    necofsWavesLoad = null; // try again next time
+  });
+  return necofsWavesLoad;
 }
 
 let windHistoryLoad: Promise<import("../fields").WindHistory> | null = null;
@@ -2137,7 +2170,13 @@ async function syncField(): Promise<void> {
   let payload: FieldData = {};
   if (kind !== "none") {
     try {
-      payload = kind === "wat" ? { wat: ov } : { ...(await fieldData(kind)), overlay: ov, hazard: hz };
+      const base = kind === "waves" && waveModel === "necofs"
+        ? necofsWavesData().catch((err) => {
+            console.error(err); // NWPS in its place
+            return fieldData(kind);
+          })
+        : kind === "wat" ? null : fieldData(kind);
+      payload = kind === "wat" ? { wat: ov } : { ...(await base), overlay: ov, hazard: hz };
     } catch (err) {
       console.error(err);
     }
@@ -2187,6 +2226,13 @@ function fieldControls(): import("../fields").FieldControls {
       : undefined,
     windHistory: VIEW_LAYERS[VK].overlay ? windHistoryData : undefined,
     waveDay: VIEW_LAYERS[VK].overlay ? waveDayData : undefined,
+    setWaveModel: VIEW_LAYERS[VK].overlay
+      ? (m) => {
+          waveModel = m;
+          void syncField();
+          syncUrl(true);
+        }
+      : undefined,
     // The wave buoys' measurements for the gold rings on the waves layer, and each buoy's Waves plot.
     measuredWaves: () =>
       STATIONS.filter((d) => d.kind === "buoy" && d.waves?.hs).map((d) => ({

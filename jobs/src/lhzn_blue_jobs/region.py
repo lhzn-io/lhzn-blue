@@ -31,7 +31,7 @@ import pandas as pd
 
 from insitukit.erddap import NERACOOS_URL, Erddap
 
-from . import asos, fields, hrrr_grid, meters, outages, piscataqua, rivers, shore, wave_grids
+from . import advisories, asos, fields, hrrr_grid, meters, outages, piscataqua, rivers, shore, wave_grids
 from .build import Store, decode_frame, encode_frame, iso, now_utc
 
 log = logging.getLogger(__name__)
@@ -259,6 +259,9 @@ def live(store: Store, end: datetime | None = None) -> list[str]:
         "buoys": lambda: buoys(prev.get("buoys") or {}, end, reg, server),
         "rivers": lambda: rivers.live(prev.get("rivers"), end, registry=reg["rivers"]),
         "asos": lambda: asos.live(prev.get("asos"), end, registry=reg["asos"]),
+        # NWS's marine warnings and advisories in force for the region's zone, for the page's banner: in live.json, so
+        # the banner costs no write of its own.
+        "advisories": lambda: advisories.now(reg["advisories"]["zones"], reg["advisories"]["office"]),
     }
     for name, run in parts.items():
         try:

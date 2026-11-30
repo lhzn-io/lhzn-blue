@@ -5,6 +5,7 @@
  * arguments. Data: the buoy's hourly window (live.json, the last 30 days) and its daily record (history.json).
  */
 import { chainButton } from "./links";
+import { collectButton } from "./region-collect";
 import { renderLines, type Area, type ChartOptions, type Line } from "@lhzn-io/timecharts/chart";
 import { tempNum, tempOpts, tempUnit } from "./waterway/units";
 import { Daily, Hourly, yearLines } from "@lhzn-io/timecharts/series";
@@ -160,7 +161,7 @@ export function buoyCardsHtml(ctx: BuoyCtx, view: BuoyView): string {
           fig(`${b.id}-${key}-chg`, "7-day change", `${esc(v.title)} now against a week before, each year`, `7-day change in ${v.title} at the ${b.name}`);
       }
     }
-    return `<article class="rg-card rg-buoy" id="st-${b.id}"><h3 class="rg-card-h">${esc(b.name)}${chainButton(`st-${b.id}`, esc(b.name))}</h3><p class="rg-card-sub">${esc(b.place)}. University of New Hampshire, ${b.depth_m} m down. ${record}.</p>${body}</article>`;
+    return `<article class="rg-card rg-buoy" id="st-${b.id}"><h3 class="rg-card-h">${esc(b.name)}${chainButton(`st-${b.id}`, esc(b.name))}${collectButton(`${b.id}-${view}`, esc(b.name))}</h3><p class="rg-card-sub">${esc(b.place)}. University of New Hampshire, ${b.depth_m} m down. ${record}.</p>${body}</article>`;
   }).join("");
 }
 

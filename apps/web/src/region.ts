@@ -25,7 +25,9 @@ import { stationState, Stations, type Station } from "./waterway/stations";
 import { measuringShore, regionStations, type RegionRegistry } from "./adapters/region";
 import { AT, setAt } from "./waterway/cursor";
 import { fmtEt, span } from "./waterway/format";
-import { dropDown } from "./waterway/phone-bar";
+import { dropDown, wireMore } from "./waterway/phone-bar";
+import { showAdvisories, type AlertsNow } from "./advisory";
+import { collectButton, wireRegionCollect } from "./region-collect";
 import { currentSpeed, setUnit, tempNum, tempUnit, WIND_UNITS, windFmt, WU } from "./waterway/units";
 
 const DATA = CFG.data;
@@ -67,6 +69,7 @@ interface Live {
   current_predictions?: Record<string, Prediction>;
   rivers?: { gauges: Record<string, RiverG> };
   asos?: { stations: Record<string, Frame & { last_obs: Record<string, number | string | null> | null }> };
+  advisories?: AlertsNow; // NWS's marine warnings and advisories in force for the region's zone (region.py)
 }
 interface RiverHist {
   rivers?: { daily: Record<string, { t0: string; flow_cfs: (number | null)[] }>; normals: Record<string, Record<string, (number | null)[]> | null> };
@@ -228,15 +231,86 @@ function wireMast(): void {
   btn?.addEventListener("click", () => btn.setAttribute("aria-expanded", String(mast!.classList.toggle("open"))));
 }
 
-/** The menu (About, Methods and sources, units, theme), under the top bar's button. */
-function wireMore(): void {
-  const setOpen = dropDown($("more-menu"), $("more-pop"));
-  $("more-pop").addEventListener("click", (e) => {
-    const what = (e.target as HTMLElement).closest<HTMLElement>("[data-more]")?.dataset.more;
-    if (!what) return;
-    setOpen(false);
-    if (what === "theme") $("theme-toggle").click();
-  });
+/** NWS's marine warnings and advisories in force for the region's zone, in the masthead as on the Sound's pages. The
+ * banner opens the Weather view (on a station page without one, the overview's); an advisory that has ended drops out
+ * on the next check, every 10 minutes. */
+function mountBanner(): void {
+  const a = L.advisories;
+  const mast = document.querySelector(".mast");
+  if (!a || !mast) return;
+  const href = `/${CFG.id}/?view=weather`;
+  const office = /^NWS (.+?) \(/.exec(a.source ?? "")?.[1] ?? "Gray, ME";
+  const onOpen = () => {
+    const btn = $("themes").querySelector<HTMLButtonElement>('[data-theme-view="weather"]');
+    if (btn) btn.click();
+    else location.assign(href);
+  };
+  const show = () => showAdvisories(mast, a, { href, office, onOpen });
+  show();
+  window.setInterval(show, 10 * 60_000);
+}
+
+// ---------- Collect ----------
+
+const COLS: Record<string, [string, (v: number) => string]> = {
+  water_f: ["water", (v) => `${v.toFixed(1)} F`],
+  air_f: ["air", (v) => `${v.toFixed(1)} F`],
+  wind_kt: ["wind", (v) => `${v.toFixed(1)} kt`],
+  gust_kt: ["gusts", (v) => `${v.toFixed(1)} kt`],
+  dir_deg: ["direction", (v) => `${Math.round(v)} degrees`],
+  pressure_mb: ["pressure", (v) => `${v.toFixed(1)} mbar`],
+  level_ft: ["water level", (v) => `${v.toFixed(2)} ft`],
+  salinity: ["salinity", (v) => v.toFixed(2)],
+  oxygen: ["dissolved oxygen", (v) => v.toFixed(1)],
+  chl: ["chlorophyll", (v) => `${v.toFixed(1)} ug/L`],
+  turb: ["turbidity", (v) => `${v.toFixed(1)} NTU`],
+  turb_fnu: ["turbidity", (v) => `${v.toFixed(1)} FNU`],
+  spd_cms: ["current speed", (v) => `${v.toFixed(1)} cm/s`],
+  flow_cfs: ["streamflow", (v) => `${v.toFixed(v < 10 ? 1 : 0)} cfs`],
+};
+
+/** A station's readings as text: each listed value, with what a direction means for its kind. */
+function readingText(s: Station, get: (col: string) => number | null): string {
+  return Object.entries(COLS)
+    .map(([col, [label, fmt]]) => {
+      const v = get(col);
+      if (v == null || !Number.isFinite(v)) return "";
+      if (col === "dir_deg") return `${s.kind === "meter" ? "toward" : "from"} ${compass(v)} (${fmt(v)})`;
+      if (col === "level_ft") return `${label} ${fmt(v)} above ${String(s.meta.datum ?? "MLLW")}`;
+      return `${label} ${fmt(v)}`;
+    })
+    .filter(Boolean)
+    .join(", ");
+}
+
+/** The prompt's data: the collected items' stations (every station when nothing is collected), each with its newest
+ * reading, its reading at the time bar's time when one is chosen, and the map as shown when it is collected. */
+function promptData(ids: string[]): string {
+  const scoped = S.all.filter((s) => ids.some((id) => id.startsWith(`${s.id}-`)));
+  const list = scoped.length ? scoped : S.all;
+  const utc = (t: number) => new Date(t * 1000).toISOString().slice(0, 16).replace("T", " ") + " UTC";
+  const out: string[] = [];
+  for (const s of list) {
+    out.push(`Station ${s.id}, ${s.name}${s.operator ? ` (${s.operator})` : ""}, ${s.lat.toFixed(2)} N, ${Math.abs(s.lon).toFixed(2)} W${s.place ? `, ${s.place}` : ""}.`);
+    if (s.kind === "prediction") {
+      const v = s.frame ? at(s.frame, "v", tNow()) : null;
+      out.push(v == null ? "  no prediction for that time." : `  NOAA predicted tidal current ${utc(tNow())}: ${Math.abs(v).toFixed(1)} cm/s, ${v >= 0 ? "flood" : "ebb"}.`);
+      continue;
+    }
+    const lo = s.lastObs as Record<string, number | string | null> | null | undefined;
+    const t = typeof lo?.time === "string" ? sec(lo.time) : null;
+    const latest = lo ? readingText(s, (c) => (typeof lo[c] === "number" ? (lo[c] as number) : null)) : "";
+    out.push(t != null && latest ? `  newest reading ${utc(t)} (${ago(t)}): ${latest}.` : "  no recent reading.");
+    if (AT != null) {
+      const atAt = readingText(s, (c) => at(s.frame, c, AT!));
+      out.push(`  at the page's time bar, ${utc(AT)}: ${atAt || "no reading at that time"}.`);
+    }
+  }
+  if (ids.includes("map")) {
+    const label = document.querySelector<HTMLElement>(".tl-label");
+    out.push(`Map as shown: layer ${CHOICES.find((c) => c.kind === layer)?.label ?? layer}, time ${label?.title || label?.textContent || "now"}.`);
+  }
+  return out.join("\n");
 }
 
 // ---------- Freshness ----------
@@ -397,7 +471,7 @@ function percentileWord(id: string, q: number, t: number): string | null {
 // ---------- Station sections ----------
 
 function card(id: string, title: string, sub: string, body: string): string {
-  return `<article class="rg-card" id="st-${id}"><h3 class="rg-card-h">${esc(title)}${chainButton(`st-${id}`, esc(title))}</h3><p class="rg-card-sub">${sub}</p>${body}</article>`;
+  return `<article class="rg-card" id="st-${id}"><h3 class="rg-card-h">${esc(title)}${chainButton(`st-${id}`, esc(title))}${collectButton(`${id}-${theme}`, esc(title))}</h3><p class="rg-card-sub">${sub}</p>${body}</article>`;
 }
 const plot = (id: string, label: string) => `<div class="plot rg-plot" id="pl-${id}"><svg role="img" aria-label="${esc(label)}"></svg><div class="plot-labels" aria-hidden="true"></div></div>`;
 const legend = (items: [string, string][]) => `<div class="legend">${items.map(([c, t]) => `<span><i style="background:${c}"></i>${esc(t)}</span>`).join("")}</div>`;
@@ -893,8 +967,19 @@ async function main(): Promise<void> {
     /* the rivers show without their percentiles */
   }
   drawNotice();
+  mountBanner();
   drawStatus();
   renderStations();
+  wireRegionCollect({
+    name: CFG.name,
+    generatedAt: () => L.generated_at,
+    data: promptData,
+    link: linkUrl,
+    mapTitle: () => {
+      const label = document.querySelector<HTMLElement>(".tl-label");
+      return `Map: ${CHOICES.find((c) => c.kind === layer)?.label ?? layer} \u00b7 ${label?.title || label?.textContent || "now"}`;
+    },
+  });
   // The buoys' HRRR stand-in is only drawn under Weather, so it loads after the page and redraws only that view.
   void fetch(`${DATA}/hrrr-history.json`, { cache: "no-cache" })
     .then((r) => (r.ok ? (r.json() as Promise<{ buoys?: Record<string, Frame> }>) : null))

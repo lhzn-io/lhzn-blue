@@ -1,7 +1,8 @@
-/** The NWS marine warnings and advisories in force on the Sound, in the masthead of every Sound page: the advisory
- * in capitals in brick red, the parts of the Sound it covers, and when it ends. A link, not an alarm of our own:
- * it switches to the Wind view (without scrolling), where the advisories run along "Wind across the Sound". Shown
- * only while one is in force; the file is refreshed hourly from api.weather.gov. */
+/** The NWS marine warnings and advisories in force on a waterway, in its pages' masthead: the advisory in capitals
+ * in brick red, the zones it covers, and when it ends. A link, not an alarm of our own: on the Sound it switches to
+ * the Wind view (without scrolling), where the advisories run along "Wind across the Sound"; on the Piscataqua page
+ * to its Weather view. Shown only while one is in force; the alerts are refreshed hourly from api.weather.gov (the
+ * Sound's in their own file, the Piscataqua Region's in its live.json). */
 
 import { getJson } from "@lhzn-io/timecharts/series";
 
@@ -12,7 +13,9 @@ export interface Alert {
   issued?: string; // first issued for these zones (IEM's record of the event)
   by_zone?: Record<string, ZoneSpan>;
 }
-export interface AlertsNow { generated_at: string; zones: Record<string, string>; alerts: Alert[] }
+export interface AlertsNow { generated_at: string; source?: string; zones: Record<string, string>; alerts: Alert[] }
+/** Where the banner leads (`onOpen` handles the click on the page itself), and the NWS office named in its hint. */
+export interface BannerOptions { href: string; office: string; onOpen?: () => void }
 let latest: AlertsNow | null = null;
 /** The alerts file as last fetched (null before the first fetch, or when it failed). */
 export const alertsNow = (): AlertsNow | null => latest;
@@ -36,6 +39,11 @@ export async function mountAdvisories(mast: Element, onOpen?: () => void): Promi
   } catch {
     return; // no file (or no network): no banner, never a guess
   }
+  showAdvisories(mast, now, { href: WIND_VIEW_URL, office: "New York", onOpen });
+}
+
+/** Show the alerts in force in the masthead (or remove the banner when none is). */
+export function showAdvisories(mast: Element, now: AlertsNow, o: BannerOptions): void {
   const t = Date.now();
   const live = now.alerts.filter((a) => !a.ends || Date.parse(a.ends) > t);
   mast.querySelector(".mast-advisory")?.remove();
@@ -60,7 +68,7 @@ export async function mountAdvisories(mast: Element, onOpen?: () => void): Promi
   link.className = "mast-advisory";
   link.tabIndex = 0;
   link.setAttribute("role", "link");
-  link.dataset.href = WIND_VIEW_URL;
+  link.dataset.href = o.href;
   link.innerHTML = rows
     .map(({ a, zones, issued, updated }) => {
       const parts = order.filter((z) => zones.has(z));
@@ -79,11 +87,11 @@ export async function mountAdvisories(mast: Element, onOpen?: () => void): Promi
   const detail = [...lines.values()].flatMap(({ a, spans }) =>
     order.flatMap((z) => spans.filter(([zz]) => zz === z).map(([, sp]) =>
       `${a.event}, ${now.zones[z]} (${z}): issued ${sp.issued ? fmtEnd.format(new Date(sp.issued)) : "?"}, in force ${sp.from ? fmtEnd.format(new Date(sp.from)) : "?"} to ${sp.until ? fmtEnd.format(new Date(sp.until)) : "?"}`)));
-  link.title = ["Issued by the National Weather Service (New York).", ...detail].join("\n");
-  const open = () => (onOpen ? onOpen() : location.assign(WIND_VIEW_URL));
+  link.title = [`Issued by the National Weather Service (${o.office}).`, ...detail].join("\n");
+  const open = () => (o.onOpen ? o.onOpen() : location.assign(o.href));
   link.addEventListener("click", (e) => {
     if ((e.target as Element).closest("a")) return; // an NWS forecast link: let it open
-    if (e.metaKey || e.ctrlKey) return void window.open(WIND_VIEW_URL, "_blank");
+    if (e.metaKey || e.ctrlKey) return void window.open(o.href, "_blank");
     open();
   });
   link.addEventListener("keydown", (e) => {

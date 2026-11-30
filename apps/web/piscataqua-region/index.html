@@ -31,11 +31,15 @@
       <button class="view-menu drop-btn" id="view-menu" type="button" aria-expanded="false" aria-controls="var-switch"><span class="vm-label">View</span> <span class="vm-current">Water</span><span class="vm-caret" aria-hidden="true"></span></button>
       <div class="unit-switch var-switch" id="var-switch" role="group" aria-label="View"></div>
       <a class="ver-link" href="/docs/" title="Methods and sources: each layer and plot, the data and their processing">Docs</a>
+      <a class="ver-link" href="/northeast-shelf/ocean-models/?bbox=-70.95,42.88,-70.55,43.2" title="The ocean models behind the currents, NECOFS and DOPPIO, side by side on their own grids, opened on the region">Forecasts</a>
+      <button class="collect-open" type="button" id="collect-open" aria-expanded="false" aria-controls="collect-tray" title="Collect plots to ask your own AI about them or send us a suggestion">Collect<span id="collect-count"></span></button>
       <button class="theme-icon" id="theme-toggle" type="button" aria-pressed="false"></button>
-      <button class="more-menu drop-btn" id="more-menu" type="button" aria-expanded="false" aria-controls="more-pop" aria-label="Menu: About, units and theme"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M2.5 4h11M2.5 8h11M2.5 12h11" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>
+      <button class="more-menu drop-btn" id="more-menu" type="button" aria-expanded="false" aria-controls="more-pop" aria-label="Menu: About, Collect, units and theme"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M2.5 4h11M2.5 8h11M2.5 12h11" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>
       <div class="more-pop" id="more-pop">
         <a class="more-link" href="/about/">About</a>
         <a class="more-link" href="/docs/">Methods and sources</a>
+        <button type="button" data-more="collect">Collect plots<span class="more-count"></span></button>
+        <a class="more-link" href="/northeast-shelf/ocean-models/?bbox=-70.95,42.88,-70.55,43.2">Ocean models compared</a>
         <div class="more-row">
           <span class="more-label">Units</span>
           <div class="unit-switch units-top" role="group" aria-label="Units for wind and currents">
@@ -71,7 +75,7 @@
       <section class="overview" aria-label="The region at a glance">
         <div class="map-col">
           <div class="map" id="map" role="region" aria-label="Map of the stations, with the model's currents, wind or the satellite's sea surface temperature"></div>
-          <div class="map-foot" id="map-foot"></div>
+          <div class="map-foot" id="map-foot"><span class="map-actions"><button class="collect-btn" type="button" data-collect="map" data-title="Map" data-kind="map" aria-pressed="false">+</button></span></div>
         </div>
         <div class="status" id="status" aria-live="polite"></div>
       </section>

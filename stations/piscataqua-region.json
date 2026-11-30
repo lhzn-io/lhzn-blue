@@ -51,6 +51,11 @@
       {"id": "KPSM", "iem_id": "PSM", "name": "Portsmouth International Airport at Pease", "place": "Portsmouth, NH", "operator": "NWS ASOS", "lat": 43.0779, "lon": -70.8233, "elevation_m": 31, "info_url": "https://mesonet.agron.iastate.edu/sites/site.php?station=PSM&network=NH_ASOS", "note": "Airport weather station about 3 km west of the Piscataqua."}
     ]
   },
+  "advisories": {
+    "office": "NWS Gray, ME (GYX)",
+    "zones": {"ANZ154": "Cape Elizabeth to the Merrimack"},
+    "note": "NWS marine zone ANZ154, coastal waters from Cape Elizabeth, ME to the Merrimack River, MA, out 25 nm: the one zone over the region's box (api.weather.gov, checked 2026-11-30). The estuary itself is in no marine zone."
+  },
   "credits": [
     "University of New Hampshire buoys via NERACOOS (cite in any publication; contact the PI before any commercial use)",
     "Gulf of Maine Research Institute Hohonu tide gauges and Onset via NERACOOS",

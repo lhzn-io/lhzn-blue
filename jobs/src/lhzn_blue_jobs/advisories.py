@@ -191,10 +191,14 @@ def _event_times(vtec: str, sent: str, zones: list[str]) -> dict:
     return {"issued": min(v["issued"] for v in per.values() if v["issued"]), "by_zone": per}
 
 
-def now() -> dict:
-    """The warnings and advisories in force now for the Sound's zones, from NWS (api.weather.gov), for the page's
-    banner. Refreshed by the hourly live job; the daily record (`publish`) comes from the IEM archive."""
-    r = requests.get(NWS_ACTIVE, params={"zone": ",".join(ZONES)}, headers={**UA, "Accept": "application/geo+json"}, timeout=60)
+def now(zones: dict[str, str] | None = None, office: str = "NWS New York (OKX)") -> dict:
+    """The warnings and advisories in force now for a waterway's zones, from NWS (api.weather.gov), for the page's
+    banner: the Sound's by default; `zones` maps another waterway's zones to their plain names, west to east, and
+    `office` names the NWS office that issues them. Refreshed by the hourly live jobs; the Sound's daily record
+    (`publish`) comes from the IEM archive."""
+    labels = zones or ZONE_LABELS
+    ids = list(labels)
+    r = requests.get(NWS_ACTIVE, params={"zone": ",".join(ids)}, headers={**UA, "Accept": "application/geo+json"}, timeout=60)
     r.raise_for_status()
     names = set(KINDS.values())
     alerts = []
@@ -202,7 +206,7 @@ def now() -> dict:
         p = f.get("properties", {})
         if p.get("status") != "Actual" or p.get("event") not in names or p.get("messageType") == "Cancel":
             continue
-        zones = [z for z in ZONES if z in (p.get("geocode", {}).get("UGC") or [])]
+        zones = [z for z in ids if z in (p.get("geocode", {}).get("UGC") or [])]
         if not zones:
             continue
         vtec = (p.get("parameters", {}).get("VTEC") or [""])[0]
@@ -220,8 +224,8 @@ def now() -> dict:
     return {
         "schema": SCHEMA,
         "generated_at": iso(now_utc()),
-        "source": "NWS New York (OKX), active alerts from api.weather.gov",
-        "zones": ZONE_LABELS,
+        "source": f"{office}, active alerts from api.weather.gov",
+        "zones": labels,
         "alerts": alerts,
     }
 

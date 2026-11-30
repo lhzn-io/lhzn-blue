@@ -23,24 +23,51 @@
     />
   </head>
   <body class="fc rg">
-    <header class="mast fc-mast">
+    <div class="topbar">
+      <button class="fresh drop-btn" id="fresh" type="button" aria-expanded="false" aria-controls="updated">loading</button>
+      <p class="updated" id="updated" aria-live="polite"><b>Loading</b>reading the latest station data</p>
+      <button class="place-pick drop-btn" id="place-pick" type="button" aria-expanded="false" aria-controls="place-panel" hidden><span class="vm-current">Piscataqua Region</span><span class="vm-caret" aria-hidden="true"></span></button>
+      <div class="place-panel" id="place-panel" aria-label="Places"></div>
+      <button class="view-menu drop-btn" id="view-menu" type="button" aria-expanded="false" aria-controls="var-switch"><span class="vm-label">View</span> <span class="vm-current">Water</span><span class="vm-caret" aria-hidden="true"></span></button>
+      <div class="unit-switch var-switch" id="var-switch" role="group" aria-label="View"></div>
+      <a class="ver-link" href="/docs/" title="Methods and sources: each layer and plot, the data and their processing">Docs</a>
+      <button class="theme-icon" id="theme-toggle" type="button" aria-pressed="false"></button>
+      <button class="more-menu drop-btn" id="more-menu" type="button" aria-expanded="false" aria-controls="more-pop" aria-label="Menu: About, units and theme"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M2.5 4h11M2.5 8h11M2.5 12h11" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>
+      <div class="more-pop" id="more-pop">
+        <a class="more-link" href="/about/">About</a>
+        <a class="more-link" href="/docs/">Methods and sources</a>
+        <div class="more-row">
+          <span class="more-label">Units</span>
+          <div class="unit-switch units-top" role="group" aria-label="Units for wind and currents">
+            <button class="tab" type="button" data-unit="kt" aria-pressed="true">kt</button>
+            <button class="tab" type="button" data-unit="mph" aria-pressed="false">mph</button>
+            <button class="tab" type="button" data-unit="ms" aria-pressed="false">m/s</button>
+          </div>
+        </div>
+        <button type="button" data-more="theme">Dark theme</button>
+      </div>
+    </div>
+    <header class="mast">
       <div class="mast-id">
-        <span class="fc-eyebrow">Local water conditions</span>
-        <h1 class="fc-title">Piscataqua Region</h1>
+        <a class="wordmark" href="/" aria-label="longhorizon.blue home">
+          <span class="wm-top">LOCAL WATER CONDITIONS</span>
+          <span class="wm-bottom">PISCATAQUA REGION</span>
+        </a>
+        <p class="mast-short">Not for navigation<button type="button" class="fig-info mast-more" aria-expanded="false" title="About this site">i</button></p>
         <p class="mast-by"><a class="lho" href="https://longhorizon.eco/observatory">Long Horizon Observatory</a> <span class="sep" aria-hidden="true">&middot;</span> <span class="stage" title="A preview: views, wording and data handling may change">Preview</span> <span class="outage-wrap"><button class="outage-icon" id="outage-icon" type="button" hidden aria-describedby="outage-pop" title="Data notice" aria-label="Data notice"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><circle cx="8" cy="8" r="6.6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 4.4v4.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="11.4" r="0.9" fill="currentColor"/></svg><span id="outage-label">Data</span></button><span class="outage-pop" id="outage-pop" role="tooltip"></span></span></p>
         <p class="mast-caveat">Provisional observations and model forecasts, not for navigation. Use of this site is subject to the <a href="/terms/">Terms</a>.</p>
       </div>
-      <nav class="fc-nav" aria-label="Page">
-        <span class="rg-seg rg-units" role="group" aria-label="Units for wind and currents"><button type="button" class="rg-btn" data-unit="kt" aria-pressed="true">kt</button><button type="button" class="rg-btn" data-unit="mph" aria-pressed="false">mph</button><button type="button" class="rg-btn" data-unit="ms" aria-pressed="false">m/s</button></span>
-        <button class="theme-icon" id="theme-toggle" type="button" aria-pressed="false"></button>
-      </nav>
       <dialog class="outage-dialog" id="outage-dialog" aria-label="Data notice"><p id="outage-dialog-text"></p><button type="button" id="outage-dialog-close">Close</button></dialog>
     </header>
 
     <main class="fc-main">
       <p class="outage" id="load-error" role="status" hidden></p>
-      <nav class="rg-places" id="places" aria-label="Station"></nav>
-      <nav class="rg-seg rg-themes" id="themes" aria-label="View"></nav>
+      <nav class="pick-band" aria-label="Place and view">
+        <span class="pb-k">Place</span>
+        <div class="places" id="places"></div>
+        <span class="pb-k">View</span>
+        <div class="var-switch pb-views" id="themes" role="group" aria-label="View"></div>
+      </nav>
       <section class="overview" aria-label="The region at a glance">
         <div class="map-col">
           <div class="map" id="map" role="region" aria-label="Map of the stations, with the model's currents, wind or the satellite's sea surface temperature"></div>

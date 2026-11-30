@@ -11,6 +11,7 @@ import "./site.css";
 import "./away-links";
 import "./forecast-page.css";
 import "./region.css";
+import "./waterway/places.css"; // the places row and its Stations menu, as on the Sound's page
 import registry from "../../../stations/piscataqua-region.json";
 import { cssVar, markAsOf, renderLines, type Area, type Line } from "@lhzn-io/timecharts/chart";
 import type { Pin } from "./map";
@@ -23,6 +24,8 @@ import { at, sec, series, type Frame } from "./waterway/frames";
 import { stationState, Stations, type Station } from "./waterway/stations";
 import { measuringShore, regionStations, type RegionRegistry } from "./adapters/region";
 import { AT, setAt } from "./waterway/cursor";
+import { fmtEt, span } from "./waterway/format";
+import { dropDown } from "./waterway/phone-bar";
 import { currentSpeed, setUnit, tempNum, tempUnit, WIND_UNITS, windFmt, WU } from "./waterway/units";
 
 const DATA = CFG.data;
@@ -151,22 +154,28 @@ function placeUrl(s: Station | null): string {
   return `/${CFG.id}/${s ? `${s.id.toLowerCase()}/` : ""}${qs ? `?${qs}` : ""}`;
 }
 
-/** The first navigation row: the waterway by name, the chip kinds (the buoys) by name, and a menu of every other station with a
- * page, in the config's groups. Links, so each place is its own address and Back works as anywhere. */
+/** The places row, as on the Sound's page: the waterway by name, the chip kinds (the buoys) by name, and a menu of
+ * every other station with a page, in the config's groups; and the same places as one list under the top bar's picker
+ * (a phone, or once the row has scrolled away). Links, so each place is its own address and Back works as anywhere. */
 function drawPlaces(): void {
-  const here = (s: Station | null) => (s?.id ?? null) === (STATION?.id ?? null);
+  const here = (s: Station | null) => ((s?.id ?? null) === (STATION?.id ?? null) ? ' aria-current="page"' : "");
   const link = (s: Station | null, label: string, cls = "") =>
-    `<a${cls ? ` class="${cls}"` : ""} href="${placeUrl(s)}" data-place="${s?.id ?? ""}"${here(s) ? ' aria-current="page"' : ""}>${esc(label)}</a>`;
-  const chips = CFG.nav.chips.flatMap((k) => S.ofKind(k).filter(hasPage)).map((s) => link(s, s.name, "rg-btn rg-place"));
+    `<a${cls ? ` class="${cls}"` : ""} href="${placeUrl(s)}" data-place="${s?.id ?? ""}"${here(s)}>${esc(label)}</a>`;
+  const chipStations = CFG.nav.chips.flatMap((k) => S.ofKind(k).filter(hasPage));
   const groups = CFG.nav.menu
-    .map((g) => ({ g, items: g.kinds.flatMap((k) => S.ofKind(k)).filter(hasPage) }))
-    .filter((x) => x.items.length)
-    .map(({ g, items }) => `<li class="rg-menu-group">${esc(g.title)}</li>${items.map((s) => `<li>${link(s, s.name)}</li>`).join("")}`)
-    .join("");
+    .map((g) => ({ title: g.title, items: g.kinds.flatMap((k) => S.ofKind(k)).filter(hasPage) }))
+    .filter((x) => x.items.length);
   const inMenu = STATION && !CFG.nav.chips.includes(STATION.kind);
+  const list = groups.map((g) => `<p class="place-group">${esc(g.title)}</p>${g.items.map((s) => link(s, s.name)).join("")}`).join("");
   $("places").innerHTML =
-    `<span class="rg-seg">${link(null, CFG.name, "rg-btn rg-place")}${chips.join("")}</span>` +
-    `<details class="rg-menu"><summary class="rg-btn${inMenu ? " rg-current" : ""}">${inMenu ? esc(STATION!.name) : "Stations"}</summary><ul>${groups}</ul></details>`;
+    link(null, CFG.name, "tab place") +
+    chipStations.map((s) => link(s, s.name, "tab place")).join("") +
+    (groups.length ? `<details class="place-menu"><summary class="tab${inMenu ? " current" : ""}">${inMenu ? esc(STATION!.name) : "Stations"}</summary><div class="place-pop">${list}</div></details>` : "");
+  const pick = $("place-pick");
+  pick.hidden = false;
+  pick.querySelector(".vm-current")!.textContent = STATION?.name ?? CFG.name;
+  $("place-panel").innerHTML =
+    link(null, CFG.name) + (chipStations.length ? `<p class="place-group">Buoys</p>${chipStations.map((s) => link(s, s.name)).join("")}` : "") + list;
 }
 
 /** The navigation links carry the time and view as they are at the click, not as they were when drawn. */
@@ -175,15 +184,58 @@ function wirePlaces(): void {
     const a = (e.target as HTMLElement).closest<HTMLAnchorElement>("a[data-place]");
     if (a) a.href = placeUrl(a.dataset.place ? S.byId(a.dataset.place) ?? null : null);
     // The Stations menu closes on a click outside it.
-    const menu = document.querySelector<HTMLDetailsElement>(".rg-menu");
+    const menu = document.querySelector<HTMLDetailsElement>(".place-menu");
     if (menu?.open && !menu.contains(e.target as Node)) menu.open = false;
   });
   document.addEventListener("keydown", (e) => {
-    const menu = document.querySelector<HTMLDetailsElement>(".rg-menu");
+    const menu = document.querySelector<HTMLDetailsElement>(".place-menu");
     if (e.key === "Escape" && menu?.open) {
       menu.open = false;
       menu.querySelector("summary")?.focus();
     }
+  });
+  dropDown($("place-pick"), $("place-panel"));
+}
+
+/** Where the place and the view are chosen, as on the Sound's page: the band under the masthead on a wide screen; once
+ * it has scrolled away, and always on a phone, the top bar's two pickers. */
+function wireCompact(): void {
+  const band = document.querySelector<HTMLElement>(".pick-band");
+  const bar = document.querySelector<HTMLElement>(".topbar");
+  const phone = window.matchMedia("(max-width: 560px)");
+  let queued = false;
+  const check = () => {
+    queued = false;
+    const away = !!band && (band.offsetParent === null || band.getBoundingClientRect().bottom <= (bar?.offsetHeight ?? 0));
+    document.documentElement.classList.toggle("sel-compact", phone.matches || away);
+  };
+  const queue = () => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(check);
+  };
+  window.addEventListener("scroll", queue, { passive: true });
+  window.addEventListener("resize", queue);
+  phone.addEventListener("change", queue);
+  check();
+}
+
+/** On a phone the masthead is one line (the waterway and "Not for navigation"); its (i) opens the byline, the data
+ * notice and the caveat. */
+function wireMast(): void {
+  const mast = document.querySelector<HTMLElement>(".mast");
+  const btn = mast?.querySelector<HTMLButtonElement>(".mast-more");
+  btn?.addEventListener("click", () => btn.setAttribute("aria-expanded", String(mast!.classList.toggle("open"))));
+}
+
+/** The menu (About, Methods and sources, units, theme), under the top bar's button. */
+function wireMore(): void {
+  const setOpen = dropDown($("more-menu"), $("more-pop"));
+  $("more-pop").addEventListener("click", (e) => {
+    const what = (e.target as HTMLElement).closest<HTMLElement>("[data-more]")?.dataset.more;
+    if (!what) return;
+    setOpen(false);
+    if (what === "theme") $("theme-toggle").click();
   });
 }
 
@@ -200,6 +252,28 @@ function drawNotice(): void {
   $("outage-label").textContent = note ? "Station data" : "Data";
   $("outage-icon").classList.toggle("rg-notice-calm", !note);
   $("outage-icon").hidden = false;
+  drawFresh(quiet.length);
+}
+
+/** The top bar's dot and age, as on the Sound's page: live within 3 hours of the last update, delayed after that or
+ * while a station is not reporting, offline after a day; the times and the stations not reporting under it. */
+function drawFresh(quiet: number): void {
+  const t = L.generated_at ? Date.parse(L.generated_at) : NaN;
+  const fresh = $("fresh");
+  if (!Number.isFinite(t)) {
+    fresh.innerHTML = `<i class="dot offline"></i>no data`;
+    $("updated").innerHTML = "<b>Updated</b>never";
+    return;
+  }
+  const age = Date.now() - t;
+  const state = age > 24 * 3600_000 ? "offline" : quiet || age > 3 * 3600_000 ? "delayed" : "live";
+  const note = quiet ? `${quiet} not reporting` : "";
+  fresh.innerHTML = `<i class="dot ${state}"></i>${span(t, Date.now())}<span class="fresh-long">&nbsp;ago</span>${note ? `<span class="lag">${note}</span>` : ""}`;
+  fresh.title = `Updated ${fmtEt(L.generated_at!)} (New York time)`;
+  fresh.setAttribute("aria-label", `Data updated ${span(t, Date.now())} ago${note ? `, ${note}` : ""}`);
+  $("updated").innerHTML = [`<b>Updated</b>${fmtEt(L.generated_at!)} <span class="ago">(${span(t, Date.now())} ago)</span>`, esc(CFG.cadence), note ? `<span class="warn">${note}: see the data notice</span>` : ""]
+    .filter(Boolean)
+    .join(`<span class="sep">&middot;</span>`);
 }
 
 function wireNotice(): void {
@@ -416,12 +490,20 @@ function buoyCtx(): BuoyCtx {
 
 /** The view chips over the map: each sets the map's layer, the status table and the sections shown. */
 function wireThemes(): void {
-  const box = $("themes");
-  const mark = () => box.querySelectorAll<HTMLButtonElement>("[data-theme-view]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.themeView === theme)));
-  box.innerHTML = THEMES.map((t) => `<button type="button" class="rg-btn" data-theme-view="${t.key}" aria-pressed="false">${t.label}</button>`).join("");
+  const boxes = [$("themes"), $("var-switch")];
+  const menu = $("view-menu");
+  const setOpen = dropDown(menu, $("var-switch"));
+  const mark = () => {
+    for (const box of boxes) box.querySelectorAll<HTMLButtonElement>("[data-theme-view]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.themeView === theme)));
+    menu.querySelector(".vm-current")!.textContent = THEMES.find((t) => t.key === theme)?.label ?? "";
+  };
+  const buttons = THEMES.map((t) => `<button type="button" class="tab" data-theme-view="${t.key}" aria-pressed="false">${t.label}</button>`).join("");
+  $("themes").innerHTML = buttons;
+  $("var-switch").innerHTML = `<span aria-hidden="true">View</span>${buttons}`;
   mark();
-  box.addEventListener("click", (e) => {
+  const pick = (e: Event) => {
     const btn = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-theme-view]");
+    if (btn) setOpen(false);
     if (!btn || btn.dataset.themeView === theme) return;
     theme = btn.dataset.themeView as Theme;
     try {
@@ -436,7 +518,8 @@ function wireThemes(): void {
     renderStations();
     void syncField();
     writeLink();
-  });
+  };
+  for (const box of boxes) box.addEventListener("click", pick);
 }
 
 function wireBuoyViews(): void {
@@ -736,6 +819,8 @@ function wireTheme(): void {
   const SUN = `<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><circle cx="8" cy="8" r="3" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 1.2v1.6M8 13.2v1.6M1.2 8h1.6M13.2 8h1.6M3.2 3.2l1.1 1.1M11.7 11.7l1.1 1.1M3.2 12.8l1.1-1.1M11.7 4.3l1.1-1.1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>`;
   const label = () => {
     btn.innerHTML = light() ? MOON : SUN;
+    btn.title = light() ? "Dark theme" : "Light theme";
+    document.querySelector<HTMLElement>('[data-more="theme"]')!.textContent = light() ? "Dark theme" : "Light theme";
     btn.setAttribute("aria-pressed", String(light()));
     btn.setAttribute("aria-label", light() ? "Switch to the dark theme" : "Switch to the light theme");
   };
@@ -775,15 +860,20 @@ async function main(): Promise<void> {
   wireUnits();
   wireTheme();
   wireNotice();
+  wireMore();
+  wireMast();
   if (STATION) {
-    // A station's page: its name leads, the waterway above it.
-    document.querySelector(".fc-eyebrow")!.textContent = CFG.name;
-    document.querySelector(".fc-title")!.textContent = STATION.name;
+    // A station's page, as on the Sound's: the waterway above, the station in the wordmark (on a phone, the waterway's
+    // line gives way to the station's).
+    document.querySelector(".wm-top")!.textContent = CFG.name.toUpperCase();
+    document.querySelector(".wm-bottom")!.textContent = STATION.name.toUpperCase();
+    document.body.classList.add("on-station");
     document.title = `${STATION.name} | ${CFG.name} | longhorizon.blue`;
   }
   drawPlaces();
   wirePlaces();
   wireThemes();
+  wireCompact();
   wireBuoyViews();
   drawMethod();
   try {

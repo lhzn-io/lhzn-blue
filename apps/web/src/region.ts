@@ -145,8 +145,8 @@ function placeUrl(s: Station | null): string {
   const views = s ? themesOf(s) : CFG.themes.map((t) => t.key);
   if (views.includes(theme) && theme !== views[0]) q.set("view", theme);
   if (theme === "water" && bview !== "temp" && views.includes("water")) q.set("var", bview);
-  const off = TL?.position().offset ?? 0;
-  if (off) q.set("h", String(off));
+  const t = TL?.linkTime();
+  if (t) q.set("t", t);
   const qs = q.toString();
   return `/${CFG.id}/${s ? `${s.id.toLowerCase()}/` : ""}${qs ? `?${qs}` : ""}`;
 }
@@ -431,6 +431,7 @@ function wireThemes(): void {
     }
     mark();
     layer = themeLayer();
+    TL?.setHoursBack(hoursBack());
     drawStatus();
     renderStations();
     void syncField();
@@ -651,9 +652,25 @@ async function drawMap(): Promise<void> {
     writeLink();
     import("./fields").then((f) => f.setFieldTime(t)).catch(() => undefined);
   });
-  const h = Number(LINK.get("h"));
-  if (Number.isFinite(h) && h !== 0) tl.setOffset(h);
+  tl.setHoursBack(hoursBack());
+  // The time first, so a field that fails to load cannot lose it; again after, for a time on the SST history's days.
+  const lt = applyLinkedTime(tl, LINK);
   await syncField();
+  if (lt?.scale === "days" && tl.position().scale === "days") tl.setOffset(lt.hours);
+}
+
+/** How far back the hours scale reaches: two weeks in Weather, Tides and Currents (as the Sound's Wind, Tides and
+ * meter pages, so a linked storm two days back keeps its hour), a day elsewhere. The map's fields draw nothing
+ * outside their model hours. */
+const hoursBack = () => (theme === "weather" || theme === "tides" || theme === "currents" ? 14 * 24 : 24);
+
+/** Set the time an address names ("t=-6h", "t=-30d", "t=20261127T0400Z", or the earlier "h=-6"), clamped to the
+ * time bar's scale as it stands, and return it: a time on the days scale is set again once the SST history is in. */
+function applyLinkedTime(tl: typeof import("./timeline"), p: URLSearchParams): { hours: number; scale: "hours" | "days" } | null {
+  const h = Number(p.get("h"));
+  const lt = tl.parseLinkTime(p.get("t")) ?? (Number.isFinite(h) && h !== 0 ? { hours: h, scale: "hours" as const } : null);
+  tl.setOffset(lt?.hours ?? 0);
+  return lt;
 }
 
 // ---------- The link: the layer and the time ----------
@@ -667,8 +684,8 @@ function linkUrl(anchor?: string): string {
   if (theme !== THEMES[0].key) q.push(`view=${theme}`);
   if (theme === "water" && bview !== "temp") q.push(`var=${bview}`);
   if (layer !== themeLayer()) q.push(`layer=${layer}`);
-  const off = TL?.position().offset ?? 0;
-  if (off) q.push(`h=${off}`);
+  const t = TL?.linkTime();
+  if (t) q.push(`t=${encodeURIComponent(t)}`);
   return location.pathname + (q.length ? `?${q.join("&")}` : "") + (anchor ? `#${anchor}` : "");
 }
 
@@ -809,7 +826,7 @@ async function main(): Promise<void> {
       location.reload();
       return;
     }
-    TL?.setOffset(Number(p.get("h")) || 0);
+    if (TL) applyLinkedTime(TL, p);
   });
   let pending = 0;
   window.addEventListener("resize", () => {

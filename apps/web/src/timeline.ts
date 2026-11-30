@@ -105,6 +105,25 @@ export function position(): { offset: number; scale: ScaleKind } {
   return { offset, scale };
 }
 
+/** The cursor as a link writes it, the Sound's form: "-6h", "+12h", "-30d"; "" at now. */
+export function linkTime(): string {
+  if (offset === 0) return "";
+  return scale === "days" ? `${Math.round(offset / 24)}d` : `${offset > 0 ? "+" : ""}${offset}h`;
+}
+
+/** A linked time and the scale it belongs on, or null. Two forms that cannot be read as each other: hours or days
+ * from now ("-6h", "+12h", "-30d", as the Sound's links), and an hour in UTC ("20261127T0400Z", as the AquaFort
+ * dashboard's links). An hour in UTC older than the hours scale's reach is on the days scale. */
+export function parseLinkTime(v: string | null | undefined, now = Date.now()): { hours: number; scale: ScaleKind } | null {
+  const s = (v ?? "").replace(/^ /, "+"); // a "+" in a query string reads as a space
+  const rel = /^([+-]?\d+)([hd])$/.exec(s);
+  if (rel) return { hours: Number(rel[1]) * (rel[2] === "d" ? 24 : 1), scale: rel[2] === "d" ? "days" : "hours" };
+  const abs = /^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)?Z$/.exec(s);
+  if (!abs) return null;
+  const hours = Math.round((Date.UTC(+abs[1], +abs[2] - 1, +abs[3], +abs[4], +(abs[5] ?? 0)) - now) / 3.6e6);
+  return { hours, scale: hours < -SCALES.hours.past ? "days" : "hours" };
+}
+
 /** Move the cursor (hours from now), clamped to the current scale: a link opening the page at a time. */
 export function setOffset(h: number): void {
   set(h);

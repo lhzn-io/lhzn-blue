@@ -1927,7 +1927,7 @@ function linkUrl(plot?: string): string {
   if (fieldPick !== "none" && !EMBED) p.set("layer", fieldPick); // a plot page or an embed has no map
   const ovs = VIEW_LAYERS[VK].overlay ? [overlayWat && "wat", overlayHaz && "dz"].filter(Boolean) : [];
   if (ovs.length && !EMBED) p.set("ov", ovs.join(","));
-  if ((fieldPick === "currents" || fieldPick === "waves" || fieldPick === "wind") && !EMBED) for (const [k, v] of flowLink) p.set(k, v);
+  if ((fieldPick === "currents" || fieldPick === "radar" || fieldPick === "waves" || fieldPick === "wind") && !EMBED) for (const [k, v] of flowLink) p.set(k, v);
   if (fieldPick === "waves" && waveModel === "necofs" && !EMBED) p.set("wm", "necofs");
   const tl = timelineModule?.position();
   if (tl && tl.offset !== 0) p.set("t", tl.scale === "days" ? `${Math.round(tl.offset / 24)}d` : `${tl.offset > 0 ? "+" : ""}${tl.offset}h`);

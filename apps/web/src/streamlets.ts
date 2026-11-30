@@ -8,7 +8,8 @@
  * What is drawn, and how it stays faithful to the model:
  * - The lines are traced through the model's own cells (triangles, or each grid cell as two triangles). Cell values
  *   are averaged to the nodes and interpolated linearly inside each triangle, so a line bends smoothly; it stops at the
- *   edge of the model's water and never crosses land or a gap.
+ *   edge of the model's water and never crosses land or a gap. A triangle given NaN (a measured field's hour without a
+ *   value there) is a gap: lines stop at its edge, and it adds nothing to its nodes' averages.
  * - Lines are SEP_PX apart on screen (the paper: the spacing has an optimum on screen, so the drawing changes with
  *   scale), and closer, down to SEP_MIN_PX, where the model's own cells are smaller than that on screen. Dense lines
  *   therefore mean a finer mesh; the cells' shading underneath still shows each cell as the model has it.
@@ -297,12 +298,16 @@ export class Streamlets {
       for (let i = 0; i < this.nu.length; i++) {
         let su = 0, sv = 0;
         const a = start[i], b = start[i + 1];
+        let n = 0;
         for (let q = a; q < b; q++) {
-          su += u[list[q]];
-          sv += v[list[q]];
+          const tu = u[list[q]], tv = v[list[q]];
+          if (!Number.isFinite(tu) || !Number.isFinite(tv)) continue;
+          su += tu;
+          sv += tv;
+          n++;
         }
-        this.nu[i] = b > a ? su / (b - a) : 0;
-        this.nv[i] = b > a ? sv / (b - a) : 0;
+        this.nu[i] = n ? su / n : 0;
+        this.nv[i] = n ? sv / n : 0;
       }
     }
     this.schedule();
@@ -352,6 +357,7 @@ export class Streamlets {
       const k = locate(ix, toMx(X), toMy(Y), hint, w);
       if (k < 0) return false;
       hint = k;
+      if (!Number.isFinite(this.tu[k])) return false; // a gap
       const i0 = ix.tri[k * 3], i1 = ix.tri[k * 3 + 1], i2 = ix.tri[k * 3 + 2];
       const u = this.raw ? this.tu[k] : w[0] * this.nu[i0] + w[1] * this.nu[i1] + w[2] * this.nu[i2];
       const v = this.raw ? this.tv[k] : w[0] * this.nv[i0] + w[1] * this.nv[i1] + w[2] * this.nv[i2];

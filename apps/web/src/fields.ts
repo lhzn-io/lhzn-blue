@@ -928,6 +928,7 @@ function flowSwitch(): string {
 
 const FLOW_NOTE = " Lines: streamlines through the model's triangles; marks move at the current's speed.";
 const WIND_NOTE = " Lines: streamlines through HRRR's 3 km cells; marks move at the wind's speed.";
+const RADAR_NOTE = " Lines: streamlines through the radar's 1 km cells, only where the hour has a total and its geometry is sound (GDOP up to 1.0); they stop at gaps and never bridge them. Marks move at the measured speed.";
 
 function arrowImage(map: maplibregl.Map): void {
   if (map.hasImage("cur-arrow")) return;
@@ -1185,6 +1186,44 @@ function radarPointsGeoJSON(r: RadarField, k: number) {
   return { type: "FeatureCollection" as const, features };
 }
 
+/** The radar's listed cells as triangles for the streamlines (two per square, corners shared), and for each triangle
+ * the listed cell it belongs to. */
+const radarMeshes = new WeakMap<RadarField, { mesh: ReturnType<typeof gridMesh>["mesh"]; cell: Int32Array }>();
+function radarMesh(r: RadarField): { mesh: ReturnType<typeof gridMesh>["mesh"]; cell: Int32Array } {
+  let m = radarMeshes.get(r);
+  if (m) return m;
+  const { lon0, lat0, dlon, dlat, nx, ny } = r.grid;
+  const cx: number[] = [];
+  const cy: number[] = [];
+  for (let j = 0; j <= ny; j++)
+    for (let i = 0; i <= nx; i++) {
+      cx.push(lon0 + (i - 0.5) * dlon);
+      cy.push(lat0 + (j - 0.5) * dlat);
+    }
+  const skip = new Uint8Array(nx * ny).fill(1);
+  const listed = new Int32Array(nx * ny).fill(-1);
+  r.cells.forEach((c, id) => {
+    skip[c] = 0;
+    listed[c] = id;
+  });
+  const g = gridMesh(nx, ny, cx, cy, skip);
+  m = { mesh: g.mesh, cell: Int32Array.from(g.cell, (c) => listed[c]) };
+  radarMeshes.set(r, m);
+  return m;
+}
+
+/** The hour's measured current per triangle for the streamlines, cm/s: NaN (a gap the lines stop at) where the hour
+ * has no total and where its geometry is weak (GDOP above WEAK_GDOP). */
+function radarLineField(r: RadarField, k: number): { u: Float32Array; v: Float32Array } {
+  const { u, v, g } = radarUV(r, k);
+  const { cell } = radarMesh(r);
+  const ok = (id: number) => Number.isFinite(u[id]) && !(g[id] > WEAK_GDOP);
+  return {
+    u: Float32Array.from(cell, (id) => (ok(id) ? u[id] : NaN)),
+    v: Float32Array.from(cell, (id) => (ok(id) ? v[id] : NaN)),
+  };
+}
+
 function addRadar(map: maplibregl.Map, r: RadarField): void {
   range = META.radar.range!;
   arrowImage(map);
@@ -1221,6 +1260,17 @@ function addRadar(map: maplibregl.Map, r: RadarField): void {
       "icon-opacity": ["step", ["zoom"], shown(0), 10.2, shown(1), 11.4, shown(2)] as maplibregl.ExpressionSpecification,
     },
   });
+  if (flowMode === "lines") {
+    // Streamlines through the radar's own 1 km cells, in the map's ink over the gold, as the model currents are drawn;
+    // only where the hour has a total with sound geometry, so no line bridges a gap or rests on a doubtful vector.
+    map.setLayoutProperty("radar-arrows", "visibility", "none");
+    flow = new Streamlets(map, radarMesh(r).mesh);
+    flow.setRaw(rawMode);
+    const light = mapTheme() === "light";
+    flow.setStyle(light ? "#1c2a48" : "#f4f1e8", light ? "#fbf8f1" : "#10182a");
+    flow.setAnimate(flowAnimate);
+  }
+  announceFlow();
   paintRadar(map);
 }
 
@@ -1234,6 +1284,10 @@ function paintRadar(map: maplibregl.Map): void {
     map.setFeatureState({ source: "radar-cells", id }, { s });
   }
   (map.getSource("radar-points") as maplibregl.GeoJSONSource).setData(radarPointsGeoJSON(r, radarFrame));
+  if (flow) {
+    const f = radarFrame >= 0 ? radarLineField(r, radarFrame) : null;
+    flow.setField(f?.u ?? null, f?.v ?? null);
+  }
   refreshPopup();
 }
 
@@ -3138,9 +3192,9 @@ function renderPanel(fallback: HTMLElement): void {
     const in3d = c && !cm && !wt && !r && location.pathname.startsWith("/long-island-sound/")
       ? `<a class="field-3d" href="/long-island-sound/currents-3d/" title="The same model in 3D, below the surface">In 3D</a>` : "";
     body = `<div class="field-key"><span class="field-name" title="${meta.title}">${name}</span><span class="field-when">${when}</span>
-      ${active === "sst" && r ? rangeSwitch() : ""}${active === "currents" && c ? flowSwitch() : ""}${active === "wind" && w ? flowSwitch() : ""}${isWaves() && w ? flowSwitch() + waveSwitch() : ""}<button type="button" class="field-info" aria-haspopup="dialog" aria-label="About this layer" title="About this layer">i</button>${in3d}</div>
+      ${active === "sst" && r ? rangeSwitch() : ""}${active === "currents" && c ? flowSwitch() : ""}${active === "radar" && rd ? flowSwitch() : ""}${active === "wind" && w ? flowSwitch() : ""}${isWaves() && w ? flowSwitch() + waveSwitch() : ""}<button type="button" class="field-info" aria-haspopup="dialog" aria-label="About this layer" title="About this layer">i</button>${in3d}</div>
       ${scaleHtml(meta)}${isWaves() && controls?.measuredWaves?.().length ? `<span class="obs-key" title="Measured at the LISICOS wave buoys; click a ring">measured</span>` : ""}
-      <p class="field-note" hidden><b>${meta.title}.</b> ${meta.note}${active === "currents" && flowMode === "lines" ? FLOW_NOTE : ""}${active === "wind" && flowMode === "lines" ? WIND_NOTE : ""}${isWaves() ? waveNote() : ""}${span}${run} <span class="field-credit">${credit}</span></p>`;
+      <p class="field-note" hidden><b>${meta.title}.</b> ${meta.note}${active === "currents" && flowMode === "lines" ? FLOW_NOTE : ""}${active === "wind" && flowMode === "lines" ? WIND_NOTE : ""}${active === "radar" && flowMode === "lines" ? RADAR_NOTE : ""}${isWaves() ? waveNote() : ""}${span}${run} <span class="field-credit">${credit}</span></p>`;
     if (overlay && !wt) {
       const of = watFrame >= 0 ? overlay.frames[watFrame] : null;
       body += `<div class="field-key field-overlay"><span class="field-name" title="${META.wat.title}">+ ${META.wat.short}</span><span class="field-when">${of ? `NWPS ${of.cycle.slice(11, 13)}Z run` : "no model hour"}</span>
@@ -3346,17 +3400,18 @@ function draw(map: maplibregl.Map): void {
   drawProbeCell(map); // after a theme switch, the outline comes back on top
 }
 
-/** The model cells' outlines over the currents, wind or waves shading, beneath the arrows, when asked for. */
+/** The cells' outlines over the currents, HF radar, wind or waves shading, beneath the arrows, when asked for. */
 function addCellEdges(map: maplibregl.Map): void {
   if (!cellEdges) return;
   const cur = !!map.getLayer("cur-fill");
-  if (!cur && !map.getLayer("wind-fill")) return;
-  const before = cur ? "cur-arrows" : "wind-arrows";
+  const rad = !cur && !!map.getLayer("radar-fill");
+  if (!cur && !rad && !map.getLayer("wind-fill")) return;
+  const before = cur ? "cur-arrows" : rad ? "radar-arrows" : "wind-arrows";
   map.addLayer(
     {
       id: "cell-edge",
       type: "line",
-      source: cur ? "cur-mesh" : "wind-cells",
+      source: cur ? "cur-mesh" : rad ? "radar-cells" : "wind-cells",
       ...(isWaves() ? { filter: ["!=", ["get", "land"], 1] as maplibregl.FilterSpecification } : {}),
       paint: { "line-color": mapTheme() === "light" ? "#1c2a48" : "#f4f1e8", "line-opacity": 0.3, "line-width": 0.5 },
     },

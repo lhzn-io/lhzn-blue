@@ -170,6 +170,30 @@ export function necofsWaveField(g: { n: number; lon: number[]; lat: number[]; tr
     mesh: { nx: g.n, ny: 1, corner_lon: [], corner_lat: [], centre_lon: g.lon, centre_lat: g.lat, land: rings.map((r) => (r.length > 3 ? 0 : 1)), arrow_level: pointLevels(g.lon, g.lat), version: g.n, tri: g.tri, rings },
   };
 }
+/** The jobs' NECOFS waves document (wave_grids: the Sound's v1/fields/wave-grids.json, or a waterway's
+ * fields/necofs-waves.json): every 3 hours of NECOFS's newest run on its mesh nodes, under `models.necofs`. */
+export interface NecofsWavesDoc {
+  generated_at: string;
+  encoding: NecofsEncoding;
+  models: Record<string, NecofsWavesModel> | NecofsWavesModel[];
+}
+export interface NecofsWavesModel {
+  id: string;
+  attribution?: string;
+  source?: string;
+  grid: { type: string; n: number; lon: number[]; lat: number[]; tri: number[] };
+  frames: { valid_time: string; issue_time?: string | null; lead_h?: number | null; hs: string; dir: string; tp?: string }[]; // NECOFS: no run named
+}
+
+/** The waves field for the map from a NECOFS waves document (both pages' loaders call it); throws without NECOFS
+ * nodes in it. */
+export function necofsWavesFromDoc(doc: NecofsWavesDoc): WindField {
+  const m = (Array.isArray(doc.models) ? doc.models : Object.values(doc.models)).find((x) => x.id === "necofs");
+  if (!m || m.grid.type !== "nodes") throw new Error("waves file: no NECOFS nodes");
+  const frames = necofsWaveFrames(m.frames.map((x) => ({ valid_time: x.valid_time, cycle: x.issue_time ?? "", lead: x.lead_h ?? NaN, hs: x.hs, dir: x.dir, tp: x.tp })), doc.encoding);
+  const source = m.source ?? "NECOFS/UMASSD wave forecast (UMass Dartmouth SMAST), on the GOM7 mesh's nodes";
+  return necofsWaveField(m.grid, frames, { generated_at: doc.generated_at, source, attribution: m.attribution || "NECOFS/UMASSD" });
+}
 const waveName = (w: WindField) => (w.model === "necofs" ? "NECOFS" : "NWPS");
 /** A frame's run ("12Z run, 9 h ahead"), or "newest run" for NECOFS's map file, whose frames do not name it. */
 const runText = (f: WindField["frames"][number], lead = true) =>

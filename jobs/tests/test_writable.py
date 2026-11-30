@@ -25,6 +25,7 @@ REGION = [
     "v1/piscataqua-region/live.json", "v1/piscataqua-region/history.json",
     "v1/piscataqua-region/fields/currents.bin", "v1/piscataqua-region/fields/currents-mesh.json",
     "v1/piscataqua-region/fields/sst.json", "v1/piscataqua-region/fields/hrrr-wind.json",
+    "v1/piscataqua-region/fields/necofs-waves.json",
     "v1/piscataqua-region/fields/sst-90d.bin", "v1/piscataqua-region/hrrr-history.json",
 ]
 REFUSED = [

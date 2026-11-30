@@ -33,6 +33,10 @@ run start is archived, so each file holds the whole run. Contents: the read as i
 mean period T0m1, node coordinates, triangles), NetCDF4 through h5netcdf packed to int16 with zlib, crediting NECOFS/UMASSD. Never
 served.
 
+A waterway with its own box (the Piscataqua Region, region.py) gets NECOFS alone over that box through
+``region_build``: the same layout with one model, asked in the same hours, written only when a new run appears (one
+Workers KV write a day).
+
 Published layout (``v1/fields/wave-grids.json``): ``{schema, generated_at, box, encoding, times, models}``. Each
 model: ``{id, label, grid_label, spacing_km, source, attribution, period, run, grid, frames}``. ``grid`` is
 ``{type: "quads", nx, ny, lon, lat, land}`` (NWPS: cell corners, (ny+1) x (nx+1), row-major from the south-west, and a
@@ -79,6 +83,8 @@ BUOY_KEY = "v1/waves-necofs.json"
 ARCHIVE_NAME = re.compile(r"\d{4}/\d{2}/necofs_waves_gom7_\d{8}_\d{2}\.nc")
 NECOFS_SOURCE = "NECOFS/UMASSD wave forecast (UMass Dartmouth SMAST), on the GOM7 mesh's nodes"
 NWPS_SOURCE = "NWS Nearshore Wave Prediction System (SWAN), WFO New York grid CG1, on the model's own 1.8 km cells"
+ENCODING = {"type": "uint8 base64", "hs_step": HS_STEP, "dir_step": DIR_STEP, "tp_step": TP_STEP, "none": NONE,
+            "dir": "direction of travel, degrees clockwise from north"}
 
 
 def _naive(t) -> pd.Timestamp:
@@ -167,10 +173,10 @@ def necofs_model(ds, times: list[pd.Timestamp]) -> dict:
     }
 
 
-def _read_necofs(start: pd.Timestamp, hours: int):
+def _read_necofs(start: pd.Timestamp, hours: int, box=BOX):
     from forcingkit.fetchers import necofs
 
-    return necofs.read_waves(list(BOX), start, hours, ("hs", "wdir", "tpeak"))
+    return necofs.read_waves(list(box), start, hours, ("hs", "wdir", "tpeak"))
 
 
 def read_window(now: pd.Timestamp, first: pd.Timestamp) -> tuple[pd.Timestamp, int]:
@@ -220,12 +226,38 @@ def build(prev: dict | None, nwps_doc: dict | None, end=None, read_necofs=_read_
         "schema": SCHEMA,
         "generated_at": iso(pd.Timestamp(now).tz_localize("UTC")),
         "box": list(BOX),
-        "encoding": {"type": "uint8 base64", "hs_step": HS_STEP, "dir_step": DIR_STEP, "tp_step": TP_STEP, "none": NONE,
-                     "dir": "direction of travel, degrees clockwise from north"},
+        "encoding": ENCODING,
         "times": sorted(wanted),
         "models": {k: models[k] for k in ("nwps", "necofs") if k in models},
     }
     return out, summary
+
+
+def region_build(prev: dict | None, box, end=None, read_necofs=None) -> tuple[dict | None, dict]:
+    """NECOFS alone over a waterway's own box, laid out as wave-grids.json: the new file, or None when the run is the
+    one held (or NECOFS is not asked this hour); and a summary. A failed read raises, so the caller records it and the
+    held file stays."""
+    now = _naive(end or now_utc())
+    times = frame_times(now)
+    read = read_necofs or (lambda start, hours: _read_necofs(start, hours, box))
+    old = (prev or {}).get("models", {}).get("necofs") if (prev or {}).get("box") == list(box) else None
+    reach = _reach(old)
+    ask = old is None or now.hour in NECOFS_CHECK_UTC or reach is None or reach < now + pd.Timedelta(hours=NECOFS_MIN_REACH_H)
+    summary: dict = {"asked_necofs": ask}
+    if not ask:
+        return None, summary
+    model = {**necofs_model(read(*read_window(now, times[0])), times), "grid_label": "mesh nodes"}
+    summary.update(run=model["run"], nodes=model["grid"]["n"], frames=len(model["frames"]))
+    if old and model["run"] == old.get("run"):
+        return None, summary
+    return {
+        "schema": SCHEMA,
+        "generated_at": iso(pd.Timestamp(now).tz_localize("UTC")),
+        "box": list(box),
+        "encoding": ENCODING,
+        "times": sorted({_key(t) for t in times}),
+        "models": {"necofs": model},
+    }, summary
 
 
 def _value(v: float, digits: int) -> float | int | None:

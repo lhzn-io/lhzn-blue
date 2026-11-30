@@ -2079,24 +2079,11 @@ function waveDayData(day: string, model: "nwps" | "necofs"): Promise<import("../
 
 /** NECOFS's waves for the map, from the models page's file (v1/fields/wave-grids.json: every 3 hours of its newest
  * run, on its mesh nodes), drawn when the key's NWPS | NECOFS switch says so. */
-type WaveGridModel = {
-  id: string;
-  attribution: string;
-  grid: { type: string; n: number; lon: number[]; lat: number[]; tri: number[] };
-  frames: { valid_time: string; issue_time?: string | null; lead_h?: number | null; hs: string; dir: string; tp?: string }[]; // NECOFS: no run named
-};
 let necofsWavesLoad: Promise<FieldData> | null = null;
 function necofsWavesData(): Promise<FieldData> {
-  necofsWavesLoad ??= Promise.all([
-    getJson<{ generated_at: string; encoding: import("../fields").NecofsEncoding; models: WaveGridModel[] | Record<string, WaveGridModel> }>(`${DATA}/fields/wave-grids.json`),
-    import("../fields"),
-  ]).then(([wg, f]) => {
-    const m = (Array.isArray(wg.models) ? wg.models : Object.values(wg.models)).find((x) => x.id === "necofs");
-    if (!m || m.grid.type !== "nodes") throw new Error("wave-grids.json: no NECOFS nodes");
-    const frames = f.necofsWaveFrames(m.frames.map((x) => ({ valid_time: x.valid_time, cycle: x.issue_time ?? "", lead: x.lead_h ?? NaN, hs: x.hs, dir: x.dir, tp: x.tp })), wg.encoding);
-    const source = "NECOFS/UMASSD wave forecast (UMass Dartmouth SMAST), on the GOM7 mesh's nodes";
-    return { wind: f.necofsWaveField(m.grid, frames, { generated_at: wg.generated_at, source, attribution: m.attribution || "NECOFS/UMASSD" }) };
-  });
+  necofsWavesLoad ??= Promise.all([getJson<import("../fields").NecofsWavesDoc>(`${DATA}/fields/wave-grids.json`), import("../fields")]).then(
+    ([doc, f]) => ({ wind: f.necofsWavesFromDoc(doc) }),
+  );
   necofsWavesLoad.catch(() => {
     necofsWavesLoad = null; // try again next time
   });

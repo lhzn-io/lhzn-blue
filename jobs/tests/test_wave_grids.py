@@ -178,3 +178,32 @@ def test_publish_archives_only_when_it_read_necofs(tmp_path, monkeypatch):
     monkeypatch.setattr(wg, "_read_necofs", never)
     wg.publish(store, T("2026-11-25T19:30"), archive_root=str(arch))  # outside its hours: not asked, nothing archived
     assert len(list(arch.rglob("*.nc"))) == 1
+
+
+BOX_P = (-70.95, 42.88, -70.55, 43.2)
+
+
+def test_region_build_writes_necofs_alone_once_per_run():
+    out, s = wg.region_build(None, BOX_P, T("2026-11-25T12:30"), read_necofs=lambda start, hours: necofs_ds())
+    assert out is not None and set(out["models"]) == {"necofs"} and out["box"] == list(BOX_P)
+    m = out["models"]["necofs"]
+    assert m["grid"]["type"] == "nodes" and m["grid"]["n"] == 4 and len(m["grid"]["tri"]) == 6
+    assert out["encoding"] == wg.ENCODING and s["frames"] == len(m["frames"]) > 0
+    again, s2 = wg.region_build(out, BOX_P, T("2026-11-25T13:30"), read_necofs=lambda start, hours: necofs_ds())
+    assert again is None and s2["asked_necofs"]  # asked (morning hours) but the same run
+
+
+def test_region_build_asks_only_in_necofs_hours_or_when_short():
+    out, _ = wg.region_build(None, BOX_P, T("2026-11-25T12:30"), read_necofs=lambda start, hours: necofs_ds(hours=120))
+    later, s = wg.region_build(out, BOX_P, T("2026-11-25T20:30"), read_necofs=never)
+    assert later is None and not s["asked_necofs"]
+
+
+def test_region_build_raises_on_a_failed_read_and_rereads_for_another_box():
+    def fails(start, hours):
+        raise RuntimeError("server down")
+    with pytest.raises(RuntimeError):
+        wg.region_build(None, BOX_P, T("2026-11-25T12:30"), read_necofs=fails)
+    out, _ = wg.region_build(None, BOX_P, T("2026-11-25T12:30"), read_necofs=lambda start, hours: necofs_ds(hours=120))
+    moved, s = wg.region_build(out, (-71.0, 42.8, -70.5, 43.3), T("2026-11-25T20:30"), read_necofs=lambda start, hours: necofs_ds(hours=120))
+    assert s["asked_necofs"] and moved is not None  # a held file for another box counts as none

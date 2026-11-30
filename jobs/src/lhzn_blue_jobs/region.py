@@ -11,9 +11,10 @@ Its stations live in one registry (stations/piscataqua-region.json) and its outp
   NECOFS surface currents over the box, hourly, and the MUR SST raster with its 90-day history.
 - region-wind, every third hour: the HRRR 10 m wind over the box (no history file), then
   v1/piscataqua-region/hrrr-history.json: HRRR's last forecast before each hour at the UNH buoys, the last 30 days,
-  the stand-in the page draws where a buoy has no reading (``standin``).
+  the stand-in the page draws where a buoy has no reading (``standin``), then the NECOFS waves over the same box on
+  the mesh's own nodes (fields/necofs-waves.json, wave_grids.region_build), written when a new run appears.
 
-About 45 writes a day in all.
+About 46 writes a day in all.
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ import pandas as pd
 
 from insitukit.erddap import NERACOOS_URL, Erddap
 
-from . import asos, fields, hrrr_grid, meters, outages, piscataqua, rivers, shore
+from . import asos, fields, hrrr_grid, meters, outages, piscataqua, rivers, shore, wave_grids
 from .build import Store, decode_frame, encode_frame, iso, now_utc
 
 log = logging.getLogger(__name__)
@@ -428,6 +429,14 @@ def publish_wind(store: Store) -> list[str]:
         standin(store)
     except Exception as exc:
         outages.record(failed, "region hrrr-history", exc, log)
+    rel = key(reg, "fields/necofs-waves.json")
+    try:
+        doc, summary = wave_grids.region_build(store.read_json(rel), box)
+        log.info("region NECOFS waves: %s", summary)
+        if doc is not None:
+            store.write_json(rel, doc, max_age=3600)
+    except Exception as exc:  # the held file stays; the page shows the hours it reaches
+        outages.record(failed, "region necofs-waves", exc, log)
     return failed
 
 

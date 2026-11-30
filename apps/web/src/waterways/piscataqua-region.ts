@@ -24,6 +24,7 @@ export const PISCATAQUA_REGION: WaterwayConfig<Theme> = {
     { kind: "none", label: "None" },
     { kind: "currents", label: "Currents (NECOFS)" },
     { kind: "wind", label: "Wind (HRRR)" },
+    { kind: "waves", label: "Waves (NECOFS)" },
     { kind: "sst", label: "Sea surface temperature" },
   ],
   stationThemes: { buoy: ["water", "weather"], shore: ["tides"], level: ["tides"], meter: ["currents"], gauge: ["rivers"], airport: ["weather"] },

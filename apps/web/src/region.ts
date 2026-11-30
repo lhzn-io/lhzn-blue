@@ -14,7 +14,7 @@ import "./region.css";
 import registry from "../../../stations/piscataqua-region.json";
 import { cssVar, markAsOf, renderLines, type Area, type Line } from "@lhzn-io/timecharts/chart";
 import type { Pin } from "./map";
-import type { FieldControls, FieldData, FieldKind, RasterHistory } from "./fields";
+import type { FieldControls, FieldData, FieldKind, NecofsWavesDoc, RasterHistory } from "./fields";
 import { compass, LIGHT_KT, windArrow, windGlyphs } from "@lhzn-io/timecharts/wind-dir";
 import { chainButton, navigateTo, revealLinked, wireLinks } from "./links";
 import { BUOY_VIEWS, buoyCardsHtml, buoyViewSwitchHtml, drawBuoyFigures, type BuoyCtx, type BuoyView } from "./buoy-views";
@@ -568,6 +568,7 @@ function fieldData(kind: FieldKind): Promise<FieldData> {
     const load: Promise<FieldData> =
       kind === "currents" ? Promise.all([get<FieldData["mesh"]>("currents-mesh.json"), import("./fields").then((f) => f.loadCurrents(`${DATA}/fields/`, { cache: "no-cache" }))]).then(([mesh, currents]) => ({ mesh, currents }))
         : kind === "wind" ? get<FieldData["wind"]>("hrrr-wind.json").then((wind) => ({ wind }))
+        : kind === "waves" ? get<NecofsWavesDoc>("necofs-waves.json").then(async (doc) => ({ wind: (await import("./fields")).necofsWavesFromDoc(doc) }))
           : get<FieldData["raster"]>(`${kind}.json`).then((raster) => ({ raster }));
     fieldCache.set(kind, load.catch((err) => {
       fieldCache.delete(kind);
@@ -603,6 +604,8 @@ function controls(): FieldControls {
       void syncField();
     },
     speed: { label: UL(), perCms: perCms(), digits: curDigits() },
+    // HRRR wind as light lines over the wave crests.
+    windField: async () => (await fieldData("wind").catch(() => ({}) as FieldData)).wind,
   };
 }
 
@@ -677,6 +680,16 @@ function applyLinkedTime(tl: typeof import("./timeline"), p: URLSearchParams): {
 
 let TL: typeof import("./timeline") | null = null;
 
+/** How the currents, wind and waves are drawn, as fields.ts announces it ("flow=arrows", "anim=0", "wshade=height",
+ * "wl=0", "raw=1", "cells=1"), kept in the link; fields.ts reads them back from the address on load, so the link's own
+ * are kept until it announces. */
+const FLOW_KEYS: [string, string][] = [["flow", "arrows"], ["anim", "0"], ["wshade", "height"], ["wl", "0"], ["raw", "1"], ["cells", "1"]];
+let flowLink: [string, string][] = FLOW_KEYS.filter(([k, v]) => LINK.get(k) === v);
+document.addEventListener("lhzn-flow", (e) => {
+  flowLink = (e as CustomEvent<[string, string][]>).detail;
+  writeLink();
+});
+
 /** The page's address for what is on screen: view, buoy variable, layer, time, and optionally an anchor (a station's
  * card "st-SEAV", a plot "pl-GBB-temp-yoy"). */
 function linkUrl(anchor?: string): string {
@@ -684,6 +697,7 @@ function linkUrl(anchor?: string): string {
   if (theme !== THEMES[0].key) q.push(`view=${theme}`);
   if (theme === "water" && bview !== "temp") q.push(`var=${bview}`);
   if (layer !== themeLayer()) q.push(`layer=${layer}`);
+  if (layer === "currents" || layer === "wind" || layer === "waves") for (const [k, v] of flowLink) q.push(`${k}=${encodeURIComponent(v)}`);
   const t = TL?.linkTime();
   if (t) q.push(`t=${encodeURIComponent(t)}`);
   return location.pathname + (q.length ? `?${q.join("&")}` : "") + (anchor ? `#${anchor}` : "");

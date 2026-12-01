@@ -2,8 +2,9 @@
  * "Ocean models compared" (/northeast-shelf/ocean-models/): two regional ocean models' currents side by side, each on its
  * own cells, from Cape Hatteras to Nova Scotia: NECOFS (FVCOM, an unstructured triangle mesh, UMass Dartmouth)
  * and DOPPIO (ROMS, a 7 km curvilinear grid, Rutgers for MARACOOS). Each panel is a small MapLibre map, as on the
- * wind models page: the cells as a translucent fill colored by speed, thin cell outlines, and a light arrow per cell
- * for the direction only (MapLibre's symbol collision thins them, the coarse lattice first). One slider steps both
+ * wind models page: the cells as a translucent fill colored by speed, thin cell outlines, and the direction as
+ * streamlines traced through each model's own cells (streamlets.ts, as on the Sound's currents layer), or, if chosen, a
+ * light arrow per cell (MapLibre's symbol collision thins them, the coarse lattice first). One slider steps both
  * through the same frames; pan or zoom one map and the other follows.
  *
  * Period: the latest daily run (2-hourly, 24 hours back to 72 ahead), or a span of archived UTC days (hourly), each
@@ -35,6 +36,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import maplibregl from "maplibre-gl";
 import type { Feature, FeatureCollection } from "geojson";
 import { BASEMAP_STYLES } from "./basemap";
+import { Streamlets, type FlowMesh } from "./streamlets";
 
 const TILES = import.meta.env.DEV ? "/tiles/shelf/v1/" : "https://tiles.lhzn.blue/shelf/v1/";
 const $ = (id: string) => document.getElementById(id)!;
@@ -403,15 +405,21 @@ interface Panel {
   cap: HTMLElement;
   map: maplibregl.Map | null;
   popup: maplibregl.Popup | null; // the cell's values at the reader's point
+  flow: Streamlets | null; // the streamlines, while shown
+  flowOf: Cells[]; // the blobs they are traced through
+  flowMesh: FlowGrid | null;
 }
 type Period = { kind: "forecast" } | { kind: "days"; from: string; to: string };
-/** What each map draws, the same on both: the currents (cells by speed, arrows), the cell outlines, the depth lines. */
-type Layer = "color" | "arrows" | "grid" | "depth" | "names" | "mpa" | "obs";
-const LAYERS: Layer[] = ["color", "arrows", "grid", "depth", "names", "mpa", "obs"];
-// Undersea names and protected areas are off until asked for; the moorings are on, on the days that have them.
-const DEFAULT_LAYERS: Layer[] = ["color", "arrows", "grid", "depth", "obs"];
+/** What each map draws, the same on both: the currents (cells by speed; direction by streamlines or arrows), the cell
+ * outlines, the depth lines. */
+type Layer = "color" | "lines" | "arrows" | "grid" | "depth" | "names" | "mpa" | "obs";
+const LAYERS: Layer[] = ["color", "lines", "arrows", "grid", "depth", "names", "mpa", "obs"];
+// Undersea names, protected areas and arrows are off until asked for; the moorings are on, on the days that have them.
+// A link from before the streamlines lists its layers, arrows among them and lines not, so it opens as it did.
+const DEFAULT_LAYERS: Layer[] = ["color", "lines", "grid", "depth", "obs"];
 const LAYER_IDS: Record<Layer, string[]> = {
   color: ["cells"],
+  lines: [], // a canvas over the map (streamlets.ts), not a map layer
   arrows: ["arrows"],
   grid: ["cell-lines"],
   depth: ["isobaths", "isobaths-50", "isobath-labels"],
@@ -515,6 +523,105 @@ function features(p: Panel): { cells: FeatureCollection; arrows: FeatureCollecti
     }
   }
   return { cells: { type: "FeatureCollection", features: cells }, arrows: { type: "FeatureCollection", features: arrows } };
+}
+
+// ---------- Streamlines ----------
+
+/** The streamlines' mesh: the blobs' cells as triangles (a quad as two), nodes shared across tile seams, and for each
+ * triangle the blob and element whose vector it takes. */
+interface FlowGrid {
+  mesh: FlowMesh;
+  blob: Int32Array;
+  elem: Int32Array;
+}
+
+/** The blobs a panel's streamlines are traced through: only its model's own cells. NECOFS's averaged view holds its
+ * means in DOPPIO's cells, a regridded field, so it gets none (arrows stand in, see arrowsInstead); its lines come
+ * with its own triangles, from zoom 7. */
+function flowBlobs(p: Panel): Cells[] {
+  if (!shown.has("lines") || (p.id === "necofs" && !nativeNow(p))) return [];
+  return drawn(p).map((x) => x.c);
+}
+
+function flowGrid(blobs: Cells[]): FlowGrid {
+  const nodes: [number, number][] = [];
+  const at = new Map<string, number>();
+  const triangles: [number, number, number][] = [];
+  const blob: number[] = [];
+  const elem: number[] = [];
+  blobs.forEach((c, b) => {
+    const id = new Int32Array(c.nodes.length / 2);
+    for (let n = 0; n < id.length; n++) {
+      // Tiles cut from one mesh repeat their seam nodes with the same float32 values: one node, so lines run on.
+      const key = `${c.nodes[2 * n]},${c.nodes[2 * n + 1]}`;
+      let k = at.get(key);
+      if (k === undefined) {
+        k = nodes.length;
+        nodes.push([c.nodes[2 * n], c.nodes[2 * n + 1]]);
+        at.set(key, k);
+      }
+      id[n] = k;
+    }
+    const tri = (a: number, b2: number, d: number, i: number) => {
+      if (a === b2 || b2 === d || a === d) return; // degenerate
+      triangles.push([a, b2, d]);
+      blob.push(b);
+      elem.push(i);
+    };
+    for (let i = 0; i < c.m; i++) {
+      const v = (t: number) => id[c.elems[i * c.verts + t]];
+      tri(v(0), v(1), v(2), i);
+      if (c.verts === 4) tri(v(0), v(2), v(3), i); // a quad's second half; nothing for a triangle stored as four nodes
+    }
+  });
+  return { mesh: { nodes, triangles }, blob: Int32Array.from(blob), elem: Int32Array.from(elem) };
+}
+
+/** Streamlines chosen, but the panel has no lines of its own to draw: NECOFS's averaged view shows its arrows. */
+const arrowsInstead = (p: Panel) => p.id === "necofs" && shown.has("lines") && !nativeNow(p);
+
+/** Ink and rim for the lines, as on the Sound's currents layer. */
+function styleFlow(p: Panel): void {
+  const light = theme() === "light";
+  p.flow?.setStyle(light ? "#1c2a48" : "#f4f1e8", light ? "#fbf8f1" : "#10182a");
+}
+
+/** The panel's streamlines at the current frame: a new mesh when the blobs drawn change, else only the vectors. */
+function drawFlow(p: Panel): void {
+  if (p.map?.getLayer("arrows"))
+    p.map.setLayoutProperty("arrows", "visibility", shown.has("arrows") || arrowsInstead(p) ? "visible" : "none");
+  const blobs = p.map ? flowBlobs(p) : [];
+  if (!blobs.length) {
+    p.flow?.destroy();
+    p.flow = null;
+    p.flowOf = [];
+    p.flowMesh = null;
+    return;
+  }
+  if (!p.flow || !p.flowMesh || blobs.length !== p.flowOf.length || blobs.some((c, k) => c !== p.flowOf[k])) {
+    p.flow?.destroy();
+    p.flowMesh = flowGrid(blobs);
+    p.flowOf = blobs;
+    p.flow = new Streamlets(p.map!, p.flowMesh.mesh); // cm/s, as the blobs hold them
+    styleFlow(p);
+  }
+  const j = stepOf(p);
+  if (j < 0) return p.flow.setField(null, null);
+  const g = p.flowMesh;
+  const n = g.blob.length;
+  const u = new Float32Array(n);
+  const v = new Float32Array(n);
+  for (let t = 0; t < n; t++) {
+    const c = blobs[g.blob[t]];
+    const i = g.elem[t];
+    if (j >= c.steps) {
+      u[t] = v[t] = NaN; // a gap: lines stop at its edge
+      continue;
+    }
+    u[t] = c.q[j * 2 * c.m + i] * c.k;
+    v[t] = c.q[j * 2 * c.m + c.m + i] * c.k;
+  }
+  p.flow.setField(u, v);
 }
 
 /** The moorings at the current hour and chosen depth, each with its hour mean (none at the surface or in a gap). */
@@ -874,6 +981,8 @@ function addLayers(p: Panel): void {
     paint: { "icon-color": gold, "icon-halo-color": ink === "#ffffff" ? "#1c2a48" : "#ffffff", "icon-halo-width": 1.2 },
   });
   applyLayers(map);
+  styleFlow(p);
+  drawFlow(p);
 }
 
 /** An overlay's file, once: both maps get it as soon as it arrives. */
@@ -945,6 +1054,7 @@ function wireLayers(): void {
       else shown.delete(b.value as Layer);
       show();
       for (const p of panels) if (p.map) applyLayers(p.map);
+      for (const p of panels) drawFlow(p);
       for (const p of panels) p.cap.innerHTML = caption(p);
       void drawSeries();
       if (valuesAt) showValues(valuesAt);
@@ -1151,6 +1261,7 @@ function drawPanel(p: Panel): void {
   const d = features(p);
   cells.setData(d.cells);
   arrows.setData(d.arrows);
+  drawFlow(p);
   (p.map.getSource("obs") as maplibregl.GeoJSONSource | undefined)?.setData(obsFeatures());
   refreshValues(p);
 }
@@ -1265,7 +1376,7 @@ function caption(p: Panel): string {
     const loading = inViewKeys.some((k) => !tileCache.has(tileKey(src, k)));
     sub = `${p.unit}, ${nf.format(n)} in view${loading ? "; loading" : ""}`;
   } else if (lod === "native") sub = "averaged to DOPPIO cells; loading triangles";
-  else sub = `averaged to DOPPIO cells; zoom in${tooMany ? " further" : ""} for triangles`;
+  else sub = `averaged to DOPPIO cells${arrowsInstead(p) ? ", arrows" : ""}; zoom in${tooMany ? " further" : ""} for ${shown.has("lines") ? "streamlines" : "triangles"}`;
   return `<span class="cap-label">${p.label}</span><span class="cap-sub">${sub}</span>${scoreLine(p)}`;
 }
 
@@ -1589,7 +1700,7 @@ async function main(): Promise<void> {
     box.dataset.model = id;
     f.append(cap, box);
     host.append(f);
-    panels.push({ id, label, unit, iso: (isos[i] as FeatureCollection | null) ?? null, box, cap, map: null, popup: null });
+    panels.push({ id, label, unit, iso: (isos[i] as FeatureCollection | null) ?? null, box, cap, map: null, popup: null, flow: null, flowOf: [], flowMesh: null });
   });
 
   // The period the address asks for: its days; or, for an hour alone, the forecast if it holds it, else its day.
@@ -1625,6 +1736,7 @@ async function main(): Promise<void> {
     w.__shCaptions = () => panels.map((p) => p.cap.textContent ?? "");
     w.__shCounts = () => panels.map((p) => features(p).cells.features.length);
     w.__shLod = () => ({ lod, tooMany, inView: inViewKeys.length, cached: tileCache.size });
+    w.__shFlow = () => panels.map((p) => ({ id: p.id, on: !!p.flow, triangles: p.flowMesh?.blob.length ?? 0 }));
     w.__shPeriod = () => ({ period, frames: frames.length, sources: sources.map((s) => s.key) });
   }
 }

@@ -82,6 +82,7 @@
 @media (max-width: 860px) {
   .mg-map.sh-map { height: 340px; }
   .sh-grid figcaption .cap-sub { display: inline; } /* the site hides it on phones; here it says what is drawn */
+  .sh-grid figcaption .cap-label { flex: 0 0 auto; } /* a long phrase wraps under the name rather than over it */
 }
 @media (max-width: 760px) {
   .mg-controls.sh-controls {

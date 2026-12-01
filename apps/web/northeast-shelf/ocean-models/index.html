@@ -95,7 +95,8 @@
         <fieldset class="sh-layers" id="layers">
           <legend>Show</legend>
           <label><input type="checkbox" value="color" checked /> Color</label>
-          <label><input type="checkbox" value="arrows" checked /> Arrows</label>
+          <label><input type="checkbox" value="lines" checked /> Streamlines</label>
+          <label><input type="checkbox" value="arrows" /> Arrows</label>
           <label><input type="checkbox" value="grid" checked /> Grid</label>
           <label><input type="checkbox" value="depth" checked /> Depth lines</label>
           <label><input type="checkbox" value="names" /> Undersea names</label>
@@ -140,7 +141,12 @@
             <b>Values.</b> Each model's top layer (Surface), or a fixed depth below the surface, interpolated between
             the model's own layers; cells shallower than that depth are left out. Field: current speed, temperature
             (&deg;C) or salinity (practical salinity), each element of NECOFS taking the mean of its three nodes.
-            Arrow: current direction, fixed length. Gray lines: each model's own depth, 100 to 3000 m (50 m from
+            Direction: <a href="/references/#ware2014improving">streamlines</a>, evenly spaced on screen
+            (<a href="/references/#jobard1997evenly">Jobard and Lefer 1997</a>) and traced through each model's own cells,
+            with marks spaced evenly in travel time, so they close up where the current is slow; they stop at the edge of
+            the model's water. They are the flow at one hour, not where the water goes over the following hours. NECOFS's
+            averaged view shows its arrows in their place; its lines start at zoom 7, on its own triangles. Arrows, if chosen: one per cell,
+            fixed length. Gray lines: each model's own depth, 100 to 3000 m (50 m from
             zoom 7). Hover over a cell, or tap it, for its values on both maps, its center, and the model's own depth there (averaged, like the values, in NECOFS's averaged view). The depth maps and readouts follow
             <a href="/references/#gao2027seavizkit">3DSeaVizKit</a>'s horizontal depth maps and hover values, kept here on
             each model's own grid rather than regridded.
@@ -148,7 +154,7 @@
           <p>
             <b>Colors.</b> Fixed scales: speed on the site's currents scale; temperature 0 to 30 &deg;C and salinity 29
             to 37 after cmocean's thermal and haline (<a href="/references/#thyng2016cmocean">Thyng et al. 2016</a>).
-            Show: color, arrows, grid (cell outlines) and depth lines, each on or off on both maps; with the color
+            Show: color, streamlines, arrows, grid (cell outlines) and depth lines, each on or off on both maps; with the color
             off, the two models' grids and depths compare alone.
           </p>
           <p>

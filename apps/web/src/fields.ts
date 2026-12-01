@@ -2276,12 +2276,15 @@ function comfortLine(src: PointSources, lng: number, lat: number): string | null
 let pointSrc: PointSources | null = null; // loaded on the first click
 let probeRing: [number, number][] | null = null; // the clicked cell's outline (lon, lat corners) while its readout is open
 
-/** The clicked model cell as a ring: the wave model's cell, or HRRR's where the waves have none (land, the edge). */
+/** The clicked model cell as a ring: the wave model's cell (NWPS's grid cell, or NECOFS's mesh cell around its node), or
+ * HRRR's where the waves have none (land, the edge). */
 function cellRing(src: PointSources, lng: number, lat: number): [number, number][] | null {
   for (const [w, km] of [[src.waves, 2], [src.wind, 3]] as const) {
     if (!w) continue;
     const id = nearestCell(w.mesh, lng, lat, km);
     if (id < 0 || (w === src.waves && w.mesh.land[id])) continue;
+    const own = w.mesh.rings?.[id];
+    if (own) return [...own, own[0]];
     const { nx, corner_lon: x, corner_lat: y } = w.mesh;
     const j = Math.floor(id / nx);
     const i = id % nx;
@@ -2597,15 +2600,18 @@ function watLine(w: WatField, lng: number, lat: number, on: boolean, heads: { wa
     `<hr class="pop-rule"><small class="pop-src">${fmtProbe.format(new Date(f.valid_time))}, NWPS ${f.cycle.slice(11, 13)}Z + NECOFS (model)</small>`;
 }
 
-/** The readout at a point: wind, waves, the current (when its layer shows), and wind against tide. */
+/** The readout at a point: the comfort index (where the page sets a boat), the SST layer's value while it shows, wind,
+ * waves, the current, and wind against tide. */
 const necofsShown = () => isWaves() && data.wind?.model === "necofs";
 function pointText(lng: number, lat: number): string {
   const src = pointSrc ?? {};
+  const sst = active === "sst" && data.raster ? rasterText(data.raster, lng, lat) : null;
   const lines = [
-    comfortLine(src, lng, lat),
+    controls?.boat ? comfortLine(src, lng, lat) : null,
+    sst ? `<span class="pop-l1"><b>Sea surface temperature</b> ${sst}</span>` : null,
     src.wind ? windLine(src.wind, lng, lat) : null,
-    src.waves ? waveLine(src.waves, lng, lat, necofsShown() ? "Waves, NWPS" : "Waves") : null,
-    necofsShown() ? waveLine(data.wind!, lng, lat, "Waves, NECOFS") : null,
+    src.waves ? waveLine(src.waves, lng, lat, src.waves.model === "necofs" ? "Waves, NECOFS" : necofsShown() ? "Waves, NWPS" : "Waves") : null,
+    necofsShown() && src.waves?.model !== "necofs" ? waveLine(data.wind!, lng, lat, "Waves, NECOFS") : null,
     src.currents ? currentLine(src.currents, lng, lat) : null,
     src.wat ? watLine(src.wat, lng, lat, !!overlay || !!data.wat, headingsAt(src, lng, lat)) : null,
   ].filter((l): l is string => !!l);
@@ -2696,7 +2702,7 @@ function renderCell(): void {
     if (id >= 0 && !src.waves.mesh.land[id]) {
       rows.push(cellRow("Waves", metric ? "m" : "ft", cellSeries(src.waves, id), 2.5, metric ? 1 : 3.28084, metric ? 2 : 1, c.waves, t0, t1, cursor));
       const k = windFrameAt(src.waves);
-      if (k >= 0) notes.push(`waves NWPS ${src.waves.frames[k].cycle.slice(11, 13)}Z run`);
+      if (k >= 0) notes.push(`waves ${waveName(src.waves)} ${runText(src.waves.frames[k], false)}`);
     }
   }
   if (src.currents) {
@@ -2738,8 +2744,8 @@ function renderCell(): void {
         `<line x1="${x(cursor).toFixed(1)}" x2="${x(cursor).toFixed(1)}" y1="0" y2="14" class="cell-cursor"/></svg><span class="cell-read">${now}</span></div>`);
     }
   }
-  {
-    const boat = controls?.boat ?? "console";
+  if (controls?.boat) {
+    const boat = controls.boat;
     const W = 600;
     const x = (t: number) => ((t - t0) / (t1 - t0)) * W;
     let blocks = "";

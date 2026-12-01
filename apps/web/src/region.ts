@@ -764,6 +764,13 @@ function controls(): FieldControls {
     speed: { label: UL(), perCms: perCms(), digits: curDigits() },
     // HRRR wind as light lines over the wave crests.
     windField: async () => (await fieldData("wind").catch(() => ({}) as FieldData)).wind,
+    // A click reads every model at its point, whatever layer shows: HRRR wind, NECOFS waves and the NECOFS current.
+    point: async () => {
+      const [w, v, c] = await Promise.allSettled([fieldData("wind"), fieldData("waves"), fieldData("currents")]);
+      const ok = <T,>(r: PromiseSettledResult<T>) => (r.status === "fulfilled" ? r.value : undefined);
+      const cur = ok(c);
+      return { wind: ok(w)?.wind, waves: ok(v)?.wind, currents: cur?.mesh && cur.currents ? { mesh: cur.mesh, currents: cur.currents } : undefined };
+    },
   };
 }
 

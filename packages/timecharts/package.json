@@ -1,6 +1,6 @@
 {
   "name": "@lhzn-io/timecharts",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Time-series charts on one shared time axis, with the series helpers, ramps and theme tokens of longhorizon.blue",
   "license": "MIT",
   "author": "Long Horizon Observatory",

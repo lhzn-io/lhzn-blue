@@ -73,8 +73,9 @@ export interface StationData {
   anchor: number; // end of the recent timelines: now for live stations, the last reading otherwise
   met: Met | null; // weather at the station, recent window only
   metLong?: { wind: Hourly | null; air: Hourly | null; pressure: Hourly | null }; // daily history under the window, for the %iles
-  level: Hourly | null; // shore stations: water level, feet above MLLW
-  tides: TideEvent[]; // shore stations: predicted highs and lows
+  level: Hourly | null; // shore stations: water level, feet above the station's datum
+  tides: TideEvent[]; // shore stations: predicted highs and lows, on the same datum
+  datum?: string; // shore stations: the datum their levels are on ("NAVD88"); MLLW when absent
   levelNow: { time: string; ft: number } | null;
   waves: Waves | null; // buoys with a wave sensor: the live window, then the full record once loaded
   river?: RiverData; // the rivers sections
@@ -86,6 +87,10 @@ export interface StationData {
 /** A current meter: each bin's hourly current along the flood direction (knots, positive flood) and across it
  * (positive 90 degrees clockwise of the flood), nearest the meter first, and its latest reading at the bin NOAA
  * predicts (the real-time bin). */
+/** The datum a shore station's levels and predictions are on. The adapter gives predictions only on that datum, so a
+ * gauge on NAVD88 has none unless they were made for it. */
+export const datumOf = (d: StationData): string => d.datum ?? "MLLW";
+
 export interface MeterData {
   coops: string; // NOAA's id for it (nl0101), as the phase file names its point
   place: string;

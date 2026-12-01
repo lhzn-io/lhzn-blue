@@ -22,7 +22,7 @@ import { canFullScreen, FULL_SCREEN_ICON, wireFullScreen } from "@lhzn-io/timech
 import { AT, atFuture, atLabel, setAt, sparklineOf } from "./cursor";
 import { holdRoom } from "./room";
 import { pinTimeline } from "./pin-time";
-import { DEPTH_LABEL, isWater, noWaterSensor, obsState, overallState, type StationData, stationState, type VarKey, WATER_VARS } from "./station-data";
+import { datumOf, DEPTH_LABEL, isWater, noWaterSensor, obsState, overallState, type StationData, stationState, type VarKey, WATER_VARS } from "./station-data";
 import { stationPin, stationTables } from "./cells";
 import { configureModels } from "./models";
 import type { StationDataWaterway } from "./config";
@@ -3074,7 +3074,7 @@ function lineReading(d: StationData, key: Kind): string[] {
   // The departure page also states the water's level at the hour.
   if (key === "dep") {
     const lv = d.level?.at(t) ?? NaN;
-    slots.unshift(prSlot("Level", Number.isFinite(lv) ? prVal(ft1(lv), FT1_W) : PR_NONE, Number.isFinite(lv) ? `Measured water level: ${ft1(lv)} above MLLW` : "No level reading at this hour"));
+    slots.unshift(prSlot("Level", Number.isFinite(lv) ? prVal(ft1(lv), FT1_W) : PR_NONE, Number.isFinite(lv) ? `Measured water level: ${ft1(lv)} above ${datumOf(d)}` : "No level reading at this hour"));
   }
   return slots;
 }

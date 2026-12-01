@@ -4,7 +4,7 @@ import type { Line } from "@lhzn-io/timecharts/chart";
 import { DAY, grid, HOUR, type Hourly, type TideEvent } from "@lhzn-io/timecharts/series";
 import { fmtDate, fmtWhen, fmtWhenMin, lastValue, signedFt } from "./format";
 import { AT, atLabel } from "./cursor";
-import { overallState, type StationData } from "./station-data";
+import { datumOf, overallState, type StationData } from "./station-data";
 import type { Built } from "./figures";
 import { levelCell } from "./cells";
 import { OUTLOOK } from "./outlook";
@@ -176,7 +176,7 @@ export function drawLadder(d: StationData, x0: number, x1: number): void {
   g += ref(moderate, "var(--wp-flood)", "6 3", "moderate flood", true);
   g += ref(minor, "var(--wp-flood)", "", "minor flood", false);
   g += ref(mhhw, "var(--faint)", "5 4", "MHHW", false, true);
-  g += ref(0, "var(--faint)", "2 3", "MLLW", false, true);
+  g += ref(0, "var(--faint)", "2 3", datumOf(d), false, true);
   if (now >= x0 && now <= x1) g += `<line x1="${xn.toFixed(1)}" x2="${xn.toFixed(1)}" y1="${top - 4}" y2="${H - bot}" stroke="var(--wp-gold)" stroke-width="1.2"/><text x="${(xn + 5).toFixed(1)}" y="${H - bot - 6}" class="ld-ref">ahead: predicted</text>`;
   const beyond = (r: (typeof rows)[number]) => Number.isFinite(r.o) && (r.type === "H" ? r.o - r.ft : r.ft - r.o) > 0.5;
   for (const r of rows) if (Number.isFinite(r.o)) g += `<line x1="${x(r.t).toFixed(1)}" x2="${x(r.t).toFixed(1)}" y1="${y(r.ft).toFixed(1)}" y2="${y(r.o).toFixed(1)}" stroke="${beyond(r) ? "var(--wp-amber)" : "var(--wp-willow)"}" stroke-width="${beyond(r) ? 2 : 1.4}"/>`;
@@ -295,6 +295,6 @@ export function tidesTable(stations: StationData[], href: (d: StationData) => st
   return `<table class="status-grid" id="status-panel"><caption>${moonCaption(AT ?? Date.now() / 1000)}</caption>
     <thead><tr><th></th><th scope="col">Level</th><th scope="col">Departure</th><th scope="col">Next high</th><th scope="col">Next low</th><th scope="col">Below flood</th></tr></thead>
     <tbody>${rows.join("")}</tbody></table>
-    <p class="status-key">feet above MLLW, preliminary; highs and lows predicted; below flood: the next high plus the current departure, against NWS minor flood</p>`;
+    <p class="status-key">feet above ${shore.every((d) => datumOf(d) === "MLLW") ? "MLLW" : "MLLW, or the datum named"}, preliminary; highs and lows predicted; below flood: the next high plus the current departure, against NWS minor flood</p>`;
 }
 

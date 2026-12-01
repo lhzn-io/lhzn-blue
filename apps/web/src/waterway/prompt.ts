@@ -8,7 +8,7 @@ import { COVERAGE_MIN, DAY, fToC, grid, oxygenStatus, STRAT, yearLines, type Liv
 import { ago, cToF, f1, fmtEt, fmtUtc, signed, tideText } from "./format";
 import { AT, atLabel } from "./cursor";
 import { WIND_UNITS, windFmt, WU } from "./units";
-import { nextTide, type StationData, type VarKey } from "./station-data";
+import { datumOf, nextTide, type StationData, type VarKey } from "./station-data";
 import { valueAt } from "./cells";
 import { visibleYears } from "./figures";
 import { stratNow } from "./readouts";
@@ -98,8 +98,8 @@ function promptData(stations: StationData[]): string {
     if (M.waveSensor(st.id)) out.push(`  ${M.wavesText(st.id)}`);
     if (d.kind === "shore") {
       const e = nextTide(d);
-      if (d.levelNow) out.push(`  Water level ${d.levelNow.ft.toFixed(2)} ft above MLLW at ${fmtUtc(d.levelNow.time)} (preliminary).`);
-      if (e) out.push(`  Next predicted tide: ${tideText(e)} above MLLW (${fmtUtc(e.t)}).`);
+      if (d.levelNow) out.push(`  Water level ${d.levelNow.ft.toFixed(2)} ft above ${datumOf(d)} at ${fmtUtc(d.levelNow.time)} (preliminary).`);
+      if (e) out.push(`  Next predicted tide: ${tideText(e)} above ${datumOf(d)} (${fmtUtc(e.t)}).`);
     }
   }
   return out.join("\n");

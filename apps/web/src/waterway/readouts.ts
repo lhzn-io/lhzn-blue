@@ -6,7 +6,7 @@ import { HOUR, oxygenStatus, stratStatus, type Hourly, type LastObs } from "@lhz
 import { classify, percentileText, SEASONS, seasonalPercentile, trend, trendText, TRENDS, veerText } from "../trends";
 import { ago, cToF, f1, fmtDate, fmtWhenMin, hourOf, lastValue, signed, signedFt, tideText } from "./format";
 import { metricTemp, tempDeltaOfF, tempHtml, tempNum, waveFmt, waveUnit, WIND_UNITS, windFmt, WU } from "./units";
-import { nextTide, noWaterSensor, obsState, stationState, type FcValue, type StationData } from "./station-data";
+import { datumOf, nextTide, noWaterSensor, obsState, stationState, type FcValue, type StationData } from "./station-data";
 import { runText } from "./cells";
 import { M } from "./models";
 import { departure, TIDES } from "./tides";
@@ -160,7 +160,7 @@ export function weatherReadouts(d: StationData): string[] {
 function levelReadout(d: StationData): string {
   const e = nextTide(d);
   const lv = d.levelNow;
-  return readoutHtml(`${lv ? lv.ft.toFixed(1) : "--"}<small>ft</small>`, "Water level", "tide", `above MLLW${lv ? ` &middot; ${ago(lv.time)}` : ""}${e ? ` &middot; next ${tideText(e)}` : ""}`);
+  return readoutHtml(`${lv ? lv.ft.toFixed(1) : "--"}<small>ft</small>`, "Water level", "tide", `above ${datumOf(d)}${lv ? ` &middot; ${ago(lv.time)}` : ""}${e ? ` &middot; next ${tideText(e)}` : ""}`);
 }
 
 /** The Tides view's readouts for a shore station: what is unusual first (the water against NOAA's prediction), then
@@ -174,7 +174,7 @@ function tidesReadouts(d: StationData): string[] {
     ? readoutHtml(`${signedFt(dep)}<small>ft</small>`, "Departure from prediction", "dep", `observed minus ${d.meta.operator === "USGS" ? "our fitted prediction" : "NOAA's prediction"}${lv ? ` &middot; ${ago(lv.time)}` : ""}`, state,
         contextLine(departure(d), "departure", (v) => `${v.toFixed(1)} ft`))
     : readoutHtml("--", "Departure from prediction", "dep", "no current reading", "offline"));
-  out.push(readoutHtml(`${lv ? lv.ft.toFixed(1) : "--"}<small>ft</small>`, "Water level", "tide", `above MLLW${lv ? ` &middot; ${ago(lv.time)}` : ""}`, state));
+  out.push(readoutHtml(`${lv ? lv.ft.toFixed(1) : "--"}<small>ft</small>`, "Water level", "tide", `above ${datumOf(d)}${lv ? ` &middot; ${ago(lv.time)}` : ""}`, state));
   const hi = d.tides.find((e) => e.type === "H" && Date.parse(e.t) > Date.now());
   const minor = (TIDES?.[d.meta.id]?.flood_ft?.nws_minor ?? null);
   if (hi && minor != null) {

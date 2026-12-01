@@ -2,6 +2,7 @@
  * the latest readings at now, observations at a past hour, the forecast ahead, and a model's value under a fault,
  * marked as a model. The page supplies its models (forecast, wave model, tide predictions) and its view through
  * configureModels (waterway/models.ts). */
+import { datumOf } from "./station-data";
 import { compass, LIGHT_KT, windArrow } from "@lhzn-io/timecharts/wind-dir";
 import { DO_LEVELS, HOUR, oxygenStatus, type LastObs } from "@lhzn-io/timecharts/series";
 import type { Pin } from "../map";
@@ -247,7 +248,7 @@ export function pressureCell(d: StationData): string {
   return `<td class="${state}" title="Pressure ${o.pressure_mb.toFixed(1)} mbar${tend ? `, ${tend} in the prior 3 h` : ""}; ${ago(o.time)}${panelTitle(o)}"><b>${o.pressure_mb.toFixed(0)}<small class="g"> mb</small></b><small>${tend ? `${tend}/3h` : age(o.time)}</small></td>`;
 }
 
-/** NOAA's predicted water level at a time (ft above MLLW), linear between its hourly values; NaN outside them. */
+/** NOAA's predicted water level at a time (ft above the station's datum), linear between its hourly values; NaN outside them. */
 export function predictedLevel(d: StationData, t: number): number {
   const p = TIDES?.[d.meta.id]?.pred;
   if (!p) return NaN;
@@ -265,8 +266,8 @@ export function levelCell(d: StationData): string {
     const spark = dep ? sparklineOf(dep, M.palette().line, "ft against the prediction", 1) : "";
     const p = predictedLevel(d, AT);
     if (!Number.isFinite(v) && Number.isFinite(p))
-      return `<td class="fcst" title="Water level ${feet(p)} ft above MLLW, NOAA's prediction">${spark}<b>${feet(p)}<small class="g"> ft</small></b><small>predicted</small></td>`;
-    return atCell(v, `${feet(v)}<small class="g"> ft</small>`, `Water level ${feet(v)} ft above MLLW (preliminary)`, spark);
+      return `<td class="fcst" title="Water level ${feet(p)} ft above ${datumOf(d)}, NOAA's prediction">${spark}<b>${feet(p)}<small class="g"> ft</small></b><small>predicted</small></td>`;
+    return atCell(v, `${feet(v)}<small class="g"> ft</small>`, `Water level ${feet(v)} ft above ${datumOf(d)} (preliminary)`, spark);
   }
   const lv = d.levelNow;
   if (!lv) return `<td class="na">&middot;</td>`;
@@ -274,14 +275,14 @@ export function levelCell(d: StationData): string {
   if (state === "offline") return `<td class="offline"><b>--</b><small>no recent level</small></td>`;
   const dep = departure(d);
   const spark = dep ? sparklineOf(dep, M.palette().line, "ft against the prediction", 1) : "";
-  return `<td class="${state}" title="Water level ${feet(lv.ft)} ft above MLLW (preliminary), ${ago(lv.time)}">${spark}<b>${feet(lv.ft)}<small class="g"> ft</small></b><small>${age(lv.time)}</small></td>`;
+  return `<td class="${state}" title="Water level ${feet(lv.ft)} ft above ${datumOf(d)} (preliminary), ${ago(lv.time)}">${spark}<b>${feet(lv.ft)}<small class="g"> ft</small></b><small>${d.datum ? `${d.datum} &middot; ` : ""}${age(lv.time)}</small></td>`;
 }
 
 export function tideCell(d: StationData): string {
   // At the cursor's time: the next predicted tide after it (predictions reach a few days ahead).
   const e = AT != null ? d.tides.find((x) => Date.parse(x.t) > AT! * 1000) : nextTide(d);
   if (!e) return `<td class="na">&middot;</td>`;
-  return `<td class="tide" title="Next predicted ${tideText(e)} above MLLW"><b>${e.type === "H" ? "High" : "Low"}</b><small>${fmtClock.format(new Date(e.t)).toLowerCase()} &middot; ${feet(e.ft)} ft</small></td>`;
+  return `<td class="tide" title="Next predicted ${tideText(e)} above ${datumOf(d)}"><b>${e.type === "H" ? "High" : "Low"}</b><small>${fmtClock.format(new Date(e.t)).toLowerCase()} &middot; ${feet(e.ft)} ft</small></td>`;
 }
 
 /** A station's map pin: its latest readings, or its observations at the timeline cursor's time. */
@@ -406,11 +407,12 @@ export function stationTables(stations: StationData[], SG: string, href: (d: Sta
   const run = AT != null && atFuture() ? (stations.length ? forecastAt(stations[0].meta.id, hourOf(AT)) : null) : null;
   const source = AT != null && atFuture() ? `<p class="tbl-src">HRRR${run ? `, ${fmtRun.format(new Date(run.issue * 1000))} run` : ""} &middot; ${verTag(AT, stations[0]?.meta.id)}</p>` : `<p class="tbl-src" aria-hidden="true">&nbsp;</p>`;
   const caption = (s: string) => `<caption class="sr-only">${s}</caption>`;
+  const cols = DEPTHS.filter((dep) => !buoys.length || buoys.some((d) => d.depths.includes(dep)));
   const table =
     SG === "buoy"
       ? isWater(M.view())
-        ? `${open("buoy")}${caption(AT != null ? `${V().label} at ${atLabel(AT)}, west to east (${waterUnit})` : `Latest readings, west to east: ${what}`)}${head(DEPTHS.map((d) => [DEPTH_LABEL[d], waterUnit]))}
-      <tbody>${buoys.map((d) => `<tr>${name(d)}${DEPTHS.map((dep) => cellHtml(d, dep)).join("")}</tr>`).join("")}</tbody></table>`
+        ? `${open("buoy")}${caption(AT != null ? `${V().label} at ${atLabel(AT)}, west to east (${waterUnit})` : `Latest readings, west to east: ${what}`)}${head(cols.map((d) => [DEPTH_LABEL[d], waterUnit]))}
+      <tbody>${buoys.map((d) => `<tr>${name(d)}${cols.map((dep) => cellHtml(d, dep)).join("")}</tr>`).join("")}</tbody></table>`
         : `${open("buoy")}${caption(`${AT != null ? `${atFuture() ? "Forecast" : "Weather and waves"} at ${atLabel(AT)}` : "Latest readings"}, west to east: ${wind}, ${air} and waves (${waveUnit().label})`)}${head([...weather, ["Waves", waveUnit().label]])}
       <tbody>${buoys.map((d) => `<tr>${name(d)}${windCell(d)}${airCell(d)}${pressureCell(d)}${wavesCell(d)}</tr>`).join("")}</tbody></table>`
       : isWater(M.view())
@@ -423,7 +425,7 @@ export function stationTables(stations: StationData[], SG: string, href: (d: Sta
   const key =
     SG === "buoy"
       ? `<i class="dot live"></i>under ${DELAYED_HOURS}h old <i class="dot delayed"></i>under ${OFFLINE_HOURS}h <i class="dot partial"></i>weather only <i class="dot offline"></i>offline`
-      : `<i class="dot shore live"></i>under ${DELAYED_HOURS}h old <i class="dot shore delayed"></i>under ${OFFLINE_HOURS}h <i class="dot shore offline"></i>offline &middot; levels in feet above mean lower low water, preliminary; tides are NOAA predictions`;
+      : `<i class="dot shore live"></i>under ${DELAYED_HOURS}h old <i class="dot shore delayed"></i>under ${OFFLINE_HOURS}h <i class="dot shore offline"></i>offline &middot; levels in feet above mean lower low water${shore.every((d) => datumOf(d) === "MLLW") ? "" : ", or the datum named"}, preliminary; tides are NOAA predictions`;
   return `
     ${shore.length ? `<div class="status-tabs" role="tablist" aria-label="Stations">${tab("buoy", "Buoys", buoys.length)}${tab("shore", "Shore stations", shore.length)}</div>` : ""}
     ${source}${table}

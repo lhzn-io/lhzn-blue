@@ -1,0 +1,136 @@
+"""The shelf's 3D boxes (shelf_pane): the drawn layers, DOPPIO's cells as flat tiles, each model's files from a
+synthetic read, and the whole mesh's geometry file for the sections."""
+
+import gzip
+import json
+import struct
+from datetime import datetime, timezone
+
+import numpy as np
+import pandas as pd
+import xarray as xr
+
+from lhzn_blue_jobs import lis_pane, shelf, shelf_pane as sp, tiles
+
+END = datetime(2026, 12, 1, 14, 30, tzinfo=timezone.utc)
+BOX = sp.Box("test", "Test box", (-71.0, 40.0, -70.9, 40.1), (-70.95, 40.05))
+
+
+def test_drawn_layers_keep_surface_and_bottom():
+    assert sp.drawn_layers(45) == [0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44]
+    assert sp.drawn_layers(40) == [0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 39]
+    sig = np.linspace(0, -1, 46)[:, None].repeat(3, axis=1)
+    bands = sp.band_levels(sig, sp.drawn_layers(45))
+    assert bands.shape == (13, 3)
+    assert bands[0, 0] == 0 and bands[-1, 0] == -1  # the surface, then the bed
+    assert np.all(np.diff(bands[:, 0]) < 0)
+
+
+def test_east_north_about_the_origin():
+    e, n = sp.east_north([-70.95, -70.85], [40.05, 40.15], BOX.origin)
+    assert abs(e[0]) < 1e-6 and abs(n[0]) < 1e-6
+    assert 8400 < e[1] < 8600 and 11000 < n[1] < 11200  # 0.1 deg east at 40 N, 0.1 deg north
+
+
+def test_doppio_cells_are_flat_tiles_of_their_own():
+    lon, lat = np.meshgrid(np.linspace(-71, -70.8, 4), np.linspace(40, 40.2, 3))
+    wet = np.ones_like(lon, dtype=bool)
+    wet[0, 0] = False
+    nodes, tri = sp.doppio_cells(lon, lat, wet)
+    n = int(wet.sum())
+    assert nodes.shape == (4 * n, 2) and tri.shape == (2 * n, 3)
+    # Each triangle's nodes belong to one cell (no corner shared), so each cell's bed is one flat depth.
+    assert np.all(tri // 4 == (np.arange(2 * n) // 2)[:, None])
+    # Clockwise in east and north, as NECOFS's triangles come from forcingkit.
+    x, y = nodes[:, 0] * np.cos(np.radians(40.1)), nodes[:, 1]
+    a = (x[tri[:, 1]] - x[tri[:, 0]]) * (y[tri[:, 2]] - y[tri[:, 0]]) - (x[tri[:, 2]] - x[tri[:, 0]]) * (y[tri[:, 1]] - y[tri[:, 0]])
+    assert np.all(a < 0)
+    # The corners are the 2D page's (shelf.quads).
+    corners, quad = shelf.quads(lon, lat, wet)
+    assert np.allclose(nodes, corners[quad].reshape(-1, 2))
+
+
+def necofs_volume(times, layers):
+    """Two triangles in the box, five levels (four layers), u 0.3 m/s plus a tenth of the layer index."""
+    node_lon = np.array([-70.97, -70.93, -70.93, -70.97])
+    node_lat = np.array([40.03, 40.03, 40.07, 40.07])
+    ks = sorted({k % 4 for k in layers})
+    T = len(times)
+    u = np.stack([np.full((T, 2), 0.3 + 0.1 * k) for k in ks], axis=1)
+    sig = np.linspace(0, -1, 5)
+    return xr.Dataset(
+        {
+            "u": (("time", "siglay", "element"), u), "v": (("time", "siglay", "element"), -u),
+            "zeta": (("time", "node"), np.full((T, 4), 0.2)),
+            "h": (("node",), np.array([60.0, 80.0, 120.0, 100.0])),
+            "siglev": (("siglev", "node"), np.repeat(sig[:, None], 4, axis=1)),
+            "node_lon": (("node",), node_lon), "node_lat": (("node",), node_lat),
+            "triangles": (("element", "vertex"), np.array([[0, 2, 1], [0, 3, 2]])),
+        },
+        coords={"time": pd.DatetimeIndex(times), "layer": ("siglay", np.array(ks))},
+        attrs={"url": "forecast"},
+    )
+
+
+def test_necofs_box_files(tmp_path, monkeypatch):
+    # Every piece from the forecast, whatever today's date (the archive's files need the network).
+    monkeypatch.setattr(shelf, "_necofs_pieces", lambda s, h, now=None: [(t0, n, None) for t0, n in shelf._pieces(s, h)])
+    calls = []
+
+    def reader(bbox, start, hours, url=None, variables=None, layers=None):
+        calls.append({"hours": hours, "layers": layers, "variables": variables})
+        return necofs_volume(pd.date_range(start, periods=hours, freq="h"), layers)
+
+    start, hours = shelf.window(END)
+    got = sp.necofs_box(BOX, pd.Timestamp(start), hours, float("inf"), reader)
+    assert got["layers"] == [0, 3]  # four layers: the surface and the bottom
+    assert all(c["layers"] == [0, 3] for c in calls[1:])
+    assert len(got["steps"]) == hours // shelf.STEP_HOURS + 1  # 2-hourly
+    assert got["siglev"].shape == (3, 4)  # two bands' tops and the bed, per node
+    files = sp.model_files(BOX, "necofs", got, END)
+    mesh = json.loads(files["mesh.json"])
+    assert mesh["elements"] == 2 and mesh["nodes"] == 4 and mesh["layers"] == 2 and not mesh["sigma_uniform"]
+    assert mesh["files"]["siglev"] == "siglev.f32" and mesh["buoy_element"] == -1
+    head, steps = lis_pane.decode(files["window.bin"])
+    first = steps[min(steps)]
+    assert first["u"].shape == (2, 2) and first["zeta"].shape == (4,)
+    assert first["u"][1, 0] == round(600 / lis_pane.UV_STEP_MM)  # the bottom layer: 0.6 m/s
+    ts = tiles.TileStore(str(tmp_path))
+    for name, blob in files.items():
+        ts.put(f"{BOX.prefix}necofs/{name}", blob, 60)
+    assert (tmp_path / "shelf/v1/3d/test/necofs/nodes.f32").stat().st_size == 4 * 3 * 4
+
+
+def test_geometry_round_trip_and_sigma_table():
+    rng = np.random.default_rng(1)
+    n = 300
+    h = np.geomspace(20, 2000, n)
+    # GOM7-like: uniform sigma shallower than 225 m; thin fixed layers near the surface deeper down.
+    lev = np.linspace(0, -1, 46)
+    sig = np.repeat(lev[:, None], n, axis=1)
+    deep = h > 225
+    sig[1:3, deep] = -(np.array([[5.0], [10.0]]) / h[deep])
+    nodes = np.stack([rng.uniform(-71, -70, n), rng.uniform(40, 41, n)], axis=1)
+    tri = np.array([[0, 1, 2], [2, 3, 4]])
+    blob, digest = sp.geometry_blob(nodes, tri, h, sig)
+    g = sp.read_geometry(blob)
+    assert g["head"]["hash"] == digest and g["head"]["nodes"] == n and g["head"]["elements"] == 2
+    assert np.allclose(g["lonlat"], nodes.astype("<f4"))
+    assert np.allclose(g["h_dm"] / 10, h, atol=0.05)
+    assert g["tri"].tolist() == tri.tolist()
+    sbd = g["head"]["sigma_by_depth"]
+    assert len(sbd["depths_m"]) == sp.SIGMA_BINS and len(sbd["levels"][0]) == 46
+    assert sbd["max_error_m"] < 1.0
+    raw = gzip.decompress(blob)
+    assert raw[:4] == b"LHZG" and struct.unpack("<I", raw[4:8])[0] > 0
+
+
+def test_publish_geometry_only_when_the_mesh_changes(tmp_path):
+    ts = tiles.TileStore(str(tmp_path))
+    nodes = np.array([[-71.0, 40.0], [-70.9, 40.0], [-70.9, 40.1]])
+    tri = np.array([[0, 1, 2]])
+    h = np.array([50.0, 60.0, 70.0])
+    sig = np.repeat(np.linspace(0, -1, 46)[:, None], 3, axis=1)
+    assert sp.publish_geometry(ts, nodes, tri, h, sig)
+    assert not sp.publish_geometry(ts, nodes, tri, h, sig)
+    assert sp.publish_geometry(ts, nodes, tri, h + 1, sig)

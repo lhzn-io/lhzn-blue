@@ -325,9 +325,10 @@ def _necofs_domain(lon: np.ndarray, lat: np.ndarray, wet: np.ndarray, start: pd.
     return ids, dict(zip(ids, cell[inside].tolist()))
 
 
-def necofs_read(lon: np.ndarray, lat: np.ndarray, wet: np.ndarray, end: datetime | None, deadline: float, start: pd.Timestamp | None = None, hours: int | None = None, every: int = STEP_HOURS):
+def necofs_read(lon: np.ndarray, lat: np.ndarray, wet: np.ndarray, end: datetime | None, deadline: float, start: pd.Timestamp | None = None, hours: int | None = None, every: int = STEP_HOURS, geom: dict | None = None):
     """The NECOFS elements whose centers lie in DOPPIO's water cells, and their surface forecast (steps, elements).
-    Returns the elements' nodes, triangles and centers, the DOPPIO water cell each belongs to, and the forecast."""
+    Returns the elements' nodes, triangles and centers, the DOPPIO water cell each belongs to, and the forecast.
+    `geom`, if given, receives the nodes' sigma levels (``siglev``: levels, nodes), for shelf_pane's geometry file."""
     from forcingkit.fetchers import doppio as dfk
     from forcingkit.fetchers import necofs as fk
     from scipy.spatial import cKDTree
@@ -355,6 +356,8 @@ def necofs_read(lon: np.ndarray, lat: np.ndarray, wet: np.ndarray, end: datetime
     cells = np.array([cell_of[int(e)] for e in ds["element_id"].values], dtype=np.int64)
     h = ds["h"].values.astype(np.float64) if "h" in ds else np.full(len(nodes), np.nan)
     scal["h"] = h[tri].mean(axis=1)  # the model's own depth per element (m): the mean of its nodes', as the depths use
+    if geom is not None and "siglev" in ds:
+        geom["siglev"] = np.asarray(ds["siglev"].values)
     return nodes, tri, centers, cells, times, u, v, ds.attrs.get("url"), h, scal
 
 
@@ -977,8 +980,16 @@ def publish(store: Store, end: datetime | None = None, ts: tiles.TileStore | Non
         if grid is None:
             raise ValueError("no DOPPIO grid for the NECOFS domain")
         lon, lat, wet = grid
-        nodes, tri, centers, cells, times, u, v, url, h, scal = necofs_read(lon, lat, wet, end, deadline)
+        geom: dict = {}
+        nodes, tri, centers, cells, times, u, v, url, h, scal = necofs_read(lon, lat, wet, end, deadline, geom=geom)
         pack, index, wide, n_held = _necofs_files(grid, nodes, tri, centers, cells, u, v)
+        try:  # the 2D page's sections: the mesh and its depths, when they change
+            from . import shelf_pane
+
+            if shelf_pane.publish_geometry(ts, nodes, tri, h, geom.get("siglev")):
+                log.info("shelf necofs: geometry for sections written")
+        except Exception as exc:
+            outages.record(failed, "shelf necofs geometry", exc, log)
         put("necofs.bin", pack)
         put("necofs-wide.bin", wide)
         vpack, vindex, vwide = _necofs_values(grid, nodes, tri, centers, cells, scal)
@@ -1020,6 +1031,20 @@ def publish(store: Store, end: datetime | None = None, ts: tiles.TileStore | Non
         if _depth_entries(fresh, grid, start, hours, STEP_HOURS, time.monotonic() + DEPTH_BUDGET_S, f"runs/{run}/", put, failed, "run"):
             latest = {"schema": SCHEMA, "generated_at": iso(end), "base_zoom": tiles.BASE_ZOOM, "models": {**models, **fresh}}
             ts.put(f"{BASE}/latest.json", json.dumps(latest, separators=(",", ":")).encode(), LATEST_S, "application/json")
+
+    # The 3D boxes (shelf_pane.py) after everything the 2D page needs, with their own budget.
+    try:
+        from . import shelf_pane
+
+        t0 = time.monotonic()
+        summary = shelf_pane.publish(ts, end)
+        log.info("shelf pane: %s in %.0f s", summary, time.monotonic() - t0)
+        for box, models_ in summary.items():
+            for key, s in models_.items():
+                if "error" in s:
+                    failed.append(f"shelf pane {box} {key}: {s['error']}")
+    except Exception as exc:
+        outages.record(failed, "shelf pane", exc, log)
     return failed
 
 

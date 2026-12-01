@@ -19,7 +19,7 @@ from . import build, merlin, outages, rivers, shore, tides, turbidity, usgs_tida
 
 def _main() -> None:
     parser = argparse.ArgumentParser(prog="lhzn-blue-jobs")
-    parser.add_argument("command", choices=["history", "live", "latest", "fields", "shelf", "shelf-wind", "waves-days", "shelf-days", "shelf-prov", "shelf-obs", "snapshot", "forecast", "forecast-backfill", "gfs-backfill", "hrdps-backfill", "hrrr-history-seed", "hrrr-wind-backfill", "panels", "region-live", "region-daily", "region-wind", "import-verification", "import-archive", "import-waves", "import-weather", "hfradar"])
+    parser.add_argument("command", choices=["history", "live", "latest", "fields", "shelf", "shelf-wind", "waves-days", "shelf-days", "shelf-prov", "shelf-obs", "shelf-pane", "snapshot", "forecast", "forecast-backfill", "gfs-backfill", "hrdps-backfill", "hrrr-history-seed", "hrrr-wind-backfill", "panels", "region-live", "region-daily", "region-wind", "import-verification", "import-archive", "import-waves", "import-weather", "hfradar"])
     parser.add_argument(
         "--out",
         default=os.environ.get("LHZN_BLUE_OUT", "out"),
@@ -154,6 +154,15 @@ def _main() -> None:
             parser.error("shelf-prov needs --span FIRST:LAST")
         first, last = args.span.split(":", 1)
         _failed.extend(shelf.refresh_prov(store, first, last))
+    elif args.command == "shelf-pane":
+        from . import shelf_pane, tiles  # the 3D boxes alone (the shelf job runs them after the 2D files)
+
+        ts = tiles.store_for(store.root)
+        if ts is None:
+            parser.error("shelf-pane needs a tile store (LHZN_BLUE_TILES or a local --out)")
+        summary = shelf_pane.publish(ts, build.now_utc())
+        print(summary)
+        _failed.extend(f"shelf pane {b} {k}: {s['error']}" for b, m in summary.items() for k, s in m.items() if "error" in s)
     elif args.command == "shelf-obs":
         from . import shelf_obs  # measured currents (OOI Pioneer) beside the archived days' models
         if not args.span:

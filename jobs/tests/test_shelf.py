@@ -97,7 +97,7 @@ def _fake_reads(monkeypatch, fail_doppio=False):
         scal = {"temp": np.full((steps, n), 12.0), "salt": np.full((steps, n), 32.5)}
         return lon, lat, wet, times, np.full((steps, n), 0.2), np.full((steps, n), -0.1), "https://example/doppio", h, scal
 
-    def necofs_read(glon, glat, gwet, end, deadline, start=None, hours=None, every=2):
+    def necofs_read(glon, glat, gwet, end, deadline, start=None, hours=None, every=2, geom=None):
         cx, cy = glon[gwet], glat[gwet]
         nodes, tri, centers, cells = [], [], [], []
         for i, (x, y) in enumerate(zip(cx, cy)):
@@ -112,6 +112,8 @@ def _fake_reads(monkeypatch, fail_doppio=False):
         u = np.tile(np.r_[[0.4, 0.0] * (m // 2)], (steps, 1))
         nodes = np.array(nodes)
         h = 40.0 + 2000.0 * (nodes[:, 0] + 70)
+        if geom is not None:
+            geom["siglev"] = np.repeat(np.linspace(0, -1, 46)[:, None], len(nodes), axis=1)
         scal = {"temp": np.tile(np.linspace(8, 20, m), (steps, 1)), "salt": np.full((steps, m), 33.0)}
         return nodes, np.array(tri), np.array(centers), np.array(cells), times, u, np.zeros((steps, m)), "https://example/necofs", h, scal
 
@@ -139,6 +141,9 @@ def _fake_reads(monkeypatch, fail_doppio=False):
     monkeypatch.setattr(shelf, "doppio_depths", doppio_depths)
     monkeypatch.setattr(shelf, "necofs_depths", necofs_depths)
     monkeypatch.setattr(shelf, "_source", lambda url, runs=False: {"title": "stand-in"})  # no server for provenance
+    from lhzn_blue_jobs import shelf_pane  # the 3D boxes read their own servers; test_shelf_pane covers them
+
+    monkeypatch.setattr(shelf_pane, "publish", lambda ts, end, readers=None: {})
     return wet
 
 
@@ -157,6 +162,7 @@ def test_publish_writes_runs_and_index(tmp_path, monkeypatch):
     wide = tiles.decode(ts.get(f"shelf/v1/{nec['wide']}"))
     np.testing.assert_allclose(wide["u"], 0.2, atol=0.011)  # the two halves (0.4 and 0) averaged by area
     assert tiles.decode(ts.get(f"shelf/v1/{dop['wide']}"))["verts"] == 4
+    assert ts.get("shelf/v1/geom/necofs-h.bin") is not None  # the sections' mesh, from the same read
 
 
 def test_failed_model_keeps_previous_entry_and_grid(tmp_path, monkeypatch):

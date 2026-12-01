@@ -26,6 +26,7 @@ import { measuringShore, regionStations, type RegionRegistry } from "./adapters/
 import { AT, setAt } from "./waterway/cursor";
 import { fmtEt, span } from "./waterway/format";
 import { dropDown, wireMore } from "./waterway/phone-bar";
+import { pinTimeline } from "./waterway/pin-time";
 import { showAdvisories, type AlertsNow } from "./advisory";
 import { collectButton, wireRegionCollect } from "./region-collect";
 import { currentSpeed, setUnit, tempNum, tempUnit, WIND_UNITS, windFmt, WU } from "./waterway/units";
@@ -803,7 +804,11 @@ async function drawMap(): Promise<void> {
   map.drawMap($("map"), pins(), select, light() ? "light" : "dark");
   if (STATION) void map.focusOn({ lon: STATION.lon, lat: STATION.lat });
   const [tl, chart] = await Promise.all([import("./timeline"), import("@lhzn-io/timecharts/chart")]);
-  tl.mountTimeline($("map-foot"));
+  // The time bar above the map, as on the Sound: it moves the map and a rule on every chart, and pins under the top
+  // bar while its place is scrolled away.
+  tl.mountTimeline($("timebar"));
+  const root = tl.timelineRoot();
+  if (root) pinTimeline(root);
   TL = tl;
   tl.onAsOf((t) => {
     setAt(t);

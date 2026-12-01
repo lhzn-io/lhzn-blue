@@ -12,7 +12,12 @@ Per station (the stations in ``stations/shore.json``, west to east):
 - ``flood_ft``: NWS and NOS minor, moderate and major flood thresholds, converted from the station datum to ft
   above MLLW by subtracting the MLLW datum value. A threshold NOAA does not publish is null.
 
-A station whose requests fail keeps its previous entry, when there is one, and records ``last_error``.
+A station whose requests fail keeps its previous entry, when there is one, and records ``last_error``. A station
+that only has predictions (a subordinate station, no gauge: its registry ``products`` lack ``water_level``) has no
+datums or flood levels to fetch; its ``datums_ft`` and ``flood_ft`` are empty, and where NOAA predicts it only as
+highs and lows (no hourly series) its ``pred`` is null.
+
+The Piscataqua Region publishes the same file for its stations (``region.tides``, ``build(stations=...)``).
 
 ``moon`` lists the primary moon phases over the same span, ``[{t, phase}]``, from the US Naval Observatory (one
 request, paced like the CO-OPS ones). If that request fails the previous phases are kept, or none.
@@ -95,10 +100,16 @@ def station(st: dict, start: datetime, end: datetime) -> dict:
     """``end`` is included, as the API's own end_date is."""
     noaa = st["coops_id"]
     through = end + timedelta(minutes=1)
-    hourly = coops.predictions(noaa, start, through, interval="h", units="english")
+    gauge = "water_level" in st.get("products", ["water_level"])
+    try:
+        hourly = coops.predictions(noaa, start, through, interval="h", units="english")
+    except Exception:
+        if gauge:
+            raise
+        hourly = pd.Series(dtype=float)  # a subordinate station NOAA predicts only as highs and lows
     hilo = coops.tide_events(noaa, start, through, units="english")
-    datums, floods, epoch = _datums(noaa)
-    if hourly.empty:
+    datums, floods, epoch = _datums(noaa) if gauge else ({}, {}, None)
+    if hourly.empty and (gauge or not hilo):
         raise ValueError(f"{noaa}: no hourly predictions")
     return {
         "noaa": noaa,
@@ -106,7 +117,7 @@ def station(st: dict, start: datetime, end: datetime) -> dict:
         "km": KM.get(st["id"]),
         "lat": st.get("lat"),
         "lon": st.get("lon"),
-        "pred": _hourly(hourly),
+        "pred": None if hourly.empty else _hourly(hourly),
         "hilo": [{"t": iso(e["time"]), "ft": round(e["m"], 2), "type": e["type"]} for e in hilo],
         "datums_ft": datums,
         "flood_ft": floods,
@@ -114,21 +125,21 @@ def station(st: dict, start: datetime, end: datetime) -> dict:
     }
 
 
-def build(prev: dict | None = None, end: datetime | None = None) -> dict:
-    """The object to publish as ``v1/shore-tides.json``."""
+def build(prev: dict | None = None, end: datetime | None = None, stations: list[dict] | None = None) -> dict:
+    """The object to publish as ``v1/shore-tides.json``; ``stations`` defaults to the Sound's (``stations/shore.json``)."""
     now = end or now_utc()
     day = pd.Timestamp(now).tz_convert("UTC").floor("D").to_pydatetime()
     start, stop = day - timedelta(days=DAYS_BACK), day + timedelta(days=DAYS_AHEAD)
     prev_stations = (prev or {}).get("stations", {})
-    stations: dict = {}
-    for st in load_shore()["stations"]:
+    out: dict = {}
+    for st in load_shore()["stations"] if stations is None else stations:
         try:
-            stations[st["id"]] = station(st, start, stop) | {"last_ok": iso(now)}
+            out[st["id"]] = station(st, start, stop) | {"last_ok": iso(now)}
         except Exception as exc:  # keep going; the page shows what the other stations have
             log.warning("%s tides failed: %s", st["id"], exc)
             before = dict(prev_stations.get(st["id"]) or {"noaa": st["coops_id"], "name": st["name"], "km": KM.get(st["id"])})
             before["last_error"] = f"{iso(now)} {exc.__class__.__name__}: {str(exc)[:200]}"
-            stations[st["id"]] = before
+            out[st["id"]] = before
     try:
         moon = moon_phases(start, stop)
     except Exception as exc:  # the phases are an annotation; the file is complete without them
@@ -140,7 +151,7 @@ def build(prev: dict | None = None, end: datetime | None = None) -> dict:
         "source": SOURCE,
         "datum": "MLLW",
         "units": "ft",
-        "stations": stations,
+        "stations": out,
         "moon": moon,
         "moon_source": MOON_SOURCE,
     }

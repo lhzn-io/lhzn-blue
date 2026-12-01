@@ -38,6 +38,39 @@ def test_tides_station_in_feet_above_mllw(monkeypatch):
     assert out["km"] == 160
 
 
+def test_tides_prediction_only_station_has_no_datums(monkeypatch):
+    """A subordinate station (predictions only) is not asked for datums or flood levels."""
+    md = []
+    monkeypatch.setattr(coops, "_get", lambda params: {"predictions": [{"t": "2026-11-01 00:00", "v": "1.0", "type": "H"}]})
+    monkeypatch.setattr(coops, "_md", lambda path, params=None: md.append(path) or {})
+    st = {"id": "FTPT", "coops_id": "8423898", "name": "Fort Point", "products": ["predictions"]}
+    out = tides.station(st, START, END)
+    assert md == [] and out["datums_ft"] == {} and out["flood_ft"] == {} and out["epoch"] is None
+    assert out["pred"]["ft"] == [1.0] and out["km"] is None
+
+
+def test_tides_highs_and_lows_only_station(monkeypatch):
+    """A subordinate station NOAA predicts only as highs and lows: no hourly series, the highs and lows kept."""
+    def fake_get(params):
+        if params["interval"] == "h":
+            raise coops.DatumUnavailable("No Predictions data was found.")
+        return {"predictions": [{"t": "2026-11-01 03:12", "v": "8.1", "type": "H"}]}
+
+    monkeypatch.setattr(coops, "_get", fake_get)
+    st = {"id": "GOSP", "coops_id": "8427031", "name": "Gosport Harbor", "products": ["predictions"]}
+    out = tides.station(st, START, END)
+    assert out["pred"] is None and out["hilo"] == [{"t": "2026-11-01T03:12:00Z", "ft": 8.1, "type": "H"}]
+
+
+def test_tides_build_takes_a_station_list(monkeypatch):
+    """The region's file: only the stations given, the Sound's registry untouched."""
+    monkeypatch.setattr(tides, "station", lambda st, a, b: {"noaa": st["coops_id"], "name": st["name"]})
+    monkeypatch.setattr(tides, "moon_phases", lambda a, b: [])
+    sts = [{"id": "SEAV", "coops_id": "8419870", "name": "Seavey Island"}]
+    out = tides.build(end=END, stations=sts)
+    assert list(out["stations"]) == ["SEAV"] and out["stations"]["SEAV"]["noaa"] == "8419870"
+
+
 CP = {"meanFloodDir": 342, "Bin": "12", "meanEbbDir": 194, "Depth": "2.4"}
 
 

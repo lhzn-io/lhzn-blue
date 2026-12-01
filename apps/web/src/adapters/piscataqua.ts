@@ -11,7 +11,6 @@ import {
 import type { AlertsNow } from "../advisory";
 import { DATA } from "../waterway/data";
 import { riverSections } from "../waterway/rivers";
-import { addFittedTides } from "../waterway/tides";
 import type { Met, MeterData, PredictionData, StationData, VarKey, VarView } from "../waterway/station-data";
 import { PISCATAQUA as CFG, PISCATAQUA_REGION as OLD } from "../waterways/piscataqua-region";
 
@@ -196,8 +195,6 @@ export async function load(): Promise<{ meta: Meta; live: Live; stations: Statio
     ...registry.currents.predictions.map((p) => prediction(p, L.current_predictions?.[p.id])),
     ...registry.asos.stations.map((a) => airport(a, L.asos?.stations[a.id])),
   ];
-  // NOAA's highs and lows at the shore station (live.json has no hourly predictions), for the Highs and lows plot.
-  for (const d of stations) if (d.kind === "shore" && d.tides.length) addFittedTides(d.meta.id, { hilo: d.tides });
   const meta: Meta = {
     generated_at: L.generated_at,
     waterway: { id: CFG.id, name: CFG.name },

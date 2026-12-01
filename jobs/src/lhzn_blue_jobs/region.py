@@ -7,14 +7,16 @@ Its stations live in one registry (stations/piscataqua-region.json) and its outp
 - region-live, hourly: v1/piscataqua-region/live.json. NOAA shore stations (shore.live), the PORTS current meter,
   NOAA current predictions, NERACOOS tide gauges (Hohonu, Onset) and UNH buoys, USGS rivers (rivers.live) and the
   Pease airport (asos.live). Each part keeps the previous file's copy when its source fails.
-- region-daily: v1/piscataqua-region/history.json (the rivers' daily record and day-of-year percentiles), then the
-  NECOFS surface currents over the box, hourly, and the MUR SST raster with its 90-day history.
+- region-daily: v1/piscataqua-region/history.json (the rivers' daily record and day-of-year percentiles),
+  v1/piscataqua-region/shore-tides.json (NOAA's hourly tide predictions and highs and lows at the stations that have
+  them, as the Sound's file; ``tides``), then the NECOFS surface currents over the box, hourly, and the MUR SST raster
+  with its 90-day history.
 - region-wind, every third hour: the HRRR 10 m wind over the box (no history file), then
   v1/piscataqua-region/hrrr-history.json: HRRR's last forecast before each hour at the UNH buoys, the last 30 days,
   the stand-in the page draws where a buoy has no reading (``standin``), then the NECOFS waves over the same box on
   the mesh's own nodes (fields/necofs-waves.json, wave_grids.region_build), written when a new run appears.
 
-About 46 writes a day in all.
+About 47 writes a day in all.
 """
 
 from __future__ import annotations
@@ -31,7 +33,7 @@ import pandas as pd
 
 from insitukit.erddap import NERACOOS_URL, Erddap
 
-from . import advisories, asos, fields, hrrr_grid, meters, outages, piscataqua, rivers, shore, wave_grids
+from . import advisories, asos, fields, hrrr_grid, meters, outages, piscataqua, rivers, shore, tides as tide_predictions, wave_grids
 from .build import Store, decode_frame, encode_frame, iso, now_utc
 
 log = logging.getLogger(__name__)
@@ -385,7 +387,20 @@ def daily(store: Store, end: datetime | None = None) -> list[str]:
             doc["buoys"] = prev["buoys"]
     log.info("region daily: %s", server.summary())
     store.write_json(rel, doc, max_age=3600)
+    try:
+        tides(store, end, reg)
+    except Exception as exc:
+        outages.record(failed, "region tides", exc, log)
     return failed
+
+
+def tides(store: Store, end: datetime | None = None, reg: dict | None = None) -> None:
+    """shore-tides.json: NOAA's hourly predictions and highs and lows (with datums and flood levels where the station
+    is a gauge) at the registry's shore stations that have predictions. One write a day."""
+    reg = reg or load()
+    rel = key(reg, "shore-tides.json")
+    stations = [s for s in reg["shore"]["stations"] if "predictions" in s.get("products", [])]
+    store.write_json(rel, tide_predictions.build(store.read_json(rel), end, stations=stations), max_age=3600)
 
 
 def publish_fields(store: Store, end: datetime | None = None) -> list[str]:

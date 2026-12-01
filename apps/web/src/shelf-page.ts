@@ -37,6 +37,7 @@ import maplibregl from "maplibre-gl";
 import type { Feature, FeatureCollection } from "geojson";
 import { BASEMAP_STYLES } from "./basemap";
 import { Streamlets, type FlowMesh } from "./streamlets";
+import { openSection, type SectionContext } from "./shelf-section";
 
 const TILES = import.meta.env.DEV ? "/tiles/shelf/v1/" : "https://tiles.lhzn.blue/shelf/v1/";
 const $ = (id: string) => document.getElementById(id)!;
@@ -671,12 +672,28 @@ function mooringAt(map: maplibregl.Map, at: maplibregl.LngLat): { m: ObsDay["moo
 }
 
 /** The mooring under a click, if any: opens its time series. */
-function pickMooring(map: maplibregl.Map, at: maplibregl.LngLat): void {
+function pickMooring(map: maplibregl.Map, at: maplibregl.LngLat): boolean {
   const hit = mooringAt(map, at);
-  if (!hit) return;
+  if (!hit) return false;
   seriesId = hit.m.id;
   void drawSeries().then(() => $("sh-ts").scrollIntoView({ behavior: "smooth", block: "nearest" }));
+  return true;
 }
+
+/** The seabed section (shelf-section.ts): its files, the maps' depth, and DOPPIO's surface cells with their depths. */
+const sectionCtx: SectionContext = {
+  tiles: TILES,
+  get depth() {
+    return depth;
+  },
+  doppio: async () => {
+    const m = cur()?.models.doppio ?? latest?.models.doppio; // the surface entry: every water cell and its depth
+    if (!m?.wide) return null;
+    const [c, v] = await Promise.all([loadWhole(m.wide), m.ts?.wide ? loadWholeValues(m.ts.wide).catch(() => null) : Promise.resolve(null)]);
+    return { c, v };
+  },
+};
+const section = (at: maplibregl.LngLat) => void openSection(sectionCtx, at.lng, at.lat);
 
 /** A current's component toward `deg` (degrees clockwise from north), or NaN where there is none. */
 const toward = (uv: [number, number] | null | undefined, deg: number) =>
@@ -1105,7 +1122,7 @@ function makeMap(p: Panel, bounds: [number, number, number, number]): void {
   if (window.matchMedia("(hover: hover)").matches) {
     map.on("mousemove", (e) => showValues(e.lngLat));
     map.getCanvas().addEventListener("mouseleave", hideValues);
-    map.on("click", (e) => pickMooring(map, e.lngLat));
+    map.on("click", (e) => pickMooring(map, e.lngLat) || section(e.lngLat));
   } else
     map.on("click", (e) => {
       pickMooring(map, e.lngLat);
@@ -1162,6 +1179,9 @@ function showValues(at: maplibregl.LngLat): void {
     } else body = stepOf(p) < 0 ? "no data for this hour" : `no cell here ${where}`;
     body += obsLine(map, at);
     body += overlayAt(map, at);
+    body += HOVER
+      ? `<br><span class="sh-val-prov">Click for a seabed section</span>`
+      : `<br><button type="button" class="tab sh-sec-open" data-lng="${at.lng}" data-lat="${at.lat}">Seabed section</button>`;
     p.popup ??= new maplibregl.Popup({ closeButton: false, closeOnClick: false, className: "pin-pop hover-pop sh-val", offset: 12, maxWidth: "none" });
     p.popup.setLngLat(at).setHTML(`<span class="sh-val-model">${p.label}</span> ${body}`).addTo(map);
   }
@@ -1655,6 +1675,10 @@ async function main(): Promise<void> {
   const about = $("about-dialog") as HTMLDialogElement;
   $("sh-info").addEventListener("click", () => about.showModal());
   $("about-close").addEventListener("click", () => about.close());
+  document.addEventListener("click", (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>(".sh-sec-open");
+    if (b) void openSection(sectionCtx, Number(b.dataset.lng), Number(b.dataset.lat));
+  });
   about.addEventListener("click", (e) => e.target === about && about.close()); // a click on the backdrop
   legend();
 

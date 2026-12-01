@@ -152,6 +152,15 @@
             each model's own grid rather than regridded.
           </p>
           <p>
+            <b>Section.</b> A click on a map (on a phone, the readout's Seabed section button) draws the seabed along a
+            60 km line through the point, across the depth contours: the survey's (NOAA NCEI's Coastal Relief Model
+            on a 90 m grid around the Pioneer Array, its DEM Global Mosaic, ETOPO 2022 offshore, on a 1 km grid
+            elsewhere), NECOFS's (its depth at the mesh's nodes, interpolated in each triangle, with its 45 sigma
+            layers on request) and DOPPIO's (one depth per 7 km cell). The fill between a model's bed and the
+            survey is blue where the model's is shallower and orange where it is deeper; the median and 5 to 95%
+            of each model's difference along the line are given under it.
+          </p>
+          <p>
             <b>Colors.</b> Fixed scales: speed on the site's currents scale; temperature 0 to 30 &deg;C and salinity 29
             to 37 after cmocean's thermal and haline (<a href="/references/#thyng2016cmocean">Thyng et al. 2016</a>).
             Show: color, streamlines, arrows, grid (cell outlines) and depth lines, each on or off on both maps; with the color
@@ -185,6 +194,14 @@
             <a href="/references/#neslter">NES-LTER</a> site; this page is not affiliated with it.
           </p>
         </div>
+      </dialog>
+
+      <dialog class="about-dialog sh-sec-dialog" id="section-dialog" aria-labelledby="section-title">
+        <div class="about-head">
+          <h2 id="section-title">Seabed section</h2>
+          <span class="about-actions"><button class="tab" type="button" id="section-close" aria-label="Close">Close</button></span>
+        </div>
+        <div id="sh-sec-body"></div>
       </dialog>
 
       <footer class="credits">

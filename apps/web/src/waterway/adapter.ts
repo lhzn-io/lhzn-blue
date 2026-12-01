@@ -3,6 +3,7 @@
  * The first four are required; the rest are parts only some waterways have, and the engine does without each one when
  * it is absent. */
 import type { Live, Meta, WaveHistory, WaveLive, WaveObs } from "@lhzn-io/timecharts/series";
+import type { AlertsNow } from "../advisory";
 import type { StationData, VarKey } from "./station-data";
 
 /** Image panels on the operator's site for a station (LISICOS): the only recent view of series the data server does not
@@ -21,6 +22,9 @@ export interface Adapter {
   /** Make a loaded view the station's current series. */
   useVar(d: StationData, k: VarKey): void;
 
+  /** The NWS alerts in force, where the waterway's own files carry them (the banner otherwise reads the shared
+   * advisories-now.json). Called again on each refresh. */
+  alertsNow?(): Promise<AlertsNow>;
   /** Start loading a view's history early, before the page asks for it. */
   prefetchVar?(k: VarKey): void;
   /** Stations that join after the first ones (shore stations, gauges, airports): started before load(), joined to the

@@ -29,17 +29,22 @@ export const WIND_VIEW_URL = "/long-island-sound/?view=wind";
 /** NWS's marine forecast page for a zone (ANZ335 -> forecast.weather.gov/shmrn.php?mz=anz335). */
 export const zoneForecastUrl = (zone: string) => `https://forecast.weather.gov/shmrn.php?mz=${zone.toLowerCase()}`;
 
-/** Fetch the alerts in force and show them in the masthead; `onOpen` handles the click on the Sound page itself
- * (switch to the Wind view), elsewhere the link navigates. */
-export async function mountAdvisories(mast: Element, onOpen?: () => void): Promise<void> {
+/** Fetch the alerts in force and show them in the masthead; `onOpen` handles the click on a waterway page itself
+ * (switch to the Wind view), elsewhere the link navigates. A waterway page passes where its alerts come from, its Wind
+ * view and its NWS office; the defaults are the Sound's. */
+export async function mountAdvisories(
+  mast: Element,
+  onOpen?: () => void,
+  o: { load?: () => Promise<AlertsNow>; href?: string; office?: string } = {},
+): Promise<void> {
   let now: AlertsNow;
   try {
-    now = await getJson<AlertsNow>("/data/v1/advisories-now.json");
+    now = await (o.load ? o.load() : getJson<AlertsNow>("/data/v1/advisories-now.json"));
     latest = now;
   } catch {
     return; // no file (or no network): no banner, never a guess
   }
-  showAdvisories(mast, now, { href: WIND_VIEW_URL, office: "New York", onOpen });
+  showAdvisories(mast, now, { href: o.href ?? WIND_VIEW_URL, office: o.office ?? "New York", onOpen });
 }
 
 /** Show the alerts in force in the masthead (or remove the banner when none is). */

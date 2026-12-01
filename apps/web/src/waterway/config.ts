@@ -47,6 +47,17 @@ export interface StationDataWaterway {
   oxygenAuthority: string; // whose hypoxia levels the oxygen shading follows
   forecastPage: string; // the forecast verification page the forecasts link to
   zones: string[]; // the NWS marine zones on its map
+  /** The NWS marine zones' outlines, for the zone line in a map click's readout. */
+  zonesUrl: string;
+  /** The advisory banner: the NWS office its hint names. Its alerts come from the adapter (alertsNow) where it has
+   * them, else from the shared advisories-now.json. */
+  advisories: { office: string };
+  /** The views the page offers. The page's buttons for the others are hidden, and a link or a remembered view outside
+   * them opens the first. */
+  views: VarKey[];
+  /** Its map: the layers it publishes (under <data>/fields/; "wat" is the wind-against-tide overlay), and its waves
+   * model or models (with both, the key has an NWPS | NECOFS switch and NWPS leads) with the NECOFS waves file. */
+  fields: { layers: FieldKind[]; waves: { models: ("nwps" | "necofs")[]; necofsFile: string } };
   /** The stations a page opens on: an embed's, the outlook's, and the tide gauge the tides view falls back to. */
   defaults: { embedStation: string; outlookStation: string; tideStation: string };
   /** The headings over each group of station sections. */

@@ -13,6 +13,13 @@ export const LONG_ISLAND_SOUND: StationDataWaterway = {
   oxygenAuthority: "Long Island Sound Partnership",
   forecastPage: "/long-island-sound/forecast/",
   zones: ["ANZ335", "ANZ331", "ANZ332"],
+  zonesUrl: "/nws-zones-lis.json",
+  advisories: { office: "New York" },
+  views: ["temp", "salinity", "oxygen", "turbidity", "wind", "currents", "waves", "rivers", "tides"],
+  fields: {
+    layers: ["sst", "chl", "kd490", "currents", "radar", "wind", "waves", "wat", "comfort"],
+    waves: { models: ["nwps", "necofs"], necofsFile: "wave-grids.json" },
+  },
   // An embed opens on Western Sound; the outlook on Execution Rocks until a reader picks another row; the tides view
   // falls back to Kings Point.
   defaults: { embedStation: "WLIS", outlookStation: "EXRX", tideStation: "KPTN" },

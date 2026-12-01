@@ -1884,6 +1884,11 @@ const FIELD_CHOICES: { kind: FieldKind | "none"; label: string }[] = [
   { kind: "wind", label: "Wind (HRRR)" },
   { kind: "waves", label: "Waves (NWS model)" },
 ];
+/** Whether the waterway publishes a layer ("none" always), and a view's default layer: its own where published, else
+ * the first it offers that is. */
+const published = (k: FieldKind | "none"): boolean => k === "none" || CFG.fields.layers.includes(k);
+const viewDef = (k: VarKey): FieldKind | "none" =>
+  published(VIEW_LAYERS[k].def) ? VIEW_LAYERS[k].def : VIEW_LAYERS[k].offer.find(published) ?? "none";
 /** The views that are the map alone: no status column or station list. */
 const MAP_VIEWS: VarKey[] = ["currents", "waves"];
 /** The map layers each view offers, and the one it opens with; the others sit under "More layers". */
@@ -1935,7 +1940,7 @@ function linkUrl(plot?: string): string {
   const ovs = VIEW_LAYERS[VK].overlay ? [overlayWat && "wat", overlayHaz && "dz"].filter(Boolean) : [];
   if (ovs.length && !EMBED) p.set("ov", ovs.join(","));
   if ((fieldPick === "currents" || fieldPick === "radar" || fieldPick === "waves" || fieldPick === "wind") && !EMBED) for (const [k, v] of flowLink) p.set(k, v);
-  if (fieldPick === "waves" && waveModel === "necofs" && !EMBED) p.set("wm", "necofs");
+  if (fieldPick === "waves" && waveModel === "necofs" && CFG.fields.waves.models.length > 1 && !EMBED) p.set("wm", "necofs");
   const tl = timelineModule?.position();
   if (tl && tl.offset !== 0) p.set("t", tl.scale === "days" ? `${Math.round(tl.offset / 24)}d` : `${tl.offset > 0 ? "+" : ""}${tl.offset}h`);
   if (PLOT_PAGE && PLOT_DEPTH) p.set("depth", PLOT_DEPTH.toLowerCase()); // a plot page's depth tab
@@ -2025,6 +2030,8 @@ function fieldData(kind: FieldKind): Promise<FieldData> {
         ? getJson<FieldData["radar"]>(`${DATA}/fields/hfradar.json`).then((radar) => ({ radar }))
         : kind === "currents"
         ? Promise.all([getJson<FieldData["mesh"]>(`${DATA}/fields/currents-mesh.json`), import("../fields").then((f) => f.loadCurrents(`${DATA}/fields/`))]).then(([mesh, currents]) => ({ mesh, currents }))
+        : kind === "waves" && !CFG.fields.waves.models.includes("nwps")
+          ? necofsWavesData()
         : kind === "wind" || kind === "waves"
           ? nearThenWhole(kind)
           : getJson<FieldData["raster"]>(`${DATA}/fields/${kind}.json`).then((raster) => ({ raster }));
@@ -2088,7 +2095,7 @@ function waveDayData(day: string, model: "nwps" | "necofs"): Promise<import("../
  * run, on its mesh nodes), drawn when the key's NWPS | NECOFS switch says so. */
 let necofsWavesLoad: Promise<FieldData> | null = null;
 function necofsWavesData(): Promise<FieldData> {
-  necofsWavesLoad ??= Promise.all([getJson<import("../fields").NecofsWavesDoc>(`${DATA}/fields/wave-grids.json`), import("../fields")]).then(
+  necofsWavesLoad ??= Promise.all([getJson<import("../fields").NecofsWavesDoc>(`${DATA}/fields/${CFG.fields.waves.necofsFile}`), import("../fields")]).then(
     ([doc, f]) => ({ wind: f.necofsWavesFromDoc(doc) }),
   );
   necofsWavesLoad.catch(() => {
@@ -2202,9 +2209,9 @@ async function syncField(): Promise<void> {
 function fieldControls(): import("../fields").FieldControls {
   return {
     choices: (() => {
-      const offer = VIEW_LAYERS[VK].offer;
+      const offer = VIEW_LAYERS[VK].offer.filter(published);
       const ordered = [FIELD_CHOICES[0], ...offer.map((k) => FIELD_CHOICES.find((c) => c.kind === k)!)];
-      return [...ordered, ...FIELD_CHOICES.filter((c) => !ordered.includes(c)).map((c) => ({ ...c, more: true }))];
+      return [...ordered, ...FIELD_CHOICES.filter((c) => !ordered.includes(c) && published(c.kind)).map((c) => ({ ...c, more: true }))];
     })(),
     chosen: fieldPick,
     boat: BOAT,
@@ -2212,7 +2219,7 @@ function fieldControls(): import("../fields").FieldControls {
     // Wind & waves: a click reads wind, waves and wind against tide at its point, whatever layer shows.
     point: VIEW_LAYERS[VK].overlay
       ? async () => {
-          const [w, v, c, t, s, z] = await Promise.allSettled([fieldData("wind"), fieldData("waves"), fieldData("currents"), fieldData("wat"), fieldData("sst"), getJson<NonNullable<import("../fields").PointSources["zones"]>>("/nws-zones-lis.json")]);
+          const [w, v, c, t, s, z] = await Promise.allSettled([fieldData("wind"), fieldData("waves"), fieldData("currents"), fieldData("wat"), fieldData("sst"), getJson<NonNullable<import("../fields").PointSources["zones"]>>(CFG.zonesUrl)]);
           const ok = <T,>(r: PromiseSettledResult<T>) => (r.status === "fulfilled" ? r.value : undefined);
           const cur = ok(c);
           return { wind: ok(w)?.wind, waves: ok(v)?.wind, currents: cur?.mesh && cur.currents ? { mesh: cur.mesh, currents: cur.currents } : undefined, wat: ok(t)?.wat, sst: ok(s)?.raster, zones: ok(z), air: await airSource() };
@@ -2220,7 +2227,7 @@ function fieldControls(): import("../fields").FieldControls {
       : undefined,
     windHistory: VIEW_LAYERS[VK].overlay ? windHistoryData : undefined,
     waveDay: VIEW_LAYERS[VK].overlay ? waveDayData : undefined,
-    setWaveModel: VIEW_LAYERS[VK].overlay
+    setWaveModel: VIEW_LAYERS[VK].overlay && CFG.fields.waves.models.length > 1
       ? (m) => {
           waveModel = m;
           void syncField();
@@ -2309,7 +2316,7 @@ function wireWater(live: Live, stations: StationData[], rebuild: () => void): vo
         b.classList.remove("loading");
       }
       VK = k;
-      fieldPick = VIEW_LAYERS[VK].def; // a new view opens with its own layer
+      fieldPick = viewDef(VK); // a new view opens with its own layer
       try {
         localStorage.setItem("lhzn-blue-water-var", VK);
       } catch {
@@ -2388,10 +2395,10 @@ async function main(): Promise<void> {
       loadVirtual();
     } else if (STATION_ID) {
       const kind = stations.find((d) => d.meta.id === STATION_ID)?.kind ?? ((A.SHORE ?? []).some((s) => s.id === STATION_ID) ? "shore" : (A.METERS ?? []).some((m) => m.id === STATION_ID) ? "meter" : "airport");
-      const views: VarKey[] = isGauge(STATION_ID) ? ["rivers"] : (CFG.stationPages?.views[kind] ?? []);
+      const views: VarKey[] = isGauge(STATION_ID) ? ["rivers"] : (CFG.stationPages?.views[kind] ?? []).filter((v) => CFG.views.includes(v));
       if (!views.includes(VK)) {
         VK = views[0] ?? VK;
-        if (!LINK.get("layer")) fieldPick = VIEW_LAYERS[VK].def;
+        if (!LINK.get("layer")) fieldPick = viewDef(VK);
       }
       showViews(views);
       OUTLOOK.pin = STATION_ID;
@@ -2494,7 +2501,7 @@ async function main(): Promise<void> {
           return; // the view could not load: stay where we are
         }
         VK = k;
-        fieldPick = VIEW_LAYERS[VK].def;
+        fieldPick = viewDef(VK);
       }
       STATION_ID = id;
       if (push) history.pushState(null, "", placeUrl(id));
@@ -2653,7 +2660,9 @@ async function main(): Promise<void> {
     void loadForecast();
     const mast = document.querySelector(".mast");
     if (mast) {
-      const refresh = () => mountAdvisories(mast, openWindStrip).then(() => {
+      const load = A.alertsNow ? () => A.alertsNow!() : undefined;
+      const href = `${PAGES?.base ?? `/${CFG.id}/`}?view=wind`;
+      const refresh = () => mountAdvisories(mast, openWindStrip, { load, href, office: CFG.advisories.office }).then(() => {
         syncZones();
         requestRedraw(); // the next 48 hours marks the hours an advisory is in force
       });
@@ -3388,11 +3397,13 @@ function placeFromPath(): string | null {
   return PAGES && location.pathname.startsWith(PAGES.base) ? location.pathname.slice(PAGES.base.length).split("/")[0].toUpperCase() || null : null;
 }
 
-/** The view buttons a page offers: a station's own (null: all of them), the one on screen marked. */
+/** The view buttons a page offers: the waterway's, and of those a station's own (null: all of them); the one on
+ * screen marked. */
 function showViews(views: VarKey[] | null): void {
   const buttons = document.querySelectorAll<HTMLButtonElement>(".var-switch [data-var]");
   buttons.forEach((b) => {
-    b.hidden = !!views && !views.includes(b.dataset.var as VarKey);
+    const k = b.dataset.var as VarKey;
+    b.hidden = !CFG.views.includes(k) || (!!views && !views.includes(k));
     b.setAttribute("aria-pressed", String(b.dataset.var === VK));
   });
   const current = document.querySelector(".view-menu .vm-current");
@@ -3478,13 +3489,18 @@ export function mountWaterwayPage(config: StationDataWaterway, parts: PageParts,
   if (gauge) VK = "rivers";
   else if (PLOT) VK = (PLOT.views.includes(linked) ? linked : PLOT.views[0]) as VarKey;
   else if (EMBED) VK = EMBED === "next48" ? "wind" : "temp";
+  // The waterway's views only: a link or a remembered view outside them opens the first, and the other buttons hide.
+  if (!CFG.views.includes(VK)) VK = CFG.views[0];
+  showViews(null);
   // A linked run ("run=2026102811", its UTC hour) stays the plot's run as the time moves.
   const runLink = /^(\d{4})(\d{2})(\d{2})(\d{2})$/.exec(LINK.get("run") ?? "");
   if (runLink && EMBED_STATION) chooseRun(EMBED_STATION, Date.UTC(+runLink[1], +runLink[2] - 1, +runLink[3], +runLink[4]) / 1000);
   if (PLOT_PAGE) wirePlotPage();
   wireCompact(); // after the plot page is known: it has no band, so its top bar shows the picker from the start
   OXYGEN_NOTE = `shading: under ${DO_LEVELS.anoxic} mg/L anoxic, under ${DO_LEVELS.hypoxic} hypoxic (${CFG.oxygenAuthority}), under ${DO_LEVELS.growth} below EPA's growth criterion`;
-  fieldPick = (["sst", "chl", "kd490", "currents", "radar", "wind", "waves", "comfort"] as const).find((k) => k === LINK.get("layer")) ?? VIEW_LAYERS[VK].def;
+  fieldPick = (["sst", "chl", "kd490", "currents", "radar", "wind", "waves", "comfort"] as const).find((k) => k === LINK.get("layer") && published(k)) ?? viewDef(VK);
+  if (!published("wat")) overlayWat = false;
+  if (CFG.fields.waves.models.length === 1) waveModel = CFG.fields.waves.models[0];
   configureData({ data: DATA, forecastPage: CFG.forecastPage });
   OUTLOOK.pin = CFG.defaults.outlookStation;
   PARTS.diagram?.configure({ stations: () => STATIONS, redrawTable: () => statusGrid(STATIONS) });

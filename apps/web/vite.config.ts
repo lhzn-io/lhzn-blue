@@ -111,6 +111,7 @@ export default defineConfig(({ mode }) => ({
         about: resolve(import.meta.dirname, "about/index.html"),
         "comfort-index": resolve(import.meta.dirname, "about/comfort-index/index.html"),
         "northeast-shelf/ocean-models": resolve(import.meta.dirname, "northeast-shelf/ocean-models/index.html"),
+        "northeast-shelf/ocean-models/3d": resolve(import.meta.dirname, "northeast-shelf/ocean-models/3d/index.html"), // unlisted: noindex, no link yet
         forecast: resolve(import.meta.dirname, "long-island-sound/forecast/index.html"),
         forecasts: resolve(import.meta.dirname, "long-island-sound/forecasts/index.html"),
         tides: resolve(import.meta.dirname, "long-island-sound/tides/index.html"),

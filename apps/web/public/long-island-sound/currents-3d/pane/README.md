@@ -46,6 +46,27 @@ offered, and two sentences for the notes. `dem`, `tracks` and `measured` (or `bu
 survey seabed, particle tracks and a measured profile; none is published for the Sound yet, so the seabed is the
 model's own.
 
+## Other places
+
+The Northeast Shelf's 3D page (`/northeast-shelf/ocean-models/3d/`, `src/shelf-3d-page.ts`) mounts two panes, NECOFS
+and DOPPIO, from the tile store's `shelf/v1/3d/<box>/<model>/` (the jobs' `shelf_pane.py`), with these `place` options
+besides the ones above (without them the pane is the Sound's):
+
+| Option | Effect |
+| :--- | :--- |
+| `model` | the model's name in the legend and the status line (default `NECOFS`) |
+| `mast: false` | no meter at the frame's origin: no profile, mast, Focus button or profile notes |
+| `curtains: {}` | no curtains (the Curtain menu and notes are left out) |
+| `quads: true` | each cell is two triangles on four nodes of its own (DOPPIO): the mesh lines leave out the diagonal |
+| `demDepth` | the survey seabed's shading on a log scale to this depth (m); default linear to 25 m |
+| `bedRange` | `[shallow, deep]` (m): the model bed's gray range (default `[5, 100]`) |
+| `bedDiff` | with Seabed "Both", the model bed colored by its depth minus the survey's under each element, full at this many meters either way |
+| `credit`, `aria`, `aboutCells`, `aboutBed` | the credit line, the canvas label and the About paragraphs for the place's model and seabed |
+
+`demBase` (a mountPane option) points `dem.json` and `dem.bin` at a folder other than `dataBase`, so two models share
+one survey seabed. The window's sigma levels may vary by node (`sigma_uniform: false` and a `siglev` file), as both
+shelf models' do.
+
 ## Curtains
 
 - Eastern Sound: named lines through a point, coloured by the current toward a flood bearing (`CURTAINS` in

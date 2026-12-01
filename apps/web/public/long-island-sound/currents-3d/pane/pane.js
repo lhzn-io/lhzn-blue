@@ -12,6 +12,9 @@
 //   before then), so the page can offer a jump into the window. title: false drops the heading
 //   (the page's caption names the view); controls: false drops the Controls panel.
 //
+// Other places (the Northeast Shelf's boxes) pass `place.model`, `mast: false`, `curtains: {}`, `demDepth`, `bedRange`,
+// `bedDiff` and their own notes: see mountPane. Without them the pane is the Sound's, as before.
+//
 // Frame: east and north metres from the Groton meter (41.39180 N, 72.09230 W); scene x = east,
 // scene -z = north, scene y = elevation in metres times the vertical exaggeration.
 
@@ -305,6 +308,7 @@ function themeVars(th) {
 
 export function mountPane(el, opts = {}) {
     const dataBase = opts.dataBase || './data/';
+    const demBase = opts.demBase || dataBase; // the survey seabed may sit beside several models' data
     // The buoy's record, from the page (the shape of buoy.json); without it the pane reads buoy.json.
     const buoyIn = opts.buoy && Array.isArray(opts.buoy.t) ? opts.buoy : null;
     const onReady = typeof opts.onReady === 'function' ? opts.onReady : null;
@@ -320,11 +324,25 @@ export function mountPane(el, opts = {}) {
     const EXAG = place.exag || 40, EXAG_MAX = place.exagMax || 80;
     const VIEW = { bearing: 285, horiz: 27000, height: 15500, far: 250000, narrow: 1.7, ...(place.view || {}) };
     const ALL_LAYERS = place.allLayers !== false;
+    // Another place's model and notes: its name (legend, status), credit line, aria label and About paragraphs.
+    const MODEL = place.model || 'NECOFS';
+    // mast: false: no meter at the origin (no profile, mast, Focus button or profile notes).
+    const MAST = place.mast !== false;
+    const HAS_CURTAINS = Object.keys(CURTAIN_SET).length > 0;
+    // The survey seabed's shading: linear to 25 m (the Sound), or on a log scale to `demDepth` m when given.
+    const DEM_DEPTH = place.demDepth || 25, DEM_LOG = !!place.demDepth;
+    // The model bed's gray: lighter with log depth between these depths (m).
+    const [BED_LO, BED_HI] = place.bedRange || [5, 100];
+    // bedDiff (m): with Seabed 'Both', the model bed colored by its depth minus the survey's under each element,
+    // saturating at this many meters either way.
+    const BED_DIFF = HAS.dem && place.bedDiff ? Number(place.bedDiff) : 0;
+    // quads: each cell is two triangles on four nodes of its own (DOPPIO); the mesh lines leave out the diagonal.
+    const QUADS = !!place.quads;
 
     const state = {
         t: null, light: false, exag: EXAG, disposed: false, ready: false,
         cells: 'surface', layer: 1, cellOpacity: 0.65, curtain: false, curtainAz: Object.keys(CURTAIN_SET)[0], edges: true,
-        bed: HAS.dem ? 'dem' : 'necofs', tracers: HAS.tracks, trailH: 3, buoy: true, buoyDeep: false,
+        bed: HAS.dem ? 'dem' : 'necofs', tracers: HAS.tracks, trailH: 3, buoy: MAST, buoyDeep: false,
         showMeas: HAS.meas, showModel: true, showDiff: false, opacityTouched: false,
         profiles: HAS.meas ? 'both' : 'model', curtainMode: 'off', // the panel's two combined choices (onControl maps them onto the flags above)
     };
@@ -348,13 +366,13 @@ export function mountPane(el, opts = {}) {
         <button class="pqp-iconbtn pqp-toggle" aria-expanded="false" aria-label="Layers and view" title="Layers and view">
           <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 2 1.5 5.5 8 9l6.5-3.5L8 2Z M1.5 8.5 8 12l6.5-3.5 M1.5 11 8 14.5l6.5-3.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg></button>
         <div class="pqp-panel" hidden>
-          <div class="pqp-row"><span>Profile at meter</span><select data-k="profiles">
+          ${MAST ? `<div class="pqp-row"><span>Profile at meter</span><select data-k="profiles">
             ${HAS.meas ? '<option value="both">Both</option><option value="meas">Measured</option>' : ''}
-            <option value="model">Model</option>${HAS.meas ? '<option value="diff">Difference</option>' : ''}<option value="none">None</option></select></div>
+            <option value="model">Model</option>${HAS.meas ? '<option value="diff">Difference</option>' : ''}<option value="none">None</option></select></div>` : ''}
           <div class="pqp-row"><span>Model cells</span><select data-k="cells">
             <option value="surface">Surface</option>${ALL_LAYERS ? '<option value="all">All layers</option>' : ''}<option value="none">None</option></select></div>
-          <div class="pqp-row"><span>Curtain</span><select data-k="curtainMode">
-            <option value="off">Off</option>${Object.entries(CURTAIN_SET).map(([k, c]) => `<option value="${k}">${c.name}</option>`).join('')}</select></div>
+          ${HAS_CURTAINS ? `<div class="pqp-row"><span>Curtain</span><select data-k="curtainMode">
+            <option value="off">Off</option>${Object.entries(CURTAIN_SET).map(([k, c]) => `<option value="${k}">${c.name}</option>`).join('')}</select></div>` : ''}
           <div class="pqp-row"><span>Seabed</span><select data-k="bed">
             ${HAS.dem ? '<option value="dem">Survey</option>' : ''}<option value="necofs">Model</option>
             ${HAS.dem ? '<option value="both">Both</option>' : ''}<option value="none">None</option></select></div>
@@ -362,7 +380,7 @@ export function mountPane(el, opts = {}) {
             <label><input type="checkbox" data-k="edges" checked>Mesh</label></div>
           <div class="pqp-row"><span>Vertical <b data-v="exag">${EXAG}</b>x</span>
             <input type="range" data-k="exag" min="1" max="${EXAG_MAX}" step="1" value="${EXAG}" aria-label="Vertical exaggeration"></div>
-          <div class="pqp-row pqp-acts"><button class="pqp-btn" data-act="focus">Focus meter</button>
+          <div class="pqp-row pqp-acts">${MAST ? '<button class="pqp-btn" data-act="focus">Focus meter</button>' : ''}
             <button class="pqp-btn" data-act="reset">Reset view</button></div>
         </div>
       </div>
@@ -371,9 +389,12 @@ export function mountPane(el, opts = {}) {
           <button class="pqp-iconbtn pqp-info" data-act="about" aria-expanded="false" aria-label="About the 3D view" title="About the 3D view">
             <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><circle cx="8" cy="8" r="6.6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 7.2v4.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="4.8" r="0.9" fill="currentColor"/></svg></button></div>
         <div class="pqp-legbody">
-          <div><span class="pqp-k"><b>Model (NECOFS)</b> speed, <span data-u>m/s</span> (log)</span>
+          <div><span class="pqp-k"><b>Model (${MODEL})</b> speed, <span data-u>m/s</span> (log)</span>
             <div class="pqp-bar" data-bar="speed"></div>
             <div class="pqp-ticks" data-ticks="speed"><span>0.02</span><span>0.1</span><span>0.5</span><span>1</span><span>3.1</span></div></div>
+          <div data-leg="beddiff" style="display:none"><span class="pqp-k"><b>Model bed minus survey</b>, m</span>
+            <div class="pqp-bar" data-bar="beddiff"></div>
+            <div class="pqp-ticks" data-ticks="beddiff"><span>-${BED_DIFF} shallower</span><span>0</span><span>+${BED_DIFF} deeper</span></div></div>
           <div data-leg="meas"${HAS.meas ? '' : ' hidden'}><span class="pqp-k"><b>Measured</b> speed, <span data-u>m/s</span></span>
             <div class="pqp-bar" data-bar="measured"></div>
             <div class="pqp-ticks" data-ticks="measured"><span>0</span><span>0.1</span><span>0.2</span><span>0.3</span><span>0.4</span><span>0.5+</span></div></div>
@@ -394,28 +415,28 @@ export function mountPane(el, opts = {}) {
       <div class="pqp-hud pqp-about" role="dialog" aria-modal="false" aria-label="About the 3D view" hidden>
         <div class="pqp-about-head"><b>About the 3D view</b><button class="pqp-btn" data-act="about-close">Close</button></div>
         <h5>Model cells</h5>
-        <p>NECOFS (FVCOM GOM7) currents on the model's own triangles, each element-layer one flat colour by horizontal
+        ${place.aboutCells ? `<p>${place.aboutCells}</p>` : `<p>NECOFS (FVCOM GOM7) currents on the model's own triangles, each element-layer one flat colour by horizontal
         speed on a log scale after cmocean's tempo, as on the site's maps (on the dark ground navy at slack through teal
         to near white at 3 m/s; on the light ground the reverse). ${ALL_LAYERS ? 'The surface layer by default; all 45 sigma layers on request.'
         : 'The surface layer.'} Hourly records, each held until the next. Element
         sides are about 160 m in the Thames and at the Race's edges and 1 to 1.5 km in open water, coarser than the
-        model's harbour meshes.</p>
-        <h5>Model profile</h5>
+        model's harbour meshes.</p>`}
+        ${MAST ? `<h5>Model profile</h5>
         <p>NECOFS u, v at the layer centres of the element that holds the Groton current meter (NOAA CO-OPS nl0101,
         Thames River), every third of its 45 layers (1, 4, ... 43), at the current hourly record; directions true.
-        Coloured on the tracers' teal scale. The meter's own readings are not drawn yet.</p>
-        <h5>Curtains</h5>
+        Coloured on the tracers' teal scale. The meter's own readings are not drawn yet.</p>` : ''}
+        ${HAS_CURTAINS ? `<h5>Curtains</h5>
         <p>A vertical slice of the model cells along a line, each element-layer one flat colour by the current toward
         the flood (u sin a + v cos a for the flood bearing a), on a fixed symmetric scale of plus or minus 1.25 m/s,
-        clamped beyond (the Race section's 99th percentile is 1.21 m/s), drawn at 0.8 opacity. ${place.curtainNote || ''}</p>
+        clamped beyond (the Race section's 99th percentile is 1.21 m/s), drawn at 0.8 opacity. ${place.curtainNote || ''}</p>` : ''}
         <h5>Seabed and heights</h5>
-        <p>The model's own faceted bed, shaded, in gray that lightens with depth. NECOFS bed and surface are
-        relative to the model's own mean sea level. No survey seabed is drawn yet.</p>
+        ${place.aboutBed ? `<p>${place.aboutBed}</p>` : `<p>The model's own faceted bed, shaded, in gray that lightens with depth. NECOFS bed and surface are
+        relative to the model's own mean sea level. No survey seabed is drawn yet.</p>`}
         <h5>Exaggeration</h5>
         <p>Water and seabed at <span data-v="exag2">${EXAG}</span>x<span${HAS.dem ? '' : ' hidden'}>, land above 2.5 m MSL at <span data-v="landx2">4</span>x</span>.
         ${place.boxNote || ''}</p>
       </div>
-      <div class="pqp-hud pqp-credits">Currents model: NECOFS/UMASSD (FVCOM GOM7, UMass Dartmouth SMAST).</div>
+      <div class="pqp-hud pqp-credits">${place.credit || 'Currents model: NECOFS/UMASSD (FVCOM GOM7, UMass Dartmouth SMAST).'}</div>
       <div class="pqp-hud pqp-msg" hidden></div>`;
     el.appendChild(root);
     const $ = (s) => root.querySelector(s);
@@ -459,6 +480,11 @@ export function mountPane(el, opts = {}) {
         for (let i = 0; i <= 20; i++) ms.push(`${measuredColour(MEASURED_TOP * (i / 20), state.light)} ${i * 5}%`);
         $('[data-bar="measured"]').style.background = `linear-gradient(90deg, ${ms.join(', ')})`;
         $('[data-arrow]').setAttribute('fill', measuredColour(0.5, state.light));
+        if (BED_DIFF) {
+            const th2 = THEMES[state.light ? 'light' : 'dark'], [lo, hi] = th2.nbed, bd = [];
+            for (let i = 0; i <= 20; i++) bd.push(`rgb(${bedDiffColor(BED_DIFF * (i / 10 - 1), lo, hi).map(Math.round).join(',')}) ${i * 5}%`);
+            $('[data-bar="beddiff"]').style.background = `linear-gradient(90deg, ${bd.join(', ')})`;
+        }
         // Tick positions: log axis for the model ramp, square-root axis for the measured one.
         const place = (sel, vals, pos) => {
             const box = $(sel);
@@ -495,7 +521,7 @@ export function mountPane(el, opts = {}) {
         });
         $('[data-v="arrowscale"]').textContent = `${Number((0.5 * u.f).toPrecision(2))} ${u.label} = ${0.5 * ARROW_M_PER_MS} m on the ground`;
         const cu = CURTAIN_SET[state.curtainAz];
-        $('[data-v="curtainTxt"]').textContent = cu.section
+        if (cu) $('[data-v="curtainTxt"]').textContent = cu.section
             ? `${cu.name}, current along the section, ${u.label}; blue ${cu.neg} (${cu.negTo}), brown ${cu.pos} (${cu.posTo})`
             : `${cu.name}, current toward ${cu.comp} deg, ${u.label}; `
                 + `blue ${cu.neg} (toward ${(cu.comp + 180) % 360} deg), brown ${cu.pos} (toward ${cu.comp} deg)`;
@@ -538,7 +564,7 @@ export function mountPane(el, opts = {}) {
         needsRender = true;
     }
     root.querySelector('[data-act="reset"]').addEventListener('click', () => { resetView(); camMoved = false; if (onChange) onChange(); });
-    root.querySelector('[data-act="focus"]').addEventListener('click', () => { if (state.ready) { focusBuoy(); camMoved = true; if (onChange) onChange(); } });
+    root.querySelector('[data-act="focus"]')?.addEventListener('click', () => { if (state.ready) { focusBuoy(); camMoved = true; if (onChange) onChange(); } });
     // The notes on each layer, in one panel over the scene (the (i) beside Legend opens it; Close or Escape shuts it).
     const about = $('.pqp-about'), aboutBtn = $('[data-act="about"]');
     const setAbout = (open) => { about.hidden = !open; aboutBtn.setAttribute('aria-expanded', String(open)); };
@@ -567,6 +593,7 @@ export function mountPane(el, opts = {}) {
         root.querySelectorAll('[data-leg="curtain"]').forEach((x) => { x.style.display = state.curtain ? '' : 'none'; });
         applyUnits(); // the curtain's line of text names its bearing
         root.querySelectorAll('[data-leg="buoy"]').forEach((x) => { x.style.display = state.buoy && state.showModel ? '' : 'none'; });
+        root.querySelectorAll('[data-leg="beddiff"]').forEach((x) => { x.style.display = BED_DIFF && state.bed === 'both' ? '' : 'none'; });
         if (!state.ready) return;
         if (k === 'exag') {
             // The orbit point stays on the water or bed it was at: eye and point move with the new exaggeration.
@@ -594,7 +621,7 @@ export function mountPane(el, opts = {}) {
             const [lib, meshJ, demJ, buoyJ, trkJ] = await Promise.all([
                 loadThree(),
                 getJson(joinUrl(dataBase, 'mesh.json')),
-                HAS.dem ? getJson(joinUrl(dataBase, 'dem.json')) : none,
+                HAS.dem ? getJson(joinUrl(demBase, 'dem.json')) : none,
                 buoyIn ? Promise.resolve(buoyIn) : HAS.meas ? getJson(joinUrl(dataBase, 'buoy.json')) : none,
                 HAS.tracks ? getJson(joinUrl(dataBase, 'tracks.json')) : none,
             ]);
@@ -608,7 +635,7 @@ export function mountPane(el, opts = {}) {
                     : Promise.all([getBin(joinUrl(dataBase, f.zeta)), getBin(joinUrl(dataBase, f.u)), getBin(joinUrl(dataBase, f.v))])
                         .then(([z, u, v]) => ({ zeta: new Int16Array(z), u: new Int16Array(u), v: new Int16Array(v) })),
                 f.window ? Promise.resolve(null) : getJson(joinUrl(dataBase, 'profile.json')),
-                HAS.dem ? getBin(joinUrl(dataBase, 'dem.bin')) : none, HAS.tracks ? getBin(joinUrl(dataBase, 'tracks.f32')) : none,
+                HAS.dem ? getBin(joinUrl(demBase, 'dem.bin')) : none, HAS.tracks ? getBin(joinUrl(dataBase, 'tracks.f32')) : none,
                 f.siglev ? getBin(joinUrl(dataBase, f.siglev)) : Promise.resolve(null),
             ]);
             const secF = f.section && meshJ.section ? await getWindow(joinUrl(dataBase, f.section)) : null;
@@ -667,7 +694,7 @@ export function mountPane(el, opts = {}) {
         for (let e = 0; e < E; e++) for (let j = 0; j < 3; j++) {
             const a = mesh.tri[3 * e + j], b = mesh.tri[3 * e + (j + 1) % 3];
             if (cnt.get(key(a, b)) === 1) mesh.bEdges.push(e, a, b);
-            if (a < b || cnt.get(key(a, b)) === 1) mesh.edges.push(a, b);
+            if (QUADS ? cnt.get(key(a, b)) === 1 : a < b || cnt.get(key(a, b)) === 1) mesh.edges.push(a, b);
         }
         // Element holding the buoy (0, 0), and its barycentric weights, for the surface there.
         for (let e = 0; e < E; e++) {
@@ -722,7 +749,7 @@ export function mountPane(el, opts = {}) {
         renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' });
         renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
         root.insertBefore(renderer.domElement, root.firstChild);
-        renderer.domElement.setAttribute('aria-label', '3D view of model currents in the eastern end of Long Island Sound');
+        renderer.domElement.setAttribute('aria-label', place.aria || '3D view of model currents in the eastern end of Long Island Sound');
         scene = new THREE.Scene();
         camera = new THREE.PerspectiveCamera(40, 1, 20, VIEW.far);
         // Orbit only (fly mode would take a public page under the water); pans along the ground, as before. The keyboard
@@ -859,7 +886,7 @@ export function mountPane(el, opts = {}) {
             const e = z[i] * sc;
             let c;
             if (e < 0) {
-                const f = Math.min(1, -e / 25);
+                const f = DEM_LOG ? Math.min(1, Math.log1p(-e) / Math.log1p(DEM_DEPTH)) : Math.min(1, -e / DEM_DEPTH);
                 c = f > 0.5 ? mix(th.sea[1], th.sea[0], (f - 0.5) * 2) : mix(th.sea[2], th.sea[1], f * 2);
             } else c = mix(th.land[0], th.land[1], Math.min(1, e / 20));
             col.array[3 * i] = srgbToLinear(c[0] / 255);
@@ -896,18 +923,49 @@ export function mountPane(el, opts = {}) {
         const { E, tri, h } = mesh;
         const [lo, hi] = THEMES[state.light ? 'light' : 'dark'].nbed;
         const col = objs.nbed.geometry.getAttribute('color');
-        const k = Math.log(100 / 5);
+        const k = Math.log(BED_HI / BED_LO);
+        const diffOn = BED_DIFF && state.bed === 'both';
+        const dz = diffOn ? demDepthAt() : null;
         for (let e = 0; e < E; e++) {
             const d = (h[tri[3 * e]] + h[tri[3 * e + 1]] + h[tri[3 * e + 2]]) / 3;
-            const f = Math.min(1, Math.max(0, Math.log(Math.max(d, 5) / 5) / k));
-            const c = [0, 1, 2].map((i) => srgbToLinear((lo[i] + (hi[i] - lo[i]) * f) / 255));
+            const f = Math.min(1, Math.max(0, Math.log(Math.max(d, BED_LO) / BED_LO) / k));
+            let c = [0, 1, 2].map((i) => srgbToLinear((lo[i] + (hi[i] - lo[i]) * f) / 255));
+            if (diffOn) {
+                const s = dz(e);
+                if (Number.isFinite(s)) c = bedDiffColor(d - s, lo, hi).map((x) => srgbToLinear(x / 255));
+            }
             for (let j = 0; j < 3; j++) col.array.set(c, (e * 3 + j) * 3);
         }
         col.needsUpdate = true;
     }
 
+    // The survey's depth (m, positive down) under each model element's centroid, bilinear in the DEM grid.
+    function demDepthAt() {
+        const m = dem.meta, { tri, ex, ny } = mesh;
+        const fx = (m.nx - 1) / (m.x1 - m.x0), fy = (m.ny - 1) / (m.y1 - m.y0);
+        const at = (i, j) => { const v = dem.z[j * m.nx + i]; return v === -32768 ? NaN : v * m.scale; };
+        return (e) => {
+            const a = tri[3 * e], b = tri[3 * e + 1], c = tri[3 * e + 2];
+            const x = ((ex[a] + ex[b] + ex[c]) / 3 - m.x0) * fx, y = ((ny[a] + ny[b] + ny[c]) / 3 - m.y0) * fy;
+            if (x < 0 || y < 0 || x > m.nx - 1 || y > m.ny - 1) return NaN;
+            const i = Math.min(m.nx - 2, Math.floor(x)), j = Math.min(m.ny - 2, Math.floor(y)), tx = x - i, ty = y - j;
+            const z = (1 - ty) * ((1 - tx) * at(i, j) + tx * at(i + 1, j)) + ty * ((1 - tx) * at(i, j + 1) + tx * at(i + 1, j + 1));
+            return -z;
+        };
+    }
+    // Model bed minus survey (m): gray at zero, to a blue where the model's bed is shallower (rock in the model
+    // only) and an orange where it is deeper (water in the model only), full at +-BED_DIFF.
+    function bedDiffColor(diff, lo, hi) {
+        const mid = [0, 1, 2].map((i) => (lo[i] + hi[i]) / 2);
+        const [pale, full] = diff < 0 ? [[143, 178, 221], [47, 95, 158]] : [[227, 162, 122], [176, 82, 30]];
+        const f = Math.min(1, Math.abs(diff) / BED_DIFF);
+        const mix = (a, b, t) => a.map((x, i) => x + (b[i] - x) * t);
+        return f < 0.5 ? mix(mid, pale, f * 2) : mix(pale, full, f * 2 - 1);
+    }
+
     function updateBeds() {
         if (!state.ready) return;
+        if (BED_DIFF) nbedColours();
         const showDem = HAS.dem && (state.bed === 'dem' || state.bed === 'both');
         const showN = state.bed === 'necofs' || state.bed === 'both';
         if (objs.dem) objs.dem.visible = showDem;
@@ -1076,7 +1134,7 @@ export function mountPane(el, opts = {}) {
         // Where the curtain's line (through its point, at its bearing) crosses each element: two points per
         // crossed element, each on an element edge (node pair and weight), ordered along the line.
         const cu = CURTAIN_SET[state.curtainAz];
-        if (cu.section) { mesh.curtain = []; return; }
+        if (!cu || cu.section) { mesh.curtain = []; return; }
         const az = (cu.line * Math.PI) / 180;
         const dx = Math.sin(az), dy = Math.cos(az), [x0, y0] = cu.at;
         const { E, tri, ex, ny } = mesh;
@@ -1392,6 +1450,14 @@ export function mountPane(el, opts = {}) {
     let profStatus = '';
     function updateBuoy() {
         if (!state.ready) return;
+        if (!MAST) {
+            for (const k of ['mast', 'buoyLabel', 'modelLabel', 'diffLabel']) if (objs[k]) objs[k].visible = false;
+            for (const a of [...objs.arrows, ...objs.darrows, ...objs.marrows]) a.visible = false;
+            objs.northLabel.position.set(HAS.dem ? (dem.meta.x0 + dem.meta.x1) / 2 : (mesh.box.x0 + mesh.box.x1) / 2, 0,
+                -((HAS.dem ? dem.meta.y1 : mesh.box.y1) + 400));
+            needsRender = true;
+            return;
+        }
         const th = THEMES[state.light ? 'light' : 'dark'];
         const s = state.exag;
         const rN = nec.rec;
@@ -1529,7 +1595,7 @@ export function mountPane(el, opts = {}) {
             nec.zl = rN >= 0 ? levelZ(rN) : null;
             updateCells(); updateCurtain();
         }
-        parts.push(`<b>NECOFS</b> ${rN >= 0 ? fmtUtc(mesh.times[rN]) : 'no record yet'}`);
+        parts.push(`<b>${MODEL}</b> ${rN >= 0 ? fmtUtc(mesh.times[rN]) : 'no record yet'}`);
         // Measured profile: its own records, when the page has one.
         const rB = t == null ? -1 : latestAtOrBefore(buoy.t, t);
         buoy.rec = rB;

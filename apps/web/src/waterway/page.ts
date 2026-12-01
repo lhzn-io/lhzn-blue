@@ -13,7 +13,7 @@ import type { FieldData, FieldKind, RasterHistory } from "../fields";
 import { wireSuggest } from "../suggest";
 import {
   COVERAGE_MIN, DAY, DO_LEVELS, HOUR, Hourly, STRAT, dF, getJson, grid, yearLines, type LastObs,
-  type Live, type Meta, type MetaSeries,
+  type Live, type Meta, type MetaSeries, type WaveObs,
 } from "@lhzn-io/timecharts/series";
 import { mountAdvisories } from "../advisory";
 import { ago, escHtml, fmtClock, fmtDate, fmtRun, fmtWhenMin, signed } from "./format";
@@ -26,6 +26,7 @@ import { DEPTH_LABEL, isWater, noWaterSensor, obsState, overallState, type Stati
 import { stationPin, stationTables } from "./cells";
 import { configureModels } from "./models";
 import type { StationDataWaterway } from "./config";
+import type { Adapter, Panels, WaveSensor } from "./adapter";
 import { type Built, type Fig, legendHtml, openZoom, redrawZoom, visibleYears, wireLegend, wireZoom } from "./figures";
 import { stationReadouts } from "./readouts";
 import { openAbout, wireAbout } from "./about";
@@ -56,9 +57,14 @@ import { configureVirtual, loadVirtual, makeVirtual, virtualFromPath, VIRTUAL_ID
 /** The waterway this page is mounted for (mountWaterwayPage), and its parts. */
 let CFG: StationDataWaterway;
 let PARTS: PageParts;
-/** Its data adapter. The Sound's is the only one so far, so its shape is the interface; a second adapter makes it one. */
-type Adapter = typeof import("../adapters/sound");
+/** Its data adapter (waterway/adapter.ts). */
 let A: Adapter;
+/** The adapter's optional parts, empty where the waterway has none. */
+const riverSecs = (): StationData[] => A.RIVER_SECTIONS ?? [];
+const panelsOf = (id: string): Panels => A.panelsOf?.(id) ?? {};
+const wavesOf = (id: string): WaveSensor | null => A.wavesOf?.(id) ?? null;
+const lastWave = (id: string): WaveObs | null => A.lastWave?.(id) ?? null;
+const wavesText = (id: string, short?: boolean): string => A.wavesText?.(id, short) ?? "";
 /** Station pages (<base><station>/), when the page is mounted with them; the station this page is for (null on the
  * overview). */
 let PAGES: { base: string } | null = null;
@@ -296,7 +302,7 @@ function dailyPeaks(gust: Hourly | null): [number, number][] {
 /** Why a recent chart is empty, with where to look instead. */
 function emptyNote(d: StationData): string {
   if (d.kind === "shore" && isWater(VK) && VK !== "temp") return `${d.meta.name} measures water temperature only; ${V().label.toLowerCase()} comes from the buoys.`;
-  const p = A.panelsOf(d.meta.id);
+  const p = panelsOf(d.meta.id);
   const t = A.lastSeen(d);
   const last = Number.isFinite(t) ? `Last reading: ${fmtDate.format(new Date(t * 1000))}. ` : "";
   const panel = p.water_quality ? ` or the <a href="${p.water_quality}">${CFG.operator} water quality panel</a>` : "";
@@ -738,7 +744,7 @@ const FIGS: Record<Kind, Fig> = {
     in: (k) => k === "wind",
     depthTabs: false,
     seasonal: false,
-    available: (d) => d.kind === "buoy" && !!A.wavesOf(d.meta.id)?.sensor,
+    available: (d) => d.kind === "buoy" && !!wavesOf(d.meta.id)?.sensor,
     // As the Wind plot: 36 hours back to 48 ahead, or 7 days ahead with the shared "7 days" switch (NWPS reaches 6
     // days, NECOFS about 4.5), so the two plots line up in time. Full record shows the measured past.
     window: () => {
@@ -808,7 +814,7 @@ const FIGS: Record<Kind, Fig> = {
         return vals.length ? nwpsLabel(vals.reduce((a, b) => (Math.abs(b.y - yv) < Math.abs(a.y - yv) ? b : a)).r) : null;
       };
       return {
-        opts: { xs, lines, unit: ` ${u.label}`, zero: true, hoverDigits: u.digits, pick: hasModel ? pick : undefined, marker: hasModel || hasNecofs ? { x: Date.now() / 1000, label: "now" } : undefined, empty: `No wave readings in this window. ${A.wavesText(d.meta.id)} Full record shows what we hold.` },
+        opts: { xs, lines, unit: ` ${u.label}`, zero: true, hoverDigits: u.digits, pick: hasModel ? pick : undefined, marker: hasModel || hasNecofs ? { x: Date.now() / 1000, label: "now" } : undefined, empty: `No wave readings in this window. ${wavesText(d.meta.id)} Full record shows what we hold.` },
         legend: [
           ["Significant height", measured, 1, "Height"],
           ["Highest wave", P.contrast, 0.35],
@@ -1131,7 +1137,7 @@ async function syncZones(): Promise<void> {
 const METER_MAP_ZOOM = 9;
 const METER_MAP_SOUTH = 0.018;
 function meterPlace(): { lon: number; lat: number; zoom: number } | null {
-  const m = STATION_ID ? A.METERS.find((x) => x.id === STATION_ID) : undefined;
+  const m = STATION_ID ? (A.METERS ?? []).find((x) => x.id === STATION_ID) : undefined;
   return m ? { lon: m.lon, lat: m.lat - METER_MAP_SOUTH, zoom: METER_MAP_ZOOM } : null;
 }
 
@@ -1263,7 +1269,7 @@ function statusHtml(all: StationData[], survey = false): string {
   if (MAP_VIEWS.includes(VK)) return ""; // the Currents and Waves views are the map alone
   const stations = all.filter(onStation);
   if (VK === "turbidity") return turbTable() + PARTS.shoreTable() + outlookHtml(STATIONS);
-  if (VK === "rivers") return riverTable(A.RIVER_SECTIONS[0]) + outlookHtml(STATIONS);
+  if (VK === "rivers") return riverTable(riverSecs()[0]) + outlookHtml(STATIONS);
   // On the waterway's page a station's name opens its own page (the sections are there, not here).
   const href = soundWide() ? (d: StationData) => (CFG.stationPages?.views[d.kind]?.length ? placeUrl(d.meta.id) : `#${d.meta.id}`) : undefined;
   if (VK === "tides") return STATION_ID && stations[0]?.kind === "meter" ? "" : tidesTable(stations, href) + highestAheadHtml(stations, CFG.defaults.tideStation);
@@ -1454,7 +1460,7 @@ async function showAt(t: number | null): Promise<void> {
   void syncZones();
   if (EMBED) return;
   try {
-    (await import("../map")).updatePins([...STATIONS.map(stationPin), ...virtualPins(), ...(VK === "rivers" ? gaugePins(A.RIVER_SECTIONS) : [])]);
+    (await import("../map")).updatePins([...STATIONS.map(stationPin), ...virtualPins(), ...(VK === "rivers" ? gaugePins(riverSecs()) : [])]);
   } catch {
     /* map not loaded */
   }
@@ -1516,9 +1522,9 @@ function recordLine(d: StationData, perDepth: string): string {
   if (isWater(VK) && noWaterSensor(d)) return "Water level only; no water temperature sensor";
   if (isWater(VK)) return `${VK === "temp" ? "Record" : `${V().label} record`}: ${perDepth}`;
   const id = d.meta.id;
-  if (!A.wavesOf(id)?.sensor) return "Weather: the last 100 days";
-  const start = A.WAVE_META[id]?.record_start;
-  const last = A.lastWave(id);
+  if (!wavesOf(id)?.sensor) return "Weather: the last 100 days";
+  const start = A.WAVE_META?.[id]?.record_start;
+  const last = lastWave(id);
   return start ? `Waves record: ${fmtDate.format(new Date(start))} to ${last ? fmtDate.format(new Date(last.time)) : "--"}` : "Waves record: loading";
 }
 
@@ -1564,11 +1570,11 @@ function sectionHtml(d: StationData): string {
       </div>
       <p class="station-links"><span>${d.kind === "turbidity" ? "Buoys:" : d.kind === "rivers" || d.kind === "river" ? "At USGS:" : d.kind === "shore" ? (d.meta.operator === "USGS" ? "At USGS:" : "At NOAA:") : d.kind === "meter" ? "At NOAA:" : d.kind === "airport" ? "At IEM:" : `At ${CFG.operator}:`}</span>${[
         ...(d.kind === "rivers" ? (d.river?.gauges ?? []).map((g) => `<a href="#${g.id}">${g.river}</a>`) : []),
-        ...(d.kind === "turbidity" ? (d.turb?.buoys ?? []).map((b) => `<a href="${A.infoUrl(b.id) ?? "#"}">${b.name}</a>`) : []),
+        ...(d.kind === "turbidity" ? (d.turb?.buoys ?? []).map((b) => `<a href="${A.infoUrl?.(b.id) ?? "#"}">${b.name}</a>`) : []),
         st.info_url ? `<a href="${st.info_url}">${d.kind === "river" ? "Gauge page" : d.kind === "shore" || d.kind === "airport" || d.kind === "meter" ? "Station page" : "About this buoy"}</a>` : "",
-        A.panelsOf(id).weather ? `<a href="${A.panelsOf(id).weather}">Weather panel</a>` : "",
-        A.panelsOf(id).water_quality ? `<a href="${A.panelsOf(id).water_quality}">Water quality panel</a>` : "",
-        A.panelsOf(id).waves ? `<a href="${A.panelsOf(id).waves}">Wave panel</a>` : "",
+        panelsOf(id).weather ? `<a href="${panelsOf(id).weather}">Weather panel</a>` : "",
+        panelsOf(id).water_quality ? `<a href="${panelsOf(id).water_quality}">Water quality panel</a>` : "",
+        panelsOf(id).waves ? `<a href="${panelsOf(id).waves}">Wave panel</a>` : "",
       ]
         .filter(Boolean)
         .join("")}</p>
@@ -1858,7 +1864,7 @@ async function syncMap(): Promise<void> {
   if (EMBED) return; // an embed draws no map
   syncDiagram();
   try {
-    (await import("../map")).setRiverMode(VK === "rivers", VK === "rivers" ? gaugePins(A.RIVER_SECTIONS) : []);
+    (await import("../map")).setRiverMode(VK === "rivers", VK === "rivers" ? gaugePins(riverSecs()) : []);
   } catch {
     /* map not loaded */
   }
@@ -2225,7 +2231,7 @@ function fieldControls(): import("../fields").FieldControls {
     measuredWaves: () =>
       STATIONS.filter((d) => d.kind === "buoy" && d.waves?.hs).map((d) => ({
         id: d.meta.id, name: d.meta.name, lon: d.meta.lon, lat: d.meta.lat, hs: d.waves!.hs, tp: d.waves!.tp,
-        last: A.lastWave(d.meta.id), href: PAGES ? `${placePath(d.meta.id)}?view=wind#${d.meta.id}-waves` : `#${d.meta.id}-waves`,
+        last: lastWave(d.meta.id), href: PAGES ? `${placePath(d.meta.id)}?view=wind#${d.meta.id}-waves` : `#${d.meta.id}-waves`,
       })),
     // HRRR wind for the light streamlines over the wave crests, loaded when they are turned on.
     windField: async () => (await fieldData("wind").catch(() => ({}) as import("../fields").FieldData)).wind,
@@ -2364,10 +2370,10 @@ const addSources = (html: string) => $("about-sources").insertAdjacentHTML("befo
 
 async function main(): Promise<void> {
   P = PALETTES[currentTheme()];
-  const extras = A.startExtras(); // the stations that join after the buoys, loading alongside them
-  if (isWater(VK)) A.wantShoreHistory(); // a water view opens with the shore stations' records loading from the start
+  const extras = A.startExtras?.(); // the stations that join after the buoys, loading alongside them
+  if (isWater(VK)) A.wantShoreHistory?.(); // a water view opens with the shore stations' records loading from the start
   // The files the first draw waits for (the view's own, or for Tides the predictions) load alongside the buoys' files.
-  A.prefetchVar(VK);
+  A.prefetchVar?.(VK);
   if (VK === "tides") void loadTides();
   try {
     const { meta, live, stations } = await A.load();
@@ -2381,7 +2387,7 @@ async function main(): Promise<void> {
       OUTLOOK.pin = VIRTUAL_ID;
       loadVirtual();
     } else if (STATION_ID) {
-      const kind = stations.find((d) => d.meta.id === STATION_ID)?.kind ?? (A.SHORE.some((s) => s.id === STATION_ID) ? "shore" : A.METERS.some((m) => m.id === STATION_ID) ? "meter" : "airport");
+      const kind = stations.find((d) => d.meta.id === STATION_ID)?.kind ?? ((A.SHORE ?? []).some((s) => s.id === STATION_ID) ? "shore" : (A.METERS ?? []).some((m) => m.id === STATION_ID) ? "meter" : "airport");
       const views: VarKey[] = isGauge(STATION_ID) ? ["rivers"] : (CFG.stationPages?.views[kind] ?? []);
       if (!views.includes(VK)) {
         VK = views[0] ?? VK;
@@ -2390,11 +2396,11 @@ async function main(): Promise<void> {
       showViews(views);
       OUTLOOK.pin = STATION_ID;
     }
-    const byId = (id: string) => [...(VIRTUAL ? [VIRTUAL] : []), ...stations, ...A.RIVER_SECTIONS, ...(A.TURB_SECTION ? [A.TURB_SECTION] : [])].find((d) => d.meta.id === id)!;
+    const byId = (id: string) => [...(VIRTUAL ? [VIRTUAL] : []), ...stations, ...riverSecs(), ...(A.TURB_SECTION ? [A.TURB_SECTION] : [])].find((d) => d.meta.id === id)!;
     // A remembered salinity or oxygen choice loads its history first; if that fails, show temperature.
     if (VK !== "temp") await A.ensureVar(VK, live, stations, addSources).catch(() => (VK = "temp"));
     /** The stations on screen: the rivers section in the Rivers view, the buoys and shore stations otherwise. */
-    const shown = () => (VIRTUAL ? [VIRTUAL] : EMBED ? [...stations, ...A.RIVER_SECTIONS].filter((d) => d.meta.id === EMBED_STATION) : soundWide() ? [] : VK === "rivers" ? A.RIVER_SECTIONS : VK === "turbidity" ? (A.TURB_SECTION ? [A.TURB_SECTION] : []) : VK === "tides" ? stations.filter((d) => d.kind === "shore" || d.kind === "meter") : stations.filter((d) => (d.kind !== "airport" || VK === "wind") && d.kind !== "meter" && hasView(d, VK))).filter(onStation);
+    const shown = () => (VIRTUAL ? [VIRTUAL] : EMBED ? [...stations, ...riverSecs()].filter((d) => d.meta.id === EMBED_STATION) : soundWide() ? [] : VK === "rivers" ? riverSecs() : VK === "turbidity" ? (A.TURB_SECTION ? [A.TURB_SECTION] : []) : VK === "tides" ? stations.filter((d) => d.kind === "shore" || d.kind === "meter") : stations.filter((d) => (d.kind !== "airport" || VK === "wind") && d.kind !== "meter" && hasView(d, VK))).filter(onStation);
     const drawAll = () => {
       for (const d of shown()) {
         readouts(d);
@@ -2406,7 +2412,7 @@ async function main(): Promise<void> {
     };
     /** Station sections for the selected variable (captions and record lines name it), buoys then shore. */
     const renderSections = () => {
-      if (isWater(VK)) A.wantShoreHistory(); // the shore stations' water records, for the views that show them
+      if (isWater(VK)) A.wantShoreHistory?.(); // the shore stations' water records, for the views that show them
       stations.forEach((d) => A.useVar(d, VK));
       const group = (kind: StationData["kind"], title: string) => {
         const list = stations.filter((d) => d.kind === kind && hasView(d, VK));
@@ -2416,19 +2422,19 @@ async function main(): Promise<void> {
       if (STATION_ID && !EMBED) $("stations").innerHTML = shown().map(sectionHtml).join("");
       else if (soundWide()) $("stations").innerHTML = stationIndexHtml(stations);
       else $("stations").innerHTML = EMBED
-        ? embedHtml([...(VIRTUAL ? [VIRTUAL] : []), ...stations, ...A.RIVER_SECTIONS].find((d) => d.meta.id === EMBED_STATION))
+        ? embedHtml([...(VIRTUAL ? [VIRTUAL] : []), ...stations, ...riverSecs()].find((d) => d.meta.id === EMBED_STATION))
         : VK === "tides"
           ? `<h2 class="station-group">${CFG.groups.shore}</h2>${stations.filter((d) => d.kind === "shore").map(sectionHtml).join("")}` +
             (CFG.groups.meter && stations.some((d) => d.kind === "meter") ? `<h2 class="station-group">${CFG.groups.meter}</h2>${stations.filter((d) => d.kind === "meter").map(sectionHtml).join("")}` : "")
           : VK === "rivers"
-          ? `<h2 class="station-group">${CFG.groups.rivers}</h2>${A.RIVER_SECTIONS.map(sectionHtml).join("")}`
+          ? `<h2 class="station-group">${CFG.groups.rivers}</h2>${riverSecs().map(sectionHtml).join("")}`
           : VK === "turbidity"
             ? `<h2 class="station-group">${CFG.groups.turbidity}</h2>${A.TURB_SECTION ? sectionHtml(A.TURB_SECTION) : ""}`
             : group("buoy", CFG.groups.buoy) + group("shore", CFG.groups.shore) +
               (VK === "wind" ? group("airport", CFG.groups.airport) : "");
       // A plot page's plot sets the page's time on a tap or a drag (chart.ts).
       if (PLOT_PAGE) document.querySelectorAll<HTMLElement>("#stations .plot").forEach((p) => (p.dataset.timePick = "1"));
-      watchSections((id) => [...stations, ...A.RIVER_SECTIONS, ...(A.TURB_SECTION ? [A.TURB_SECTION] : [])].find((d) => d.meta.id === id));
+      watchSections((id) => [...stations, ...riverSecs(), ...(A.TURB_SECTION ? [A.TURB_SECTION] : [])].find((d) => d.meta.id === id));
       drawAll();
       for (const d of shown()) {
         for (const k of Object.keys(FIGS) as Kind[]) {
@@ -2452,7 +2458,7 @@ async function main(): Promise<void> {
     prefetchField();
     void loadForecast();
     // The stations that join after the buoys, as their files arrive; the map waits for them so every pin is placed once.
-    await A.joinExtras(stations, extras, {
+    await A.joinExtras?.(stations, extras, {
       changed: (table) => {
         renderSections();
         if (table) statusGrid(stations);
@@ -2874,7 +2880,7 @@ function plotMenu(): string {
   const id = STATION_ID;
   const base = PAGES.base;
   const gauge = isGauge(id);
-  const d = id === VIRTUAL_ID && VIRTUAL ? VIRTUAL : [...STATIONS, ...(gauge ? A.RIVER_SECTIONS : [])].find((s) => s.meta.id === id);
+  const d = id === VIRTUAL_ID && VIRTUAL ? VIRTUAL : [...STATIONS, ...(gauge ? riverSecs() : [])].find((s) => s.meta.id === id);
   const point = d?.kind === "virtual";
   const views: VarKey[] = gauge ? ["rivers"] : point ? ["wind"] : ((d && CFG.stationPages?.views[d.kind]) ?? []);
   const here = location.pathname.split("/").filter(Boolean).pop();
@@ -2977,7 +2983,7 @@ function wirePlotPage(): void {
  * of each is its hover text. */
 function plotReading(): void {
   const el = document.getElementById("plot-reading");
-  const d = [...STATIONS, ...A.RIVER_SECTIONS].find((s) => s.meta.id === EMBED_STATION);
+  const d = [...STATIONS, ...riverSecs()].find((s) => s.meta.id === EMBED_STATION);
   if (!el || !d || !EMBED) return;
   const slots = EMBED === "next48" || EMBED === "wind" ? windReading(d) : EMBED === "hilo" ? hiloReading(d) : lineReading(d, EMBED);
   el.style.setProperty("--pr-n", String(Math.max(2, slots.length)));
@@ -3247,7 +3253,7 @@ function drawPlaces(): void {
   const panel = document.getElementById("place-panel");
   if (!pick || !panel) return;
   pick.hidden = false;
-  pick.querySelector(".vm-current")!.textContent = STATION_ID ? ([...STATIONS, ...A.RIVER_SECTIONS].find((d) => d.meta.id === STATION_ID)?.meta.name ?? VIRTUAL?.meta.name ?? STATION_ID) : CFG.name;
+  pick.querySelector(".vm-current")!.textContent = STATION_ID ? ([...STATIONS, ...riverSecs()].find((d) => d.meta.id === STATION_ID)?.meta.name ?? VIRTUAL?.meta.name ?? STATION_ID) : CFG.name;
   const item = (id: string | null, label: string) => `<a href="${placeUrl(id)}" data-place="${id ?? ""}"${here(id)}>${escHtml(label)}</a>`;
   const chips = withPage.filter((d) => sp.chips.includes(d.kind));
   panel.innerHTML =
@@ -3365,7 +3371,7 @@ function markStationPage(): void {
   }
   // A gauge has plot pages only, which keep the waterway's canonical address.
   const gauge = PLOT_PAGE && isGauge(STATION_ID);
-  const d = [...STATIONS, ...(gauge ? A.RIVER_SECTIONS : [])].find((s) => s.meta.id === STATION_ID);
+  const d = [...STATIONS, ...(gauge ? riverSecs() : [])].find((s) => s.meta.id === STATION_ID);
   if (!d || !(hasPage(d.meta.id) || gauge)) {
     location.replace(placeUrl(null));
     return;
@@ -3485,11 +3491,11 @@ export function mountWaterwayPage(config: StationDataWaterway, parts: PageParts,
   configureModels({
     view: () => VK,
     palette: () => P,
-    waveSensor: A.wavesOf,
-    wavePanel: (id) => A.panelsOf(id).waves,
-    wavesText: A.wavesText,
-    lastWave: A.lastWave,
-    wavesPublished: (id) => !!A.WAVE_LIVE[id]?.published,
+    waveSensor: wavesOf,
+    wavePanel: (id) => panelsOf(id).waves,
+    wavesText: wavesText,
+    lastWave: lastWave,
+    wavesPublished: (id) => !!A.WAVE_LIVE?.[id]?.published,
   });
   wireSuggest();
   wireHints();

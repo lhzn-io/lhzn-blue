@@ -14,6 +14,7 @@ import {
 import { fmtDate, hoursOld } from "../waterway/format";
 import { DEPTHS, OFFLINE_HOURS, WATER_VARS, type Met, type MeterData, type StationData, type TurbData, type VarKey, type VarView, type Waves } from "../waterway/station-data";
 import { DATA } from "../waterway/data";
+import type { Panels, WaveSensor } from "../waterway/adapter";
 import { addFittedTides, loadTides } from "../waterway/tides";
 import { riverSections } from "../waterway/rivers";
 import { LONG_ISLAND_SOUND as LIS } from "../waterways/long-island-sound";
@@ -222,7 +223,6 @@ export function shoreStation(st: ShoreMetaStation, frame: ShoreFrame | undefined
 
 /** LISICOS panels (images on the operator's site) for a station: the only recent view of series the
  * data server does not publish. */
-type Panels = { weather?: string; water_quality?: string; waves?: string };
 export const panelsOf = (id: string): Panels =>
   ((registry.stations as { id: string; panels?: Panels }[]).find((s) => s.id === id)?.panels ?? {});
 
@@ -239,7 +239,6 @@ export function lastSeen(d: StationData): number {
  * for the wave dataset every hour; the status comes from that check, and the date is the last wave reading
  * we hold (from the server or our saved downloads), so it is when the data stops, not when we looked.
  */
-type WaveSensor = { sensor: boolean; dataset?: string };
 export const wavesOf = (id: string): WaveSensor | null =>
   ((registry.stations as { id: string; waves?: WaveSensor }[]).find((s) => s.id === id)?.waves ?? null);
 

@@ -11,7 +11,8 @@
     "build": "tsc --noEmit && vite build",
     "pretypecheck": "npm run packages",
     "typecheck": "tsc --noEmit",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "parity": "node e2e/parity.mjs"
   },
   "devDependencies": {
     "typescript": "7.0.2",

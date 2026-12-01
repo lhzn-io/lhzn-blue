@@ -52,6 +52,9 @@ export interface StationDataWaterway {
   zones: string[]; // the NWS marine zones on its map
   /** The NWS marine zones' outlines, for the zone line in a map click's readout. */
   zonesUrl: string;
+  /** Its map's home view and the area a reader's location must fall in to center the map, west-south to east-north
+   * (the Sound's own where absent). */
+  map?: { home: Box; near: Box };
   /** The advisory banner: the NWS office its hint names. Its alerts come from the adapter (alertsNow) where it has
    * them, else from the shared advisories-now.json. */
   advisories: { office: string };
@@ -61,8 +64,9 @@ export interface StationDataWaterway {
   /** Its map: the layers it publishes (under <data>/fields/; "wat" is the wind-against-tide overlay), and its waves
    * model or models (with both, the key has an NWPS | NECOFS switch and NWPS leads) with the NECOFS waves file. */
   fields: { layers: FieldKind[]; waves: { models: ("nwps" | "necofs")[]; necofsFile: string } };
-  /** The stations a page opens on: an embed's, the outlook's, and the tide gauge the tides view falls back to. */
-  defaults: { embedStation: string; outlookStation: string; tideStation: string };
+  /** The stations a page opens on: an embed's, the outlook's, and the tide gauge the tides view falls back to; and the
+   * view a first visit opens on (Wind and waves where none is named). */
+  defaults: { embedStation: string; outlookStation: string; tideStation: string; view?: VarKey };
   /** The headings over each group of station sections. */
   groups: { buoy: string; shore: string; airport: string; rivers: string; turbidity: string; meter?: string; prediction?: string };
   /** The all-rivers summary: where it sits on the map, and its note; the gauges (by id) whose plots have pages of their

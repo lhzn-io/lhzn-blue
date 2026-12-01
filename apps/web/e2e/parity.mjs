@@ -18,16 +18,15 @@ const arg = (k) => {
 const pw = process.env.PLAYWRIGHT ? pathToFileURL(process.env.PLAYWRIGHT).href : "playwright";
 const { chromium } = await import(pw);
 
-/** Each waterway: its page, a buoy's station page (where both pages put a station's plots; the Sound's overview has
- * none, the region's has a card per station), the view in which a map click reads every model, and where its alerts
- * come from. */
+/** Each waterway: its page, a buoy's station page (where a station's plots are; the overview has none), the view in
+ * which a map click reads every model, and where its alerts come from. */
 const WATERWAYS = [
   {
     id: "long-island-sound", name: "Long Island Sound", station: "exrx", readoutView: "?view=wind", zone: ["ANZ335", "western Sound"],
     alerts: { url: "**/data/v1/advisories-now.json", wrap: (adv) => adv },
   },
   {
-    id: "piscataqua-region", name: "Piscataqua Region", station: "gbb", readoutView: "", zone: ["ANZ154", "Cape Elizabeth to the Merrimack"],
+    id: "piscataqua-region", name: "Piscataqua Region", station: "gbb", readoutView: "?view=wind", zone: ["ANZ154", "Cape Elizabeth to the Merrimack"],
     alerts: { url: "**/data/v1/piscataqua-region/live.json", wrap: (adv, live) => ({ ...live, advisories: adv }) },
   },
 ];
@@ -35,12 +34,7 @@ const CHIPS = ["Docs", "Forecasts", "Collect"];
 
 /** Gaps known on main, by waterway and check: reported as "gap", not failures, until the page catches up. A known gap
  * that passes is reported too, so it can come off this list. */
-const KNOWN_GAPS = {
-  "piscataqua-region": {
-    // The region's station page has one "+" per card (region.ts card()); the engine's has one per plot.
-    "station page: + on plots": "a + per card, not per plot (closes when the region moves onto the engine)",
-  },
-};
+const KNOWN_GAPS = {};
 
 // ---------- The server: a dev server on this checkout with /data and /tiles from production, unless --base ----------
 

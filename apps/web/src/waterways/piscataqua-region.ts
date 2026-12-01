@@ -69,8 +69,8 @@ export const PISCATAQUA_REGION: WaterwayConfig<Theme> = {
   credits: registry.credits as string[],
 };
 
-/** The region on the station-data engine (waterway/page.ts, with adapters/piscataqua.ts): the config the page takes
- * once it moves onto the engine. Until then the page above (region.ts) reads PISCATAQUA_REGION. */
+/** The region on the station-data engine (waterway/page.ts, with adapters/piscataqua.ts): the page's config. The words
+ * above (PISCATAQUA_REGION's text, method and credits) are read by the adapter and waterways/piscataqua-page.ts. */
 export const PISCATAQUA: StationDataWaterway = {
   id: "piscataqua-region",
   name: "Piscataqua Region",
@@ -82,13 +82,14 @@ export const PISCATAQUA: StationDataWaterway = {
   forecasts: false, // no forecast files yet
   zones: Object.keys(registry.advisories.zones),
   zonesUrl: "", // no zone outlines file for the region yet
+  map: { home: [[-70.95, 42.88], [-70.55, 43.2]], near: [[-71.3, 42.7], [-70.3, 43.45]] },
   advisories: { office: "Gray, ME" },
   views: ["temp", "salinity", "tides", "currents", "rivers", "wind"],
   fields: {
     layers: ["sst", "currents", "wind", "waves"],
     waves: { models: ["necofs"], necofsFile: "necofs-waves.json" },
   },
-  defaults: { embedStation: "GBB", outlookStation: "GBB", tideStation: "SEAV" },
+  defaults: { embedStation: "GBB", outlookStation: "GBB", tideStation: "SEAV", view: "temp" },
   groups: {
     buoy: "Buoys, UNH",
     shore: "Tide and water level, NOAA and NERACOOS gauges",

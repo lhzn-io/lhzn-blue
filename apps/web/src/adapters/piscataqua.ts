@@ -108,7 +108,8 @@ function buoy(e: (typeof registry.buoys)[number], f: BuoyFrame | undefined): Sta
   const d = base("buoy", metaOf(e, "Water", e.depth_m, e.record_start, [{ dataset: e.dataset, first_obs: e.record_start }]), temp);
   const o = f?.last_obs ?? null;
   d.views.salinity = viewOf("SFC", Hourly.fromArray(f?.t0, f?.salinity));
-  d.obs = { SFC: waterObs(f, f?.water_f, f?.salinity) };
+  const w = waterObs(f, f?.water_f, f?.salinity);
+  d.obs = { SFC: w ? { ...w, depth_m: e.depth_m } : null }; // the sensor's depth, as the registry has it
   d.met = metOf(f, metObs(o));
   return d;
 }
@@ -183,8 +184,10 @@ function prediction(e: Entry, f: PredictionFrame | undefined): StationData {
 }
 
 export async function load(): Promise<{ meta: Meta; live: Live; stations: StationData[] }> {
-  const L = (LIVE = await getJson<RegionLive>(`${DATA}/live.json`));
-  void history(); // the buoys' and rivers' records, joined when they land
+  // The live window and the daily records together, as the Sound's load reads its history: the opening view
+  // (Temperature) draws the buoys' earlier years at once.
+  const [L] = await Promise.all([getJson<RegionLive>(`${DATA}/live.json`), history()]);
+  LIVE = L;
   const harbor = L.current_predictions?.[registry.currents.predictions[0]?.id]?.flood_dir ?? 0;
   const measuring = registry.shore.stations.filter((s) => s.products.length > 1); // the rest only predict (no gauge)
   const stations: StationData[] = [
@@ -203,6 +206,7 @@ export async function load(): Promise<{ meta: Meta; live: Live; stations: Statio
     server: "",
   };
   const live: Live = { generated_at: L.generated_at, series: {}, datasets: {} };
+  await joinHistory(stations);
   return { meta, live, stations };
 }
 
@@ -223,10 +227,10 @@ async function joinHistory(stations: StationData[]): Promise<void> {
 }
 
 const loaded = new Set<VarKey>();
-export async function ensureVar(k: VarKey, _live: Live, stations: StationData[], sources: (html: string) => void): Promise<void> {
+export async function ensureVar(k: VarKey, _live: Live, _stations: StationData[], sources: (html: string) => void): Promise<void> {
   if (loaded.has(k)) return;
   loaded.add(k);
-  if (k === "temp" || k === "salinity" || k === "wind") return joinHistory(stations);
+  if (k === "temp" || k === "salinity" || k === "wind") return; // joined in load()
   if (k === "rivers") {
     const h = await history();
     if (!h?.rivers || !LIVE?.rivers) return;

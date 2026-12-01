@@ -170,9 +170,11 @@ function currentTheme(): Theme {
 let VK: VarKey = "wind"; // a first visit opens on Wind & waves (the comfort map); a link or a remembered view wins
 /** What a link asked for: ?view=oxygen&layer=sst&t=-30d#WLIS-col (see linkUrl). */
 const LINK = new URLSearchParams(location.search);
+let VIEW_ASKED = !!LINK.get("view"); // a link or a remembered view; otherwise the waterway's own first view
 try {
   const saved = LINK.get("view") ?? localStorage.getItem("lhzn-blue-water-var");
   if (saved && saved in WATER_VARS) VK = saved as VarKey;
+  VIEW_ASKED ||= !!saved;
 } catch {
   /* private mode: Wind & waves */
 }
@@ -1499,7 +1501,8 @@ async function overviewMap(stations: StationData[]): Promise<void> {
   const box = $("map");
   void wireTimeline(box);
   try {
-    const { drawMap } = await import("../map");
+    const { configureMap, drawMap } = await import("../map");
+    if (CFG.map) configureMap(CFG.map);
     drawMap(
       box,
       [...stations.map(stationPin), ...virtualPins()],
@@ -3520,6 +3523,7 @@ export function mountWaterwayPage(config: StationDataWaterway, parts: PageParts,
   // The plot's view: the link's, if the plot is drawn in it, else its first (an embed by name: next48 in Wind, yoy in
   // Temperature).
   const linked = LINK.get("view") ?? "";
+  if (!VIEW_ASKED && CFG.defaults.view) VK = CFG.defaults.view;
   if (gauge) VK = "rivers";
   else if (PLOT) VK = (PLOT.views.includes(linked) ? linked : PLOT.views[0]) as VarKey;
   else if (EMBED) VK = EMBED === "next48" ? "wind" : "temp";

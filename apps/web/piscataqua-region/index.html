@@ -22,14 +22,36 @@
       href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Josefin+Sans:wght@300;400;600;700&family=Martian+Mono:wght@300;400;500&display=swap"
     />
   </head>
-  <body class="fc rg">
+  <body>
     <div class="topbar">
       <button class="fresh drop-btn" id="fresh" type="button" aria-expanded="false" aria-controls="updated">loading</button>
       <p class="updated" id="updated" aria-live="polite"><b>Loading</b>reading the latest station data</p>
-      <button class="place-pick drop-btn" id="place-pick" type="button" aria-expanded="false" aria-controls="place-panel" hidden><span class="vm-current">Piscataqua Region</span><span class="vm-caret" aria-hidden="true"></span></button>
+      <button class="place-pick drop-btn" id="place-pick" type="button" aria-expanded="false" aria-controls="place-panel" hidden><span class="vm-current">Overview</span><span class="vm-caret" aria-hidden="true"></span></button>
       <div class="place-panel" id="place-panel" aria-label="Places"></div>
-      <button class="view-menu drop-btn" id="view-menu" type="button" aria-expanded="false" aria-controls="var-switch"><span class="vm-label">View</span> <span class="vm-current">Water</span><span class="vm-caret" aria-hidden="true"></span></button>
-      <div class="unit-switch var-switch" id="var-switch" role="group" aria-label="View"></div>
+      <button class="view-menu drop-btn" id="view-menu" type="button" aria-expanded="false" aria-controls="var-switch"><span class="vm-label">View</span> <span class="vm-current">Temp</span><span class="vm-caret" aria-hidden="true"></span></button>
+      <div class="unit-switch var-switch" id="var-switch" role="group" aria-label="View">
+        <span aria-hidden="true">View</span>
+        <button class="tab" type="button" data-var="temp" aria-pressed="true">Temp</button>
+        <button class="tab" type="button" data-var="salinity" aria-pressed="false">Salinity</button>
+        <button class="tab" type="button" data-var="wind" aria-pressed="false">Wind &amp; waves</button>
+        <button class="tab" type="button" data-var="currents" aria-pressed="false">Currents</button>
+        <button class="tab" type="button" data-var="rivers" aria-pressed="false">Rivers</button>
+        <button class="tab" type="button" data-var="tides" aria-pressed="false">Tides</button>
+      </div>
+      <details class="suggest info" id="about-drawer">
+        <summary>About</summary>
+        <div class="suggest-form info-body">
+          <p>
+            Hourly observations from Great Bay to the Isles of Shoals: two University of New Hampshire buoys, NOAA's Seavey Island station,
+            six tide gauges through NERACOOS, a NOAA PORTS current meter, six USGS river gauges and the Pease airport. Each value is shown
+            with its age and compared with the preceding weeks and, at the buoys, the same dates in earlier years. The map adds modelled
+            currents and waves (NECOFS/UMASSD), HRRR wind and satellite surface temperature.
+          </p>
+          <p class="info-meta">Collect plots with + to ask your own AI about them or send us a suggestion. A preview, curated locally.
+            All data are provisional and may be revised.</p>
+          <p class="info-links"><a href="/about/">About, method and sources</a> &middot; <a href="/terms/">Terms</a> &middot; <a href="/terms/#ai">Use of AI</a> &middot; <a href="/references/">References</a></p>
+        </div>
+      </details>
       <a class="ver-link" href="/docs/" title="Methods and sources: each layer and plot, the data and their processing">Docs</a>
       <a class="ver-link" href="/northeast-shelf/ocean-models/?bbox=-70.95,42.88,-70.55,43.2" title="The ocean models behind the currents, NECOFS and DOPPIO, side by side on their own grids, opened on the region">Forecasts</a>
       <button class="collect-open" type="button" id="collect-open" aria-expanded="false" aria-controls="collect-tray" title="Collect plots to ask your own AI about them or send us a suggestion">Collect<span id="collect-count"></span></button>
@@ -42,13 +64,14 @@
         <a class="more-link" href="/northeast-shelf/ocean-models/?bbox=-70.95,42.88,-70.55,43.2">Ocean models compared</a>
         <div class="more-row">
           <span class="more-label">Units</span>
-          <div class="unit-switch units-top" role="group" aria-label="Units for wind and currents">
+          <div class="unit-switch units-top" role="group" aria-label="Units for wind, currents and waves">
             <button class="tab" type="button" data-unit="kt" aria-pressed="true">kt</button>
             <button class="tab" type="button" data-unit="mph" aria-pressed="false">mph</button>
             <button class="tab" type="button" data-unit="ms" aria-pressed="false">m/s</button>
           </div>
         </div>
         <button type="button" data-more="theme">Dark theme</button>
+        <button type="button" data-more="locate" aria-pressed="false" title="Opens the map on your part of the region. Off by default; your location stays in this browser.">Use my location: off</button>
       </div>
     </div>
     <header class="mast">
@@ -58,39 +81,81 @@
           <span class="wm-bottom">PISCATAQUA REGION</span>
         </a>
         <p class="mast-short">Not for navigation<button type="button" class="fig-info mast-more" aria-expanded="false" title="About this site">i</button></p>
-        <p class="mast-by"><a class="lho" href="https://longhorizon.eco/observatory">Long Horizon Observatory</a> <span class="sep" aria-hidden="true">&middot;</span> <span class="stage" title="A preview: views, wording and data handling may change">Preview</span> <span class="outage-wrap"><button class="outage-icon" id="outage-icon" type="button" hidden aria-describedby="outage-pop" title="Data notice" aria-label="Data notice"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><circle cx="8" cy="8" r="6.6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 4.4v4.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="11.4" r="0.9" fill="currentColor"/></svg><span id="outage-label">Data</span></button><span class="outage-pop" id="outage-pop" role="tooltip"></span></span></p>
-        <p class="mast-caveat">Provisional observations and model forecasts, not for navigation. Use of this site is subject to the <a href="/terms/">Terms</a>.</p>
+        <p class="mast-by"><a class="lho" href="https://longhorizon.eco/observatory">Long Horizon Observatory</a> <span class="sep" aria-hidden="true">&middot;</span> <span class="stage" title="A preview: views, wording and data handling may change">Preview</span> <span class="outage-wrap"><button class="outage-icon" id="outage-icon" type="button" hidden aria-describedby="outage-pop" title="Data notice" aria-label="Data notice"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><circle cx="8" cy="8" r="6.6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 4.4v4.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="11.4" r="0.9" fill="currentColor"/></svg><span>Data</span></button><span class="outage-pop" id="outage-pop" role="tooltip"></span></span></p>
+        <p class="mast-caveat">Provisional observations and model forecasts, not for navigation. Use of this site is subject to the <a href="/terms/">Terms</a>. <a href="/about/#limits">Limitations</a></p>
       </div>
+      <p class="outage mast-outage" id="outage" role="status" hidden></p>
       <dialog class="outage-dialog" id="outage-dialog" aria-label="Data notice"><p id="outage-dialog-text"></p><button type="button" id="outage-dialog-close">Close</button></dialog>
     </header>
 
-    <main class="fc-main">
-      <p class="outage" id="load-error" role="status" hidden></p>
+    <main>
       <nav class="pick-band" aria-label="Place and view">
         <span class="pb-k">Place</span>
         <div class="places" id="places"></div>
         <span class="pb-k">View</span>
-        <div class="var-switch pb-views" id="themes" role="group" aria-label="View"></div>
+        <div class="var-switch pb-views" role="group" aria-label="View">
+          <button class="tab" type="button" data-var="temp" aria-pressed="true">Temp</button>
+          <button class="tab" type="button" data-var="salinity" aria-pressed="false">Salinity</button>
+          <button class="tab" type="button" data-var="wind" aria-pressed="false">Wind &amp; waves</button>
+          <button class="tab" type="button" data-var="currents" aria-pressed="false">Currents</button>
+          <button class="tab" type="button" data-var="rivers" aria-pressed="false">Rivers</button>
+          <button class="tab" type="button" data-var="tides" aria-pressed="false">Tides</button>
+        </div>
       </nav>
       <div class="timebar" id="timebar"></div>
       <section class="overview" aria-label="The region at a glance">
         <div class="map-col">
-          <div class="map" id="map" role="region" aria-label="Map of the stations, with the model's currents, wind or the satellite's sea surface temperature"></div>
+          <div class="map" id="map" role="region" aria-label="Map of the stations"></div>
           <div class="map-foot" id="map-foot"><span class="map-actions"><button class="collect-btn" type="button" data-collect="map" data-title="Map" data-kind="map" aria-pressed="false">+</button></span></div>
         </div>
         <div class="status" id="status" aria-live="polite"></div>
       </section>
-
       <div id="stations"></div>
-
-      <section class="fc-sec fc-method" aria-labelledby="method-title">
-        <h2 class="fc-h" id="method-title">Method and sources</h2>
+      <section class="about" aria-labelledby="method-title">
+        <h2 id="method-title">Method and sources</h2>
         <dl class="about-list" id="method"></dl>
+        <p class="prose" id="about-method"></p>
+        <details class="about-sources-box">
+          <summary>Sources by series</summary>
+          <p class="note" id="about-sources"></p>
+        </details>
       </section>
+
+      <dialog class="about-dialog" id="about-dialog" aria-labelledby="about-dialog-title">
+        <div class="about-head">
+          <h2 id="about-dialog-title"></h2>
+          <span class="about-actions">
+            <button class="tab" type="button" id="about-link" hidden>Copy link</button>
+            <button class="tab" type="button" id="about-close" aria-label="Close">Close</button>
+          </span>
+        </div>
+        <div id="about-dialog-body"></div>
+      </dialog>
 
       <footer class="credits" id="credits"></footer>
     </main>
 
-    <script type="module" src="/src/region.ts"></script>
+    <dialog class="zoom" id="zoom" aria-labelledby="zoom-title">
+      <div class="zoom-head">
+        <div>
+          <h2 id="zoom-title"></h2>
+          <span class="cap-sub" id="zoom-sub"></span>
+        </div>
+        <span id="zoom-tabs"></span>
+        <div class="zoom-controls">
+          <button class="tab" type="button" id="zoom-out" aria-label="Zoom out">&minus;</button>
+          <button class="tab" type="button" id="zoom-in" aria-label="Zoom in">+</button>
+          <button class="tab" type="button" id="zoom-full" aria-pressed="false">Full record</button>
+          <button class="tab" type="button" id="zoom-reset">Reset</button>
+          <a class="tab" id="zoom-page" href="#" hidden title="This plot on a page of its own, with the time bar">Page</a>
+          <button class="tab" type="button" id="zoom-close" aria-label="Close">Close</button>
+        </div>
+      </div>
+      <div class="plot" id="zoom-plot"><svg role="img" aria-label="Zoomable chart"></svg><div class="plot-labels" aria-hidden="true"></div></div>
+      <div class="legend" id="zoom-legend"></div>
+      <p class="note zoom-hint" title="Arrow keys pan; + and &minus; zoom.">Scroll to zoom, drag to pan, double-click to reset.</p>
+    </dialog>
+
+    <script type="module" src="/src/piscataqua.ts"></script>
   </body>
 </html>

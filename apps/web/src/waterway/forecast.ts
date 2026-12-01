@@ -7,7 +7,7 @@ import { DAY, getJson, HOUR, Hourly } from "@lhzn-io/timecharts/series";
 import { fmtRun, fmtWhenMin, hourOf } from "./format";
 import { WIND_UNITS, windFmt, WU } from "./units";
 import type { FcStats, FcValue, Met, StationData } from "./station-data";
-import { DATA, FORECAST_PAGE, requestRedraw } from "./data";
+import { DATA, FORECASTS, FORECAST_PAGE, requestRedraw } from "./data";
 
 export interface FcRun { issue: number; leads: number[]; u: (number | null)[]; v: (number | null)[]; gust: (number | null)[]; t2m: (number | null)[]; mslp: (number | null)[] }
 export interface Verification { leads: number[]; by_lead: Record<string, { all: FcStats; buoys: Record<string, FcStats> }> }
@@ -30,6 +30,7 @@ type ModelPage = {
 };
 
 export function loadForecast(): Promise<void> {
+  if (!FORECASTS) return (fcstLoading ??= Promise.resolve());
   fcstLoading ??= Promise.all([
     getJson<ModelPage>(`${DATA}/forecast-hrrr.json`),
     getJson<Verification>(`${DATA}/forecast-verification.json`).catch(() => null),
@@ -78,6 +79,7 @@ const RECENT_HIST = 99 * DAY; // the recent file holds 100 days (the inline plot
  * file falls back to the full one. */
 function histFile(name: string, id: string): Met | null | undefined {
   if (HRRR_HIST.has(name)) return HRRR_HIST.get(name);
+  if (!FORECASTS) return null;
   if (!hrrrHistLoading.has(name)) {
     hrrrHistLoading.add(name);
     const get = (n: string) => getJson<HistFile>(`${DATA}/hrrr-history/${n}.json`);

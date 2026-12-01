@@ -2,7 +2,7 @@
  * the page shows: its data, map box, views, the words on its cards and its method. The stations themselves come from
  * stations/piscataqua-region.json (shared with the jobs). */
 import registry from "../../../../stations/piscataqua-region.json";
-import type { WaterwayConfig } from "../waterway/config";
+import type { StationDataWaterway, WaterwayConfig } from "../waterway/config";
 
 export type Theme = "water" | "tides" | "currents" | "rivers" | "weather";
 
@@ -67,4 +67,55 @@ export const PISCATAQUA_REGION: WaterwayConfig<Theme> = {
     ["Colours", "Measurements are gold, predictions blue, the model teal; the selected time is purple and now a grey dash."],
   ],
   credits: registry.credits as string[],
+};
+
+/** The region on the station-data engine (waterway/page.ts, with adapters/piscataqua.ts): the config the page takes
+ * once it moves onto the engine. Until then the page above (region.ts) reads PISCATAQUA_REGION. */
+export const PISCATAQUA: StationDataWaterway = {
+  id: "piscataqua-region",
+  name: "Piscataqua Region",
+  data: "/data/v1/piscataqua-region",
+  called: "the Piscataqua Region",
+  operator: "UNH",
+  oxygenAuthority: "", // no oxygen view: the two buoys report oxygen in different units
+  forecastPage: "",
+  forecasts: false, // no forecast files yet
+  zones: Object.keys(registry.advisories.zones),
+  zonesUrl: "", // no zone outlines file for the region yet
+  advisories: { office: "Gray, ME" },
+  views: ["temp", "salinity", "tides", "currents", "rivers", "wind"],
+  fields: {
+    layers: ["sst", "currents", "wind", "waves"],
+    waves: { models: ["necofs"], necofsFile: "necofs-waves.json" },
+  },
+  defaults: { embedStation: "GBB", outlookStation: "GBB", tideStation: "SEAV" },
+  groups: {
+    buoy: "Buoys, UNH",
+    shore: "Tide and water level, NOAA and NERACOOS gauges",
+    airport: "Airport, NWS weather station",
+    rivers: "Rivers into the estuary, USGS stream gauges",
+    turbidity: "",
+    meter: "Current meter, NOAA PORTS",
+    prediction: "Tidal current predictions, NOAA",
+  },
+  rivers: {
+    at: [43.15, -70.93],
+    note: (n, area) => `${n} USGS stream gauges draining ${Math.round(area).toLocaleString("en-US")} square miles into Great Bay, the Piscataqua and the Hampton-Seabrook estuary.`,
+    gauges: registry.rivers.gauges.map((g) => g.id),
+  },
+  turbidityNote: "",
+  outage: { operator: "", transcribed: "" },
+  collect: {
+    credit: "Long Horizon Observatory · longhorizon.blue · CC BY-NC 4.0 · data: UNH via NERACOOS, GMRI, NOAA, USGS, NWS, NECOFS/UMASSD, NASA; map © OpenStreetMap contributors",
+    mailTo: "hello@longhorizon.blue",
+  },
+  stationPages: {
+    views: { buoy: ["temp", "salinity", "wind"], shore: ["tides", "temp", "wind"], airport: ["wind"], meter: ["tides"], prediction: ["tides"] },
+    chips: ["buoy"],
+    menu: [
+      { title: "Tide and water level", kinds: ["shore"] },
+      { title: "Currents", kinds: ["meter", "prediction"] },
+      { title: "Weather", kinds: ["airport"] },
+    ],
+  },
 };

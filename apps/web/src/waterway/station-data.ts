@@ -113,7 +113,8 @@ export interface MeterData {
   beam: number | null; // degrees true the beams point (inferred where NOAA does not publish it)
   last: { time: string; spd_kt: number; dir_deg: number; along_kt: number } | null;
   depthM: number;
-  start: string; // the deployment's first day
+  start: string; // the deployment's first day ("" where unknown)
+  phase?: boolean; // false: current-phase.json has no point for it (no NOAA prediction or model to compare)
 }
 
 /** Buoy turbidity: hourly median and fouling flag per buoy, the latest reading, and the recent share flagged. */
@@ -179,6 +180,7 @@ export function stationState(d: StationData): State {
   // A prediction point is live while its prediction covers the present hour.
   if (d.kind === "prediction") return Number.isFinite(d.prediction?.kt?.at(Math.floor(Date.now() / 3600_000) * 3600) ?? NaN) ? "live" : "offline";
   const states = d.depths.map((dep) => obsState(d.obs[dep]));
+  if (d.kind === "shore" && d.levelNow) states.push(obsState({ time: d.levelNow.time } as LastObs));
   return states.includes("live") ? "live" : states.includes("delayed") ? "delayed" : "offline";
 }
 

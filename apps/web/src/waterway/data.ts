@@ -4,9 +4,11 @@
 
 export let DATA = "/data/v1";
 export let FORECAST_PAGE = "";
-export function configureData(o: { data: string; forecastPage: string }): void {
+export let FORECASTS = true; // whether the waterway publishes the forecast files (forecast-*.json, hrrr-history/)
+export function configureData(o: { data: string; forecastPage: string; forecasts?: boolean }): void {
   DATA = o.data;
   FORECAST_PAGE = o.forecastPage;
+  FORECASTS = o.forecasts !== false;
 }
 
 let redraw: () => void = () => undefined;

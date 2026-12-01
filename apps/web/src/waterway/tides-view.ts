@@ -25,6 +25,18 @@ export function departureBuilt(d: StationData, x0: number, x1: number): Built {
   };
 }
 
+/** The water level at a gauge without predictions: the hourly level above its own datum, observed only. */
+export function levelBuilt(d: StationData, x0: number, x1: number): Built {
+  const xs = grid(x0, x1);
+  const color = M.palette().line;
+  const label = `Water level above ${datumOf(d)}`;
+  return {
+    opts: { xs, lines: [{ ys: xs.map((t) => d.level?.at(Math.floor(t / HOUR) * HOUR) ?? NaN), color, width: 1.5, label, fmt: (v: number) => `${v.toFixed(2)} ft` }],
+      unit: " ft", marker: { x: Date.now() / 1000, label: "now" }, empty: "No water level in this window." },
+    legend: [[label, color, 1]],
+  };
+}
+
 /** Highs and lows: NOAA's predicted (faint) and the water's (bold) at each tide, with mean higher high water and
  * the NWS minor flood level. The observed extreme is the highest or lowest hourly mean within 2 h of the prediction. */
 export function hiloBuilt(d: StationData, x0: number, x1: number): Built {

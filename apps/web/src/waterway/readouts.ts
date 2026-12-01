@@ -171,7 +171,7 @@ function tidesReadouts(d: StationData): string[] {
   const state = lv ? obsState({ time: lv.time } as LastObs) : "offline";
   const dep = lastValue(departure(d));
   const out: string[] = [];
-  out.push(Number.isFinite(dep) && state !== "offline"
+  if (d.tides.length) out.push(Number.isFinite(dep) && state !== "offline"
     ? readoutHtml(`${signedFt(dep)}<small>ft</small>`, "Departure from prediction", "dep", `observed minus ${d.meta.operator === "USGS" ? "our fitted prediction" : "NOAA's prediction"}${lv ? ` &middot; ${ago(lv.time)}` : ""}`, state,
         contextLine(departure(d), "departure", (v) => `${v.toFixed(1)} ft`))
     : readoutHtml("--", "Departure from prediction", "dep", "no current reading", "offline"));

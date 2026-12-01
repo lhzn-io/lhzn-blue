@@ -12,7 +12,7 @@ import { ago, fmtDate } from "./format";
 import { AT, atLabel } from "./cursor";
 import { DATA, requestRedraw } from "./data";
 import { readoutHtml } from "./readouts";
-import { obsState, type StationData } from "./station-data";
+import { type MeterData, obsState, type StationData } from "./station-data";
 import { WIND_UNITS, WU } from "./units";
 
 /** The plots' colours, from the page's palette: measured gold, NOAA's prediction blue, the model teal, and the bins'
@@ -66,6 +66,9 @@ function at(s: PhaseSeries | null | undefined, t: number): number {
   return b == null ? NaN : a + (b - a) * (f - i);
 }
 
+/** A bin's distance out, for a meter with more than one bin (a one-bin meter reads at the meter). */
+const binOut = (m: MeterData, i: number) => (m.binsM.length > 1 ? `, ${dist(m.binsM[i])} out` : "");
+const compared = (d: StationData) => d.meter?.phase !== false;
 const realtime = (d: StationData): Hourly | null => d.meter?.bins[d.meter.realtime - 1] ?? null;
 const measuredAt = (d: StationData, t: number) => realtime(d)?.at(t) ?? NaN;
 const predictedAt = (d: StationData, t: number) => at(pointOf(d)?.noaa, t);
@@ -164,12 +167,15 @@ export const meterStart = (d: StationData) => realtime(d)?.t0 ?? d.now;
 export function meterFlowBuilt(d: StationData, x0: number, x1: number, c: MeterColours): Built {
   const xs = grid(x0, x1);
   const m = d.meter!;
-  const p = pointOf(d);
+  const cmp = compared(d);
+  const p = cmp ? pointOf(d) : null;
   const rt = m.realtime - 1;
-  const measuredLabel = `Measured, ${dist(m.binsM[rt])} out`;
+  const measuredLabel = `Measured${binOut(m, rt)}`;
   const lines = [
-    { ys: xs.map((t) => val(predictedAt(d, t))), color: PREDICTED(), width: 1.2, label: "NOAA prediction", fmt: fmtAlong },
-    { ys: xs.map((t) => val(modelAt(d, t))), color: MODEL(), width: 1.2, dash: "5 3", label: "NECOFS model", fmt: fmtAlong },
+    ...(cmp ? [
+      { ys: xs.map((t) => val(predictedAt(d, t))), color: PREDICTED(), width: 1.2, label: "NOAA prediction", fmt: fmtAlong },
+      { ys: xs.map((t) => val(modelAt(d, t))), color: MODEL(), width: 1.2, dash: "5 3", label: "NECOFS model", fmt: fmtAlong },
+    ] : []),
     { ys: xs.map((t) => val(measuredAt(d, t))), color: c.measured, width: 1.7, label: measuredLabel, fmt: fmtAlong },
     { ys: xs.map((t) => flowAt(d, rt, t)?.toward ?? NaN), color: c.measured, label: "Toward", hidden: true, fmt: (v: number) => `${compass(v)} (${Math.round(v)}°)` },
   ];
@@ -181,9 +187,9 @@ export function meterFlowBuilt(d: StationData, x0: number, x1: number, c: MeterC
   const now = Date.now() / 1000;
   return {
     opts: { xs, lines, glyphs, unit: ` ${unit().label}`, zero: true, hoverDigits: unit().digits, marker: x1 > now ? { x: now, label: "now" } : undefined, empty: "No current readings in this window." },
-    legend: [[measuredLabel, c.measured, 1, "Measured"], ["NOAA prediction", PREDICTED(), 1, "NOAA prediction"], ["NECOFS model", MODEL(), 1, "NECOFS model"]],
-    note: p
-      ? [scoreText("NOAA's prediction", score(d, predictedAt, x0, x1)), scoreText("The NECOFS model", score(d, modelAt, x0, x1))].join("; ")
+    legend: [[measuredLabel, c.measured, 1, "Measured"], ...(cmp ? [["NOAA prediction", PREDICTED(), 1, "NOAA prediction"], ["NECOFS model", MODEL(), 1, "NECOFS model"]] as [string, string, number, string][] : [])],
+    note: !cmp ? ""
+      : p ? [scoreText("NOAA's prediction", score(d, predictedAt, x0, x1)), scoreText("The NECOFS model", score(d, modelAt, x0, x1))].join("; ")
       : "the prediction and the model are loading",
   };
 }
@@ -380,11 +386,11 @@ export function meterReadouts(d: StationData): string[] {
       o ? `${Math.abs(val(o.along_kt)).toFixed(unit().digits)}<small>${unit().label}</small>` : "--",
       o ? `Current, ${phaseWord(o.along_kt)}` : "Current",
       "mflow",
-      o ? `${speed(o.spd_kt)} toward ${compass(o.dir_deg)} (${o.dir_deg}&deg;), ${dist(m!.binsM[m!.realtime - 1])} out &middot; ${ago(o.time)}` : "no recent reading",
+      o ? `${speed(o.spd_kt)} toward ${compass(o.dir_deg)} (${o.dir_deg}&deg;)${binOut(m!, m!.realtime - 1)} &middot; ${ago(o.time)}` : "no recent reading",
       state,
     ),
   ];
-  if (pointOf(d)) {
+  if (compared(d) && pointOf(d)) {
     const [x0, x1] = [d.now - 14 * 86400, d.now];
     for (const [name, f] of [["NOAA prediction", predictedAt], ["NECOFS model", modelAt]] as const) {
       const s = score(d, f, x0, x1);
@@ -409,10 +415,11 @@ export function meterPin(d: StationData): Pin {
   return {
     ...base,
     state: o ? obsState({ time: o.time } as LastObs) : "offline",
-    label: o ? `Current ${speed(o.spd_kt)} ${phaseWord(o.along_kt)}, toward ${compass(o.dir_deg)}, ${ago(o.time)}<br>${m!.place}, ${dist(m!.binsM[m!.realtime - 1])} out` : "no recent reading",
+    label: o ? `Current ${speed(o.spd_kt)} ${phaseWord(o.along_kt)}, toward ${compass(o.dir_deg)}, ${ago(o.time)}<br>${m!.place}${binOut(m!, m!.realtime - 1)}` : "no recent reading",
   };
 }
 
 /** The section's record line. */
 export const meterRecord = (d: StationData) =>
-  `Current meter since ${fmtDate.format(new Date(`${d.meter?.start}T12:00:00Z`))}; hourly, the last 30 days; predictions from NOAA, the model from NECOFS`;
+  `Current meter${d.meter?.start ? ` since ${fmtDate.format(new Date(`${d.meter.start}T12:00:00Z`))}` : ""}; hourly, the last 30 days` +
+  (compared(d) ? "; predictions from NOAA, the model from NECOFS" : "");

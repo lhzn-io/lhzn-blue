@@ -22,6 +22,7 @@
     "./moon": { "types": "./dist/moon.d.ts", "default": "./dist/moon.js" },
     "./currents-ramp": { "types": "./dist/currents-ramp.d.ts", "default": "./dist/currents-ramp.js" },
     "./measured-ramp": { "types": "./dist/measured-ramp.d.ts", "default": "./dist/measured-ramp.js" },
+    "./fullscreen": { "types": "./dist/fullscreen.d.ts", "default": "./dist/fullscreen.js" },
     "./tokens.css": "./tokens.css",
     "./charts.css": "./charts.css"
   },

@@ -3,8 +3,8 @@
 Time-series charts on one shared time axis: the charts (`chart`), the time track and play button (`time-axis`), the
 time zone they are drawn in (`zone`), the hourly and daily series helpers (`series`), local time across the clock
 changes (`dst`), wind arrows and compass points (`wind-dir`), moon phases (`moon`), the currents and measured-speed
-colour ramps, and the theme tokens (`tokens.css`) of longhorizon.blue, for lhzn-blue's own pages and for other sites
-built on them.
+color ramps, a full-screen button for plots on a phone (`fullscreen`), and the theme tokens (`tokens.css`) of
+longhorizon.blue, for lhzn-blue's own pages and for other sites built on them.
 
 ```bash
 npm install @lhzn-io/timecharts

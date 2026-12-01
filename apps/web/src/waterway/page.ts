@@ -18,6 +18,7 @@ import {
 import { mountAdvisories } from "../advisory";
 import { ago, escHtml, fmtClock, fmtDate, fmtRun, fmtWhenMin, signed } from "./format";
 import { zoned } from "@lhzn-io/timecharts/dst";
+import { canFullScreen, FULL_SCREEN_ICON, wireFullScreen } from "@lhzn-io/timecharts/fullscreen";
 import { AT, atFuture, atLabel, setAt, sparklineOf } from "./cursor";
 import { holdRoom } from "./room";
 import { pinTimeline } from "./pin-time";
@@ -2703,20 +2704,12 @@ const plotUrl = (id: string, slug: string, depth = "") => {
  * hides the browser's bars and the phone's, and the plot, whose height follows the screen (100svh), grows into the
  * room. The button again, or Back, leaves. Full screen ends when the browser changes page, so it is offered here, on
  * the page the Expand button opens on a phone, rather than on Expand itself. */
-const canFullScreen = () => !!document.fullscreenEnabled && window.matchMedia("(pointer: coarse)").matches;
 const fullScreenButton = () =>
   canFullScreen()
-    ? `<button class="fig-full" type="button" aria-label="Full screen" title="Full screen" aria-pressed="${!!document.fullscreenElement}">` +
-      `<svg viewBox="0 0 10 10" width="9" height="9" aria-hidden="true"><path d="M1 3.5V1h2.5M6.5 1H9v2.5M9 6.5V9H6.5M3.5 9H1V6.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg></button>`
+    ? `<button class="fig-full" type="button" aria-label="Full screen" title="Full screen" aria-pressed="${!!document.fullscreenElement}">${FULL_SCREEN_ICON}</button>`
     : "";
-function wireFullScreen(): void {
-  document.addEventListener("click", (e) => {
-    if (!(e.target as Element).closest?.(".fig-full")) return;
-    if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
-    else void document.documentElement.requestFullscreen({ navigationUI: "hide" }).catch(() => undefined);
-  });
-  document.addEventListener("fullscreenchange", () => {
-    document.querySelectorAll(".fig-full").forEach((b) => b.setAttribute("aria-pressed", String(!!document.fullscreenElement)));
+function wirePlotFullScreen(): void {
+  wireFullScreen(".fig-full", () => {
     RENDER_SECTIONS?.(); // in or out of the deck's shared window
     syncDeck(true); // after the render, which rebuilds the caption
   });
@@ -3471,7 +3464,7 @@ export function mountWaterwayPage(config: StationDataWaterway, parts: PageParts,
   const gauge = !!PLOT && isGauge(STATION_ID);
   let fig: string | null;
   ({ fig, station: EMBED_STATION, page: PLOT_PAGE } = embedMode(LINK, CFG.defaults.embedStation, PLOT && STATION_ID ? { fig: (gauge && PLOT.river) || PLOT.fig, station: STATION_ID } : null));
-  if (PLOT_PAGE && canFullScreen()) wireFullScreen();
+  if (PLOT_PAGE && canFullScreen()) wirePlotFullScreen();
   EMBED = fig as Kind | null;
   // The plot's view: the link's, if the plot is drawn in it, else its first (an embed by name: next48 in Wind, yoy in
   // Temperature).

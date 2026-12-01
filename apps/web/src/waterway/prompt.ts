@@ -9,6 +9,7 @@ import { ago, cToF, f1, fmtEt, fmtUtc, signed, tideText } from "./format";
 import { AT, atLabel } from "./cursor";
 import { WIND_UNITS, windFmt, WU } from "./units";
 import { datumOf, nextTide, type StationData, type VarKey } from "./station-data";
+import { predictionPromptLine } from "./prediction";
 import { valueAt } from "./cells";
 import { visibleYears } from "./figures";
 import { stratNow } from "./readouts";
@@ -101,6 +102,7 @@ function promptData(stations: StationData[]): string {
       if (d.levelNow) out.push(`  Water level ${d.levelNow.ft.toFixed(2)} ft above ${datumOf(d)} at ${fmtUtc(d.levelNow.time)} (preliminary).`);
       if (e) out.push(`  Next predicted tide: ${tideText(e)} above ${datumOf(d)} (${fmtUtc(e.t)}).`);
     }
+    if (d.kind === "prediction") out.push(predictionPromptLine(d));
   }
   return out.join("\n");
 }

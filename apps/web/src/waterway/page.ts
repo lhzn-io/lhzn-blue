@@ -41,6 +41,7 @@ import { fitStripDates, hideWsTip, moveStripCursor, showWsTip, windAcrossHtml, W
 import { windRoseHtml } from "./wind-rose";
 import { DEPARTURE, loadTides, onTides, predictedHour, TIDES } from "./tides";
 import { departureBuilt, departureRowsSvg, drawLadder, highestAheadHtml, hiloAround, hiloBuilt, tidesTable } from "./tides-view";
+import { predictionBuilt, predictionRecord } from "./prediction";
 import { BINS_WINDOW, meterBinsBuilt, type MeterColours, meterFanSvg, meterFlowBuilt, meterRecord, meterStart, METER_WINDOW } from "./meter";
 import { cfs, dailyFlow, ordinal, pct, percentileOf, riverFlow } from "./rivers";
 import { gaugePins, riverReadoutsHtml, riverTable, wireRiverHover } from "./rivers-view";
@@ -270,7 +271,7 @@ function yearStyle(offset: number, maxOffset: number): Pick<Line, "color" | "wid
 
 /* ---------- Figures: one builder per view, used inline and in the zoom view ---------- */
 
-type Kind = "yoy" | "chg" | "col" | "sb" | "next48" | "vwaves" | "vcur" | "vsst" | "hilo" | "dep" | "mflow" | "mfan" | "mbins" | "wind" | "air" | "tide" | "waves" | "pressure" | "flow" | "share" | "rturb" | "ryoy" | "rpct" | "bturb";
+type Kind = "yoy" | "chg" | "col" | "sb" | "next48" | "vwaves" | "vcur" | "vsst" | "hilo" | "dep" | "mflow" | "mfan" | "mbins" | "pflow" | "wind" | "air" | "tide" | "waves" | "pressure" | "flow" | "share" | "rturb" | "ryoy" | "rpct" | "bturb";
 
 /**
  * Charts sit in two columns, and a chart shares its time axis with the ones above and below it: the left
@@ -737,6 +738,20 @@ const FIGS: Record<Kind, Fig> = {
     start: meterStart,
     build: (d, _depth, x0, x1) => meterBinsBuilt(d, x0, x1, meterColours()),
   },
+  pflow: {
+    title: "Predicted tidal current",
+    sub: "along the flood direction, flood positive",
+    varies: false,
+    wide: true,
+    in: (k) => k === "tides",
+    depthTabs: false,
+    seasonal: false,
+    available: (d) => d.kind === "prediction",
+    window: (d) => [d.now - DAY, d.now + 2 * DAY],
+    maxSpan: 30 * DAY,
+    start: (d) => d.prediction?.kt?.t0 ?? d.now,
+    build: (d, _depth, x0, x1) => predictionBuilt(d, x0, x1),
+  },
   waves: {
     title: "Waves",
     sub: "height and each hour's highest wave",
@@ -1064,7 +1079,7 @@ const FIGS: Record<Kind, Fig> = {
 };
 
 /** Figure order in a section, left column then right, row by row. */
-const ORDER: Kind[] = ["yoy", "chg", "col", "sb", "next48", "vwaves", "vcur", "vsst", "hilo", "dep", "mflow", "mfan", "mbins", "wind", "tide", "waves", "pressure", "share", "bturb", "flow", "rpct", "ryoy", "rturb", "air"];
+const ORDER: Kind[] = ["yoy", "chg", "col", "sb", "next48", "vwaves", "vcur", "vsst", "hilo", "dep", "mflow", "mfan", "mbins", "pflow", "wind", "tide", "waves", "pressure", "share", "bturb", "flow", "rpct", "ryoy", "rturb", "air"];
 
 /** A figure's name with the variable it shows, for the zoom title and screen readers. */
 const figName = (f: Fig) => (f.varies && VK !== "temp" ? `${V().label}: ${f.title.charAt(0).toLowerCase()}${f.title.slice(1)}` : f.title);
@@ -1272,7 +1287,7 @@ function statusHtml(all: StationData[], survey = false): string {
   if (VK === "rivers") return riverTable(riverSecs()[0]) + outlookHtml(STATIONS);
   // On the waterway's page a station's name opens its own page (the sections are there, not here).
   const href = soundWide() ? (d: StationData) => (CFG.stationPages?.views[d.kind]?.length ? placeUrl(d.meta.id) : `#${d.meta.id}`) : undefined;
-  if (VK === "tides") return STATION_ID && stations[0]?.kind === "meter" ? "" : tidesTable(stations, href) + highestAheadHtml(stations, CFG.defaults.tideStation);
+  if (VK === "tides") return STATION_ID && (stations[0]?.kind === "meter" || stations[0]?.kind === "prediction") ? "" : tidesTable(stations, href) + highestAheadHtml(stations, CFG.defaults.tideStation);
   const group = STATION_ID ? (stations[0]?.kind === "shore" ? "shore" : "buoy") : SG;
   // An airport is in neither table: its page leads with the outlook. The shore gauges' own table is the overview's.
   const table = STATION_ID && stations[0]?.kind === "airport" ? "" : stationTables(stations, group, href);
@@ -1512,6 +1527,7 @@ function depthTabsHtml(d: StationData, key: string, active: string): string {
 /** The heading's record line: per depth for the water views; the wave record (or the weather window) for wind. */
 function recordLine(d: StationData, perDepth: string): string {
   if (d.kind === "meter") return meterRecord(d);
+  if (d.kind === "prediction") return predictionRecord(d);
   if (VK === "tides") return "Water level, hourly, the last 100 days; predictions and flood levels from NOAA";
   if (d.kind === "rivers") return "Daily flow from 1990; recent flow hourly";
   if (d.kind === "turbidity") {
@@ -1568,10 +1584,10 @@ function sectionHtml(d: StationData): string {
         <span class="sid">${d.kind === "turbidity" ? `${CFG.operator} buoys, optical sensors at 1 m` : d.kind === "rivers" ? "USGS stream gauges" : d.kind === "river" ? `USGS ${d.gauge!.usgs_id} &middot; ${st.lat.toFixed(2)}&deg;N ${Math.abs(st.lon).toFixed(2)}&deg;W` : `${id} &middot; ${st.lat.toFixed(2)}&deg;N ${Math.abs(st.lon).toFixed(2)}&deg;W`}</span>
         <span class="rec">${recordLine(d, rec)}</span>
       </div>
-      <p class="station-links"><span>${d.kind === "turbidity" ? "Buoys:" : d.kind === "rivers" || d.kind === "river" ? "At USGS:" : d.kind === "shore" ? (d.meta.operator === "USGS" ? "At USGS:" : "At NOAA:") : d.kind === "meter" ? "At NOAA:" : d.kind === "airport" ? "At IEM:" : `At ${CFG.operator}:`}</span>${[
+      <p class="station-links"><span>${d.kind === "turbidity" ? "Buoys:" : d.kind === "rivers" || d.kind === "river" ? "At USGS:" : d.kind === "shore" ? (d.meta.operator === "USGS" ? "At USGS:" : "At NOAA:") : d.kind === "meter" || d.kind === "prediction" ? "At NOAA:" : d.kind === "airport" ? "At IEM:" : `At ${CFG.operator}:`}</span>${[
         ...(d.kind === "rivers" ? (d.river?.gauges ?? []).map((g) => `<a href="#${g.id}">${g.river}</a>`) : []),
         ...(d.kind === "turbidity" ? (d.turb?.buoys ?? []).map((b) => `<a href="${A.infoUrl?.(b.id) ?? "#"}">${b.name}</a>`) : []),
-        st.info_url ? `<a href="${st.info_url}">${d.kind === "river" ? "Gauge page" : d.kind === "shore" || d.kind === "airport" || d.kind === "meter" ? "Station page" : "About this buoy"}</a>` : "",
+        st.info_url ? `<a href="${st.info_url}">${d.kind === "river" ? "Gauge page" : d.kind === "shore" || d.kind === "airport" || d.kind === "meter" || d.kind === "prediction" ? "Station page" : "About this buoy"}</a>` : "",
         panelsOf(id).weather ? `<a href="${panelsOf(id).weather}">Weather panel</a>` : "",
         panelsOf(id).water_quality ? `<a href="${panelsOf(id).water_quality}">Water quality panel</a>` : "",
         panelsOf(id).waves ? `<a href="${panelsOf(id).waves}">Wave panel</a>` : "",
@@ -1745,7 +1761,7 @@ const isRiver = (d: StationData) => d.kind === "rivers" || d.kind === "river";
 
 
 const aboutNoun = (d: StationData) =>
-  d.kind === "rivers" ? "these gauges" : d.kind === "river" ? "this gauge" : d.kind === "turbidity" ? "these sensors" : d.kind === "buoy" ? "this buoy" : d.kind === "meter" ? "this current meter" : "this station";
+  d.kind === "rivers" ? "these gauges" : d.kind === "river" ? "this gauge" : d.kind === "turbidity" ? "these sensors" : d.kind === "buoy" ? "this buoy" : d.kind === "meter" ? "this current meter" : d.kind === "prediction" ? "this prediction point" : "this station";
 
 /** A quiet station needs a last reading to date its status from. */
 const isQuiet = (d: StationData) => (d.kind === "buoy" || d.kind === "shore") && stationState(d) === "offline" && Number.isFinite(A.lastSeen(d));
@@ -2407,7 +2423,7 @@ async function main(): Promise<void> {
     // A remembered salinity or oxygen choice loads its history first; if that fails, show temperature.
     if (VK !== "temp") await A.ensureVar(VK, live, stations, addSources).catch(() => (VK = "temp"));
     /** The stations on screen: the rivers section in the Rivers view, the buoys and shore stations otherwise. */
-    const shown = () => (VIRTUAL ? [VIRTUAL] : EMBED ? [...stations, ...riverSecs()].filter((d) => d.meta.id === EMBED_STATION) : soundWide() ? [] : VK === "rivers" ? riverSecs() : VK === "turbidity" ? (A.TURB_SECTION ? [A.TURB_SECTION] : []) : VK === "tides" ? stations.filter((d) => d.kind === "shore" || d.kind === "meter") : stations.filter((d) => (d.kind !== "airport" || VK === "wind") && d.kind !== "meter" && hasView(d, VK))).filter(onStation);
+    const shown = () => (VIRTUAL ? [VIRTUAL] : EMBED ? [...stations, ...riverSecs()].filter((d) => d.meta.id === EMBED_STATION) : soundWide() ? [] : VK === "rivers" ? riverSecs() : VK === "turbidity" ? (A.TURB_SECTION ? [A.TURB_SECTION] : []) : VK === "tides" ? stations.filter((d) => d.kind === "shore" || d.kind === "meter" || d.kind === "prediction") : stations.filter((d) => (d.kind !== "airport" || VK === "wind") && d.kind !== "meter" && d.kind !== "prediction" && hasView(d, VK))).filter(onStation);
     const drawAll = () => {
       for (const d of shown()) {
         readouts(d);
@@ -2432,7 +2448,8 @@ async function main(): Promise<void> {
         ? embedHtml([...(VIRTUAL ? [VIRTUAL] : []), ...stations, ...riverSecs()].find((d) => d.meta.id === EMBED_STATION))
         : VK === "tides"
           ? `<h2 class="station-group">${CFG.groups.shore}</h2>${stations.filter((d) => d.kind === "shore").map(sectionHtml).join("")}` +
-            (CFG.groups.meter && stations.some((d) => d.kind === "meter") ? `<h2 class="station-group">${CFG.groups.meter}</h2>${stations.filter((d) => d.kind === "meter").map(sectionHtml).join("")}` : "")
+            (CFG.groups.meter && stations.some((d) => d.kind === "meter") ? `<h2 class="station-group">${CFG.groups.meter}</h2>${stations.filter((d) => d.kind === "meter").map(sectionHtml).join("")}` : "") +
+            (CFG.groups.prediction && stations.some((d) => d.kind === "prediction") ? `<h2 class="station-group">${CFG.groups.prediction}</h2>${stations.filter((d) => d.kind === "prediction").map(sectionHtml).join("")}` : "")
           : VK === "rivers"
           ? `<h2 class="station-group">${CFG.groups.rivers}</h2>${riverSecs().map(sectionHtml).join("")}`
           : VK === "turbidity"
@@ -3225,7 +3242,7 @@ const soundWide = () => !!PAGES && !!CFG.stationPages && !STATION_ID && !EMBED &
 /** The station pages of the view on screen, by group, as links in place of the sections. */
 function stationIndexHtml(stations: StationData[]): string {
   const sp = CFG.stationPages!;
-  const kinds: StationData["kind"][] = VK === "tides" ? ["shore", "meter"] : VK === "wind" ? ["buoy", "shore", "airport"] : ["buoy", "shore"];
+  const kinds: StationData["kind"][] = VK === "tides" ? ["shore", "meter", "prediction"] : VK === "wind" ? ["buoy", "shore", "airport"] : ["buoy", "shore"];
   const titles = CFG.groups as unknown as Record<string, string | undefined>;
   const groups = kinds
     .map((k) => {

@@ -56,7 +56,7 @@ export interface VarView {
 }
 
 export interface StationData {
-  kind: "buoy" | "shore" | "airport" | "meter" | "rivers" | "river" | "turbidity" | "virtual"; // rivers: the all-rivers summary; river: one gauge; airport: coastal ASOS weather; meter: a current meter; virtual: a point read from the models only (waterway/virtual.ts)
+  kind: "buoy" | "shore" | "airport" | "meter" | "prediction" | "rivers" | "river" | "turbidity" | "virtual"; // rivers: the all-rivers summary; river: one gauge; airport: coastal ASOS weather; meter: a current meter; virtual: a point read from the models only (waterway/virtual.ts)
   meta: MetaStation;
   depths: string[]; // depths this station has, top to bottom
   // The selected variable's views (see useVar); `temp` always holds temperature, for stratification and air.
@@ -82,11 +82,22 @@ export interface StationData {
   gauge?: Gauge; // a river section's gauge
   turb?: TurbData; // the buoy turbidity section
   meter?: MeterData; // a current meter
+  prediction?: PredictionData; // a tidal current prediction point
 }
 
 /** A current meter: each bin's hourly current along the flood direction (knots, positive flood) and across it
  * (positive 90 degrees clockwise of the flood), nearest the meter first, and its latest reading at the bin NOAA
  * predicts (the real-time bin). */
+/** A tidal current prediction point: the predicted current along the flood direction (knots, positive flood, hourly),
+ * the directions flood and ebb run toward (degrees true), the depth it is predicted for, and who predicts it. */
+export interface PredictionData {
+  kt: Hourly | null;
+  flood: number;
+  ebb: number;
+  depthM: number | null;
+  source: string; // "NOAA"
+}
+
 /** The datum a shore station's levels and predictions are on. The adapter gives predictions only on that datum, so a
  * gauge on NAVD88 has none unless they were made for it. */
 export const datumOf = (d: StationData): string => d.datum ?? "MLLW";
@@ -165,6 +176,8 @@ export function overallState(d: StationData): State | "partial" {
 export function stationState(d: StationData): State {
   if (d.kind === "airport") return d.met?.last ? obsState({ time: d.met.last.time } as LastObs) : "offline";
   if (d.kind === "meter") return d.meter?.last ? obsState({ time: d.meter.last.time } as LastObs) : "offline";
+  // A prediction point is live while its prediction covers the present hour.
+  if (d.kind === "prediction") return Number.isFinite(d.prediction?.kt?.at(Math.floor(Date.now() / 3600_000) * 3600) ?? NaN) ? "live" : "offline";
   const states = d.depths.map((dep) => obsState(d.obs[dep]));
   return states.includes("live") ? "live" : states.includes("delayed") ? "delayed" : "offline";
 }

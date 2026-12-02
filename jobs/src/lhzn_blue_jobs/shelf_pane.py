@@ -1,6 +1,6 @@
 """The Northeast U.S. Shelf in 3D, for the /northeast-shelf/ocean-models/3d/ page: each model's own grid in a box, with
-its own seabed, side by side over a measured seabed. The first box is the New England shelf break at the OOI Pioneer
-Array (``PIONEER``).
+its own seabed, side by side over a measured seabed. Two boxes of the New England shelf break: at Veatch Canyon
+(``VEATCH``, the page's default) and at the OOI Pioneer Array's moorings (``PIONEER``).
 
 Per model, under ``shelf/v1/3d/<box>/<model>/`` in the tile store (tiles.py; never Workers KV), in the format of the
 3D pane (apps/web/public/long-island-sound/currents-3d/pane/README.md):
@@ -53,7 +53,7 @@ log = logging.getLogger(__name__)
 
 EARTH_M = lis_pane.EARTH_M
 LAYER_STRIDE = 4
-PANE_BUDGET_S = 10 * 60  # the box's reads, after the run's surface and depths
+PANE_BUDGET_S = 16 * 60  # the boxes' reads, after the run's surface and depths (the job's timeout is 60 min)
 GEOM_REL = f"{shelf.BASE}/geom/necofs-h.bin"
 GEOM_MAGIC = b"LHZG"
 W_STEP_UM = 10  # w steps of 0.01 mm/s, to +-327 mm/s (NECOFS's largest in the box on 2026-12-01: 306 mm/s)
@@ -73,8 +73,9 @@ class Box:
         return f"{shelf.BASE}/3d/{self.key}/"
 
 
+VEATCH = Box("veatch", "New England shelf break (Veatch Canyon)", (-69.89, 39.66, -69.26, 40.14), (-69.575, 39.9))
 PIONEER = Box("pioneer", "New England shelf break (Pioneer Array)", (-71.4, 39.7, -70.2, 40.6), (-70.8, 40.15))
-BOXES = (PIONEER,)
+BOXES = (VEATCH, PIONEER)  # in order of the read budget: the default box first
 
 
 def east_north(lon, lat, origin: tuple[float, float]) -> tuple[np.ndarray, np.ndarray]:

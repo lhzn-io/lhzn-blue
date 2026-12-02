@@ -12,7 +12,7 @@
       } catch (e) {}
     </script>
     <title>Ocean models in 3D, New England shelf break (alpha) | longhorizon.blue</title>
-    <meta name="description" content="NECOFS and DOPPIO currents on the New England shelf break in 3D, each model on its own grid and its own seabed, over NOAA's Coastal Relief Model." />
+    <meta name="description" content="NECOFS and DOPPIO currents on the New England shelf break in 3D, each model on its own grid and its own seabed, over a survey seabed." />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -34,9 +34,10 @@
     </header>
 
     <main class="mg-main">
-      <p class="mg-lede">
-        The New England shelf break around the OOI Pioneer Array, about 100 by 100 km: NECOFS's triangles and DOPPIO's
-        7 km cells, each on its own grid and its own seabed, over NOAA's survey seabed, 2-hourly over the latest forecast.
+      <p class="mg-lede" id="lede">
+        The New England shelf break at Veatch Canyon, about 54 by 53 km, from the outer shelf at 85 m to the slope at
+        2,200 m: NECOFS's triangles and DOPPIO's 7 km cells, each on its own grid and its own seabed, over a survey seabed,
+        2-hourly over the latest forecast.
       </p>
       <p class="outage" id="load-error" role="status" hidden></p>
 
@@ -44,6 +45,7 @@
         <button class="tl-play mg-play" id="play" type="button" aria-pressed="false" aria-label="Play"></button>
         <input type="range" id="slider" min="0" max="0" step="1" value="0" aria-label="Model hour" />
         <span class="mg-time" id="tlabel" aria-live="polite"></span>
+        <label class="s3-box">Box <select id="box"></select></label>
       </div>
 
       <div class="s3-grid">

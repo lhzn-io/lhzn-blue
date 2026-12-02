@@ -5,6 +5,8 @@
  * panes' cameras, exaggeration and layer choices move together; one slider (and a play button) steps both through the
  * latest forecast, each showing its latest record at or before the hour.
  *
+ * Boxes (BOXES, as jobs shelf_pane.BOXES): Veatch Canyon by default; Pioneer with ?box=pioneer or the Box menu.
+ *
  * Data: the tile store's shelf/v1/3d/<box>/ (necofs/ and doppio/: mesh.json, nodes.f32, tri.u16, siglev.f32,
  * window.bin, from the shelf job's shelf_pane module; dem.json and dem.bin, from scripts/build-shelf-relief.py).
  */
@@ -44,7 +46,30 @@ interface PaneOpts {
   onChange?: () => void;
 }
 
-const BOX = "pioneer";
+interface BoxDef {
+  key: string;
+  label: string;
+  lede: string;
+  boxNote: string;
+  view: Record<string, number>;
+}
+const BOXES: BoxDef[] = [
+  {
+    key: "veatch",
+    label: "Veatch Canyon",
+    lede: "The New England shelf break at Veatch Canyon, about 54 by 53 km, from the outer shelf at 85 m to the slope at 2,200 m: NECOFS's triangles and DOPPIO's 7 km cells, each on its own grid and its own seabed, over a survey seabed, 2-hourly over the latest forecast.",
+    boxNote: "The box: about 54 by 53 km of the New England shelf break around Veatch Canyon, 39.66 to 40.14 N, 69.89 to 69.26 W.",
+    view: { bearing: 165, horiz: 52000, height: 33000, far: 400000, narrow: 1.9 },
+  },
+  {
+    key: "pioneer",
+    label: "Pioneer moorings",
+    lede: "The New England shelf break around the OOI Pioneer Array, about 100 by 100 km: NECOFS's triangles and DOPPIO's 7 km cells, each on its own grid and its own seabed, over NOAA's survey seabed, 2-hourly over the latest forecast.",
+    boxNote: "The box: about 100 by 100 km of the New England shelf break, 39.7 to 40.6 N, 71.4 to 70.2 W, around the OOI Pioneer Array's moorings (2013 to 2022).",
+    view: { bearing: 165, horiz: 95000, height: 60000, far: 700000, narrow: 1.9 },
+  },
+];
+const BOX = BOXES.find((b) => b.key === new URLSearchParams(location.search).get("box")) ?? BOXES[0];
 const SEABED =
   "Survey: NOAA NCEI's Coastal Relief Model (3 arc-second), resampled to 150 m, shaded by depth. Model: the model's own seabed, shaded gray; NECOFS's is faceted between its nodes, DOPPIO's one flat depth per 7 km cell, so its steps show. Both: the model's bed colored by its depth minus the survey's under each element, blue where the model is shallower and orange where it is deeper, full color at 200 m. Model depths are relative to each model's mean sea level, the survey's to its own datum (close to mean sea level offshore).";
 const LINES =
@@ -57,12 +82,12 @@ const COMMON = {
   curtains: {},
   exag: 8,
   exagMax: 40,
-  view: { bearing: 165, horiz: 95000, height: 60000, far: 700000, narrow: 1.9 },
+  view: BOX.view,
   demDepth: 3000,
   bedRange: [50, 2500],
   bedDiff: 200,
   aboutBed: SEABED,
-  boxNote: "The box: about 100 by 100 km of the New England shelf break, 39.7 to 40.6 N, 71.4 to 70.2 W, around the OOI Pioneer Array's moorings (2013 to 2022).",
+  boxNote: BOX.boxNote,
 };
 const MODELS = [
   {
@@ -194,7 +219,22 @@ function failed(text: string): void {
   $("controls").hidden = true;
 }
 
+/** The Box menu: the box shown, and a reload into the other one (?box=, left out for the default). */
+function wireBox(): void {
+  const sel = $("box") as HTMLSelectElement;
+  sel.innerHTML = BOXES.map((b) => `<option value="${b.key}">${b.label}</option>`).join("");
+  sel.value = BOX.key;
+  $("lede").textContent = BOX.lede;
+  sel.addEventListener("change", () => {
+    const u = new URL(location.href);
+    if (sel.value === BOXES[0].key) u.searchParams.delete("box");
+    else u.searchParams.set("box", sel.value);
+    location.assign(u.toString());
+  });
+}
+
 async function main(): Promise<void> {
+  wireBox();
   wireTheme(() => panes.forEach((p) => p.setTheme(light())));
   $("controls").hidden = true; // until a pane knows its hours
   let mod: { mountPane: (el: HTMLElement, o: PaneOpts) => Pane };
@@ -205,8 +245,8 @@ async function main(): Promise<void> {
   }
   MODELS.forEach((m, i) => {
     const pane = mod.mountPane($(`pane-${m.key}`), {
-      dataBase: `${TILES}3d/${BOX}/${m.key}/`,
-      demBase: `${TILES}3d/${BOX}/`,
+      dataBase: `${TILES}3d/${BOX.key}/${m.key}/`,
+      demBase: `${TILES}3d/${BOX.key}/`,
       dem: true,
       title: false,
       place: m.place,

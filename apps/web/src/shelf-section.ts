@@ -37,7 +37,10 @@ const LINE_KM = 60;
 const STEP_M = 100;
 const GRAD_CELLS = 3; // the 1 km grid's gradient over +-3 cells
 const EARTH_M = 6371000;
-const BOXES = [{ key: "pioneer", bbox: [-71.4, 39.7, -70.2, 40.6] }]; // as jobs shelf_pane.BOXES
+const BOXES = [
+  { key: "veatch", bbox: [-69.89, 39.66, -69.26, 40.14] },
+  { key: "pioneer", bbox: [-71.4, 39.7, -70.2, 40.6] },
+]; // as jobs shelf_pane.BOXES
 const NODATA = -32768;
 const W = 640;
 const H = 300;

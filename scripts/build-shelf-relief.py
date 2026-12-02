@@ -161,13 +161,15 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--out", required=True, help="a local folder (the tile store's root) or r2://<bucket>/<prefix>")
     ap.add_argument("--only", choices=["shelf", "boxes"], help="build one part")
+    ap.add_argument("--box", choices=[b.key for b in shelf_pane.BOXES], help="with --only boxes: one box")
     args = ap.parse_args()
     ts = tiles.TileStore(args.out)
     if args.only in (None, "shelf"):
         shelf_grid(ts)
     if args.only in (None, "boxes"):
         for box in shelf_pane.BOXES:
-            box_grids(ts, box)
+            if args.box in (None, box.key):
+                box_grids(ts, box)
 
 
 if __name__ == "__main__":

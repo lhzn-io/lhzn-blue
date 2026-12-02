@@ -8,3 +8,15 @@
   .s3-grid { grid-template-columns: minmax(0, 1fr); }
   .s3-grid .l3-pane { height: 62vh; min-height: 360px; }
 }
+
+/* The Box menu at the end of the time bar; on a phone, its own row under the time. */
+#controls { grid-template-columns: auto minmax(0, 1fr) auto auto; }
+.s3-box { font: 10.5px/1.4 var(--mono); color: var(--dim); white-space: nowrap; }
+.s3-box select {
+  font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--rule); border-radius: 3px;
+  padding: 2px 4px; margin-left: 4px;
+}
+@media (max-width: 560px) {
+  #controls { grid-template-columns: auto minmax(0, 1fr); }
+  .s3-box { grid-column: 1 / -1; }
+}

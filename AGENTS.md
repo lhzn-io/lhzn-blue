@@ -42,13 +42,23 @@ Context for AI developer agents working in `lhzn-io/lhzn-blue`. Human entry poin
     NetCDF file per day, kept by the snapshot job; `hfradar --start all` saves every day the server still holds),
     `cli.py`.
 - `apps/web/src/`:
-  - `lis.ts`: the page. Views (`WATER_VARS`: temp, salinity, oxygen, wind, turbidity, rivers), the overview table
-    and pins, readouts per station, one builder per chart in `FIGS` used both inline and in the zoom dialog, and
-    the prompt (`promptData`).
+  - The waterway pages run on one engine, `waterway/page.ts`: the overview (map, time bar, status table, outlook, wind
+    strip), a section per station with its readouts and figures for the view, station pages
+    (`/<waterway>/<station>/`), plot pages and virtual buoys. The modules beside it in `waterway/` hold the cells and
+    pins, figures (one builder per chart, used inline and in the zoom dialog), readouts, tides, rivers, meters and
+    forecasts. Views are `VarKey`s (`waterway/station-data.ts`: temp, salinity, oxygen, turbidity, wind, currents,
+    waves, rivers, tides); a waterway offers a subset.
+  - Each waterway supplies a config, `waterways/<id>.ts` (`StationDataWaterway` in `waterway/config.ts`: data
+    prefix, views, map box, layers, station groups and words); a data adapter, `adapters/<id>.ts` (the `Adapter`
+    interface in `waterway/adapter.ts`), which reads its files into the station model; and an entry that mounts the
+    engine with them: `lis.ts` for the Long Island Sound (its own parts in `waterways/sound-page.ts` and
+    `sound-schematic.ts`), `piscataqua.ts` for the Piscataqua Region (`waterways/piscataqua-page.ts`).
+    `region-links.ts` rewrites the region's earlier links before the engine reads the address, so `piscataqua.ts`
+    imports `page.ts` dynamically: a static import would run the engine's shared chunk first in the build.
   - `@lhzn-io/timecharts/series` (all derived values: rolling means, change, year mapping, coverage rule,
     stratification), `trends.ts` (direction and seasonal percentile of a readout), `@lhzn-io/timecharts/chart`
     (SVG line charts with tooltips).
-  - `map.ts` (MapLibre locator map, pins, river basins; loaded on demand), `fields.ts` (map layers: colour bar,
+  - `map.ts` (MapLibre locator map, pins, river basins; loaded on demand), `fields.ts` (map layers: color bar,
     rasters, currents), `timeline.ts` (the one time cursor for the map, the charts, the table and the pins).
   - `methods.ts` (the text behind every (i), the method notes in the prompt and the docs' layer pages; `[[key]]` cites
     `docs/references.bib`), `waterway/prompt.ts` (the prompt, and Collect wired to `@lhzn-io/collect`), `hints.ts`,
@@ -76,8 +86,9 @@ Context for AI developer agents working in `lhzn-io/lhzn-blue`. Human entry poin
   names under a size cap.
   Keep it that way: no per-run or timestamped object names in KV. (The forecast archive's per-cycle files go to its
   own create-only store, not KV.)
-- **Numbers as text.** The AI prompt is built from the same values the charts use (`lis.ts`, `promptData`, and the
-  Collect prompt in `waterway/prompt.ts`); the template is `configs/prompts/visitor_prompt.txt`. The Collect image is for
+- **Numbers as text.** The AI prompt is built from the same values the charts use (`promptData` and the Collect
+  prompt in `waterway/prompt.ts`); the templates are `configs/prompts/visitor_prompt.txt` (the Sound) and
+  `region_visitor_prompt.txt` (the region). The Collect image is for
   context; never make it the source of numbers.
 - **One time for every surface.** When the timeline's cursor is set, the table, pins, readouts and prompts show
   values at that time: observed, or forecast where one exists, never blended; "--" otherwise.

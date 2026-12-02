@@ -12,7 +12,7 @@ import type { AlertsNow } from "../advisory";
 import { DATA } from "../waterway/data";
 import { riverSections } from "../waterway/rivers";
 import type { Met, MeterData, PredictionData, StationData, VarKey, VarView } from "../waterway/station-data";
-import { PISCATAQUA as CFG, PISCATAQUA_REGION as OLD } from "../waterways/piscataqua-region";
+import { PISCATAQUA as CFG, PISCATAQUA_WORDS as WORDS } from "../waterways/piscataqua-region";
 
 type Series = (number | null)[];
 type Frame = { t0: string | null; step: number };
@@ -87,7 +87,7 @@ function waterObs(f: Frame | undefined, water: Series | undefined, sal?: Series)
 
 type Entry = { id: string; name: string; operator?: string; lat: number; lon: number; place?: string; info_url?: string; note?: string };
 const metaOf = (e: Entry, label: string, depthM: number | null, start: string | null, sources: { dataset: string; first_obs: string | null }[] = []): MetaStation => ({
-  id: e.id, name: e.name, operator: OLD.text[`op:${e.operator}`] ?? e.operator ?? "", lat: e.lat, lon: e.lon,
+  id: e.id, name: e.name, operator: WORDS.text[`op:${e.operator}`] ?? e.operator ?? "", lat: e.lat, lon: e.lon,
   note: e.note ?? null, info_url: e.info_url ?? null,
   series: [{ key: e.id, depth: "SFC", label, depth_m: depthM == null ? [] : [depthM], record_start: start, hours: 0, live: true, archived_last_obs: null,
     sources: sources.map((s) => ({ kind: "merlin", dataset: s.dataset, first_obs: s.first_obs, last_obs: null })) as MetaStation["series"][number]["sources"] }],

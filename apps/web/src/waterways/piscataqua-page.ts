@@ -3,11 +3,11 @@
 import { escHtml, fmtDate, sqmi } from "../waterway/format";
 import type { StationData } from "../waterway/station-data";
 import { lastSeen } from "../adapters/piscataqua";
-import { PISCATAQUA_REGION as WORDS } from "./piscataqua-region";
+import { PISCATAQUA_WORDS as WORDS } from "./piscataqua-region";
 
 const row = (label: string, html: string) => `<dt>${label}</dt><dd>${html}</dd>`;
 const PROVISIONAL = "Values are provisional until the operator reviews them.";
-const FOOT = `<p class="about-foot">Times are stored in UTC and labelled in New York time. All data are provisional and may be revised.</p>`;
+const FOOT = `<p class="about-foot">Times are stored in UTC and labeled in New York time. All data are provisional and may be revised.</p>`;
 
 /** A buoy, shore station, gauge, meter, prediction point or airport's About: what it is, its record and its note. */
 export function stationAboutHtml(d: StationData, page: { recordLine(d: StationData, perDepth: string): string; isQuiet(d: StationData): boolean }): string {
@@ -24,7 +24,7 @@ export function stationAboutHtml(d: StationData, page: { recordLine(d: StationDa
   return `<dl class="about-list">${rows}</dl>${FOOT}`;
 }
 
-/** A river section's About: the gauge (or, for All rivers, every gauge), as labelled rows. */
+/** A river section's About: the gauge (or, for All rivers, every gauge), as labeled rows. */
 export function gaugeAboutHtml(d: StationData): string {
   const gauges = d.river?.gauges ?? [];
   let rows: string;

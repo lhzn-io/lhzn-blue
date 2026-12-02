@@ -13,7 +13,8 @@
 //   (the page's caption names the view); controls: false drops the Controls panel.
 //
 // Other places (the Northeast Shelf's boxes) pass `place.model`, `mast: false`, `curtains: {}`, `demDepth`, `bedRange`,
-// `bedDiff` and their own notes: see mountPane. Without them the pane is the Sound's, as before.
+// `bedDiff` and their own notes: see mountPane. Without them the pane is the Sound's, as before. `volume` adds Model cells
+// "Volume" (translucent prisms, the default there); data with w.bin and siglay.f32 add Streamlines traced in 3D.
 //
 // Frame: east and north metres from the Groton meter (41.39180 N, 72.09230 W); scene x = east,
 // scene -z = north, scene y = elevation in metres times the vertical exaggeration.
@@ -40,6 +41,19 @@ function loadThree() {
 // ---- constants -------------------------------------------------------------------------------
 
 const SPEED_MIN = 0.02, SPEED_MAX = 3.1; // m/s, the currents ramp's log axis
+// Volume (place.volume): each element-band one translucent prism, its opacity rising with speed on a log axis from
+// VOL_S0 (clear) to VOL_S1 (VOL_ALPHA), so slack water stays clear and fast water reads as a shape.
+const VOL_S0 = 0.05, VOL_S1 = 1.0, VOL_ALPHA = 0.35, VOL_GAMMA = 2;
+// Streamlines (data with w): traced in 3D at one record; see setupLines.
+const SL_DT = 300;                     // s, one midpoint step
+const SL_SPAN = 6 * 3600;              // s of travel each way from a seed
+const SL_SEED_M = 7000;                // seed spacing across the box, m
+const SL_DEPTHS = [0.15, 0.5, 0.85];   // seeds at these fractions of the column's depth
+const SL_FLOOR = 0.01;                 // m/s: a line stops in slacker horizontal flow
+const SL_W_FULL = 0.001;               // m/s: the up and down colors' full strength, on a signed square-root scale
+const SL_ANIM = 1800;                  // model seconds per second of animation
+const SL_MARK = 7200;                  // s of travel between marks along a line
+const SL_BASE = 0.3;                   // a line's opacity between marks
 // A measured profile (drawn only when the page passes one): the profiler's first cell depth and cell size (m), the cells
 // worth drawing, and the seabed beneath it (m MSL). Placeholders until the Sound has a measured profile.
 const BUOY_CELL_TOP = 0.35, BUOY_CELL_SIZE = 1.0, BUOY_GOOD_CELLS = 10, BUOY_BED = -10.1;
@@ -200,6 +214,17 @@ async function getWindow(url) {
     }
     return { u, v, zeta };
 }
+async function getWBin(url) {
+    // w.bin (the shelf job's shelf_pane.encode_w): "LHZW", the header's length, a JSON header, then per record w int16
+    // (layer, element) in steps of w_step_um_s.
+    const r = await fetch(url);
+    if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
+    const raw = new Uint8Array(await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+    if (String.fromCharCode(...raw.subarray(0, 4)) !== 'LHZW') throw new Error(`${url}: not a w file`);
+    const n = new DataView(raw.buffer, raw.byteOffset).getUint32(4, true);
+    const head = JSON.parse(new TextDecoder().decode(raw.subarray(8, 8 + n)));
+    return { step: head.w_step_um_s * 1e-6, w: new Int16Array(raw.slice(8 + n).buffer) };
+}
 
 // ---- styles (scoped to .pqp) -----------------------------------------------------------------
 
@@ -234,6 +259,7 @@ const CSS = `
 .pqp-panel h4 { margin: 6px 0 0; padding-top: 6px; border-top: 1px solid var(--pqp-rule); font-size: 8.5px; font-weight: 700;
   letter-spacing: 0.22em; text-transform: uppercase; color: var(--pqp-faint); }
 .pqp-panel h4:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+.pqp [data-sl][hidden] { display: none; }
 .pqp-row { display: flex; align-items: center; gap: 6px; justify-content: space-between; }
 .pqp-row label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .pqp-panel select, .pqp-panel input[type=range] { font: inherit; font-size: 11.5px; color: var(--pqp-ink);
@@ -324,6 +350,8 @@ export function mountPane(el, opts = {}) {
     const EXAG = place.exag || 40, EXAG_MAX = place.exagMax || 80;
     const VIEW = { bearing: 285, horiz: 27000, height: 15500, far: 250000, narrow: 1.7, ...(place.view || {}) };
     const ALL_LAYERS = place.allLayers !== false;
+    // volume: Model cells "Volume", each element-band one translucent prism (the default where offered).
+    const VOLUME = !!place.volume;
     // Another place's model and notes: its name (legend, status), credit line, aria label and About paragraphs.
     const MODEL = place.model || 'NECOFS';
     // mast: false: no meter at the origin (no profile, mast, Focus button or profile notes).
@@ -341,7 +369,7 @@ export function mountPane(el, opts = {}) {
 
     const state = {
         t: null, light: false, exag: EXAG, disposed: false, ready: false,
-        cells: 'surface', layer: 1, cellOpacity: 0.65, curtain: false, curtainAz: Object.keys(CURTAIN_SET)[0], edges: true,
+        cells: VOLUME ? 'volume' : 'surface', layer: 1, lines: true, lineColor: 'w', cellOpacity: 0.65, curtain: false, curtainAz: Object.keys(CURTAIN_SET)[0], edges: true,
         bed: HAS.dem ? 'dem' : 'necofs', tracers: HAS.tracks, trailH: 3, buoy: MAST, buoyDeep: false,
         showMeas: HAS.meas, showModel: true, showDiff: false, opacityTouched: false,
         profiles: HAS.meas ? 'both' : 'model', curtainMode: 'off', // the panel's two combined choices (onControl maps them onto the flags above)
@@ -370,14 +398,17 @@ export function mountPane(el, opts = {}) {
             ${HAS.meas ? '<option value="both">Both</option><option value="meas">Measured</option>' : ''}
             <option value="model">Model</option>${HAS.meas ? '<option value="diff">Difference</option>' : ''}<option value="none">None</option></select></div>` : ''}
           <div class="pqp-row"><span>Model cells</span><select data-k="cells">
-            <option value="surface">Surface</option>${ALL_LAYERS ? '<option value="all">All layers</option>' : ''}<option value="none">None</option></select></div>
+            ${VOLUME ? '<option value="volume">Volume</option>' : ''}<option value="surface">Surface</option>${ALL_LAYERS ? '<option value="all">All layers</option>' : ''}<option value="none">None</option></select></div>
           ${HAS_CURTAINS ? `<div class="pqp-row"><span>Curtain</span><select data-k="curtainMode">
             <option value="off">Off</option>${Object.entries(CURTAIN_SET).map(([k, c]) => `<option value="${k}">${c.name}</option>`).join('')}</select></div>` : ''}
           <div class="pqp-row"><span>Seabed</span><select data-k="bed">
             ${HAS.dem ? '<option value="dem">Survey</option>' : ''}<option value="necofs">Model</option>
             ${HAS.dem ? '<option value="both">Both</option>' : ''}<option value="none">None</option></select></div>
           <div class="pqp-row pqp-checks"><label${HAS.tracks ? '' : ' hidden'}><input type="checkbox" data-k="tracers"${HAS.tracks ? ' checked' : ''}>Tracers</label>
+            <label data-sl hidden><input type="checkbox" data-k="lines" checked>Streamlines</label>
             <label><input type="checkbox" data-k="edges" checked>Mesh</label></div>
+          <div class="pqp-row" data-sl hidden><span>Line color</span><select data-k="lineColor">
+            <option value="w">Up or down</option><option value="speed">Speed</option></select></div>
           <div class="pqp-row"><span>Vertical <b data-v="exag">${EXAG}</b>x</span>
             <input type="range" data-k="exag" min="1" max="${EXAG_MAX}" step="1" value="${EXAG}" aria-label="Vertical exaggeration"></div>
           <div class="pqp-row pqp-acts">${MAST ? '<button class="pqp-btn" data-act="focus">Focus meter</button>' : ''}
@@ -395,6 +426,9 @@ export function mountPane(el, opts = {}) {
           <div data-leg="beddiff" style="display:none"><span class="pqp-k"><b>Model bed minus survey</b>, m</span>
             <div class="pqp-bar" data-bar="beddiff"></div>
             <div class="pqp-ticks" data-ticks="beddiff"><span>-${BED_DIFF} shallower</span><span>0</span><span>+${BED_DIFF} deeper</span></div></div>
+          <div data-leg="lines" style="display:none"><span class="pqp-k"><b>Streamlines</b>, vertical velocity, mm/s</span>
+            <div class="pqp-bar" data-bar="lines"></div>
+            <div class="pqp-ticks" data-ticks="lines"><span data-ms="-">-1 down</span><span data-ms="-">-0.25</span><span data-ms="-">0</span><span data-ms="-">+0.25</span><span data-ms="-">+1 up</span></div></div>
           <div data-leg="meas"${HAS.meas ? '' : ' hidden'}><span class="pqp-k"><b>Measured</b> speed, <span data-u>m/s</span></span>
             <div class="pqp-bar" data-bar="measured"></div>
             <div class="pqp-ticks" data-ticks="measured"><span>0</span><span>0.1</span><span>0.2</span><span>0.3</span><span>0.4</span><span>0.5+</span></div></div>
@@ -421,6 +455,8 @@ export function mountPane(el, opts = {}) {
         : 'The surface layer.'} Hourly records, each held until the next. Element
         sides are about 160 m in the Thames and at the Race's edges and 1 to 1.5 km in open water, coarser than the
         model's harbour meshes.</p>`}
+        <h5 data-sl hidden>Streamlines</h5>
+        <p data-sl hidden>${place.aboutLines || ''}</p>
         ${MAST ? `<h5>Model profile</h5>
         <p>NECOFS u, v at the layer centres of the element that holds the Groton current meter (NOAA CO-OPS nl0101,
         Thames River), every third of its 45 layers (1, 4, ... 43), at the current hourly record; directions true.
@@ -500,6 +536,8 @@ export function mountPane(el, opts = {}) {
         place('[data-ticks="measured"]', [0, 0.1, 0.2, 0.3, 0.4, 0.5], (v) => v / MEASURED_TOP);
         $('[data-bar="curtain"]').style.background = `linear-gradient(90deg, ${th.diverging.join(', ')})`;
         place('[data-ticks="curtain"]', [-0.8, 0, 0.8], (v) => (v + CURTAIN_MAX) / (2 * CURTAIN_MAX));
+        $('[data-bar="lines"]').style.background = `linear-gradient(90deg, ${th.diverging.join(', ')})`;
+        place('[data-ticks="lines"]', [-1, -0.25, 0, 0.25, 1], (v) => (Math.sign(v) * Math.sqrt(Math.abs(v)) + 1) / 2);
         $('[data-bar="diff"]').style.background = `linear-gradient(90deg, ${(state.light ? DIFF_LIGHT : DIFF_DARK).join(', ')})`;
         place('[data-ticks="diff"]', [0, 0.1, 0.2, 0.3], (v) => v / DIFF_TOP);
     }
@@ -532,6 +570,8 @@ export function mountPane(el, opts = {}) {
     let THREE = null, renderer = null, scene = null, camera = null, nav = null, world = null;
     let raf = 0, needsRender = true, ro = null;
     let mesh = null, nec = null, dem = null, trk = null, buoy = null, profile = null;
+    let sl = null, sortTimer = 0; // streamlines' index (setupLines); the volume's pending re-sort
+    const STILL = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
     const objs = {};
     const disposables = [];
     const track = (o) => { disposables.push(o); return o; };
@@ -555,7 +595,7 @@ export function mountPane(el, opts = {}) {
         });
     });
     // The panel's choices and the camera, for a shared link (getState / setState).
-    const PANEL_KEYS = ['profiles', 'cells', 'curtainMode', 'bed', 'tracers', 'edges', 'exag'];
+    const PANEL_KEYS = ['profiles', 'cells', 'curtainMode', 'bed', 'tracers', 'edges', 'exag', 'lines', 'lineColor'];
     let pendingCam = null; // a camera asked for before the scene exists
     let camMoved = false; // the camera is in a link only once moved from the default (orbit, Focus buoy, a link)
     function applyCam(c) {
@@ -594,6 +634,7 @@ export function mountPane(el, opts = {}) {
         applyUnits(); // the curtain's line of text names its bearing
         root.querySelectorAll('[data-leg="buoy"]').forEach((x) => { x.style.display = state.buoy && state.showModel ? '' : 'none'; });
         root.querySelectorAll('[data-leg="beddiff"]').forEach((x) => { x.style.display = BED_DIFF && state.bed === 'both' ? '' : 'none'; });
+        root.querySelectorAll('[data-leg="lines"]').forEach((x) => { x.style.display = sl && state.lines && state.lineColor === 'w' ? '' : 'none'; });
         if (!state.ready) return;
         if (k === 'exag') {
             // The orbit point stays on the water or bed it was at: eye and point move with the new exaggeration.
@@ -602,11 +643,13 @@ export function mountPane(el, opts = {}) {
             nav.rescaleVertical(prev, state.exag, nav.getTarget().y);
             if (objs.dem && objs.dem.visible) demNormals();
             updateBuoy();
+            sortVolume();
         }
         else if (k === 'cells' || k === 'layer' || k === 'cellOpacity' || k === 'edges') updateCells();
         else if (k === 'curtain' || k === 'curtainAz') { if (k === 'curtainAz') buildCurtainCrossings(); updateCurtain(); }
         else if (k === 'bed') updateBeds();
         else if (k === 'tracers' || k === 'trailH') updateTracks();
+        else if (k === 'lines' || k === 'lineColor') updateLines();
         else if (k === 'buoy' || k === 'buoyDeep') updateBuoy();
         else if (k === 'showMeas' || k === 'showModel' || k === 'showDiff') applyTime();
         if (k === 'edges') updateCurtain();
@@ -629,7 +672,7 @@ export function mountPane(el, opts = {}) {
             const f = meshJ.files;
             // A rolling window carries every hour in one file and the model's profile at the buoy within it; a fixed
             // window has a file per field and its own profile.json.
-            const [nodesB, triB, fields, profJ, demB, trkB, sigB] = await Promise.all([
+            const [nodesB, triB, fields, profJ, demB, trkB, sigB, wD, layB] = await Promise.all([
                 getBin(joinUrl(dataBase, f.nodes)), getBin(joinUrl(dataBase, f.tri)),
                 f.window ? getWindow(joinUrl(dataBase, f.window))
                     : Promise.all([getBin(joinUrl(dataBase, f.zeta)), getBin(joinUrl(dataBase, f.u)), getBin(joinUrl(dataBase, f.v))])
@@ -637,11 +680,16 @@ export function mountPane(el, opts = {}) {
                 f.window ? Promise.resolve(null) : getJson(joinUrl(dataBase, 'profile.json')),
                 HAS.dem ? getBin(joinUrl(demBase, 'dem.bin')) : none, HAS.tracks ? getBin(joinUrl(dataBase, 'tracks.f32')) : none,
                 f.siglev ? getBin(joinUrl(dataBase, f.siglev)) : Promise.resolve(null),
+                // Streamlines' data; without them the pane draws none (and says nothing).
+                f.w ? getWBin(joinUrl(dataBase, f.w)).catch(() => null) : none,
+                f.siglay ? getBin(joinUrl(dataBase, f.siglay)).catch(() => null) : none,
             ]);
             const secF = f.section && meshJ.section ? await getWindow(joinUrl(dataBase, f.section)) : null;
             if (state.disposed) return;
             THREE = lib.THREE;
             setupData(meshJ, nodesB, triB, fields, sigB, demJ, demB, buoyJ, trkJ, trkB);
+            setupLines(wD, layB);
+            if (sl) root.querySelectorAll('[data-sl]').forEach((x) => { x.hidden = false; });
             if (secF) setupSection(meshJ, secF);
             profile = profJ || windowProfile(meshJ);
             setupScene(lib);
@@ -650,6 +698,7 @@ export function mountPane(el, opts = {}) {
             onControl('');
             updateCells(); updateCurtain(); updateBeds(); updateTracks(); updateBuoy();
             applyTime();
+            updateLines();
             loop();
             if (onReady) onReady({ t0: mesh.times[0], t1: mesh.times[mesh.times.length - 1] });
         } catch (err) {
@@ -695,6 +744,15 @@ export function mountPane(el, opts = {}) {
             const a = mesh.tri[3 * e + j], b = mesh.tri[3 * e + (j + 1) % 3];
             if (cnt.get(key(a, b)) === 1) mesh.bEdges.push(e, a, b);
             if (QUADS ? cnt.get(key(a, b)) === 1 : a < b || cnt.get(key(a, b)) === 1) mesh.edges.push(a, b);
+        }
+        // Per element, the element across each edge (tri[j] to tri[j + 1]), or -1.
+        const owner = new Map();
+        mesh.nbr = new Int32Array(3 * E).fill(-1);
+        for (let e = 0; e < E; e++) for (let j = 0; j < 3; j++) {
+            const kk = key(mesh.tri[3 * e + j], mesh.tri[3 * e + (j + 1) % 3]);
+            const o = owner.get(kk);
+            if (o === undefined) owner.set(kk, 3 * e + j);
+            else { mesh.nbr[3 * e + j] = Math.floor(o / 3); mesh.nbr[o] = e; }
         }
         // Element holding the buoy (0, 0), and its barycentric weights, for the surface there.
         for (let e = 0; e < E; e++) {
@@ -774,7 +832,7 @@ export function mountPane(el, opts = {}) {
         cv.addEventListener('pointerdown', () => { byPointer = true; }, { capture: true });
         cv.addEventListener('focus', () => { cv.classList.toggle('pqp-pointer-focus', byPointer); byPointer = false; });
         cv.addEventListener('blur', () => { cv.classList.remove('pqp-pointer-focus'); });
-        nav.addEventListener('move', () => { needsRender = true; if (onChange) onChange(); });
+        nav.addEventListener('move', () => { needsRender = true; scheduleSort(); if (onChange) onChange(); });
         world = new THREE.Group();
         world.scale.y = state.exag;
         scene.add(world);
@@ -823,6 +881,7 @@ export function mountPane(el, opts = {}) {
         const dt = lastFrame ? (now - lastFrame) / 1000 : 0;
         lastFrame = now;
         const moved = nav.update(dt);
+        if (objs.lines && !STILL) { objs.lines.material.uniforms.uTime.value = (now / 1000) * SL_ANIM; needsRender = true; }
         if (moved || needsRender) {
             renderer.render(scene, camera);
             needsRender = false;
@@ -987,6 +1046,8 @@ export function mountPane(el, opts = {}) {
         for (const k of ['cells', 'cellEdges']) if (objs[k]) {
             world.remove(objs[k]); objs[k].geometry.dispose(); objs[k].material.dispose(); objs[k] = null;
         }
+        objs.vol = null;
+        if (state.cells === 'volume') { if (nec.rec >= 0) buildVolume(); needsRender = true; return; }
         const layers = cellLayers();
         if (!layers.length || nec.rec < 0) { needsRender = true; return; }
         const { E, N, L, tri, ex, ny, speed } = mesh;
@@ -1041,9 +1102,13 @@ export function mountPane(el, opts = {}) {
         objs.cells = new THREE.Mesh(g, mat);
         objs.cells.renderOrder = 2;
         world.add(objs.cells);
+        addCellEdges(layers[0], layers[layers.length - 1] + 1);
+        needsRender = true;
+    }
+    function addCellEdges(kt, kb) {
+        // Element edges on the top face of the top displayed layer and on the bottom face of the bottom one.
         if (state.edges) {
-            // Element edges on the top face of the top displayed layer and on the bottom face of the bottom one.
-            const kt = layers[0], kb = layers[layers.length - 1] + 1;
+            const { N, ex, ny } = mesh, zl = nec.zl;
             const ed = mesh.edges, ep = new Float32Array(ed.length * 6);
             let w = 0;
             for (const kk of [kt, kb]) for (const i of ed) {
@@ -1058,6 +1123,274 @@ export function mountPane(el, opts = {}) {
             objs.cellEdges.renderOrder = 3;
             world.add(objs.cellEdges);
         }
+    }
+
+    // ---- volume (place.volume) ----
+    // Each element over each drawn band one prism, in the speed's color, more opaque the faster the water (VOL_*). A
+    // prism's side is left out where the element across it has the same color in the band (always across a DOPPIO
+    // cell's diagonal). Drawn without depth writes, sorted back to front by the prisms' centers when the view moves.
+    function buildVolume() {
+        const { E, N, L, tri, ex, ny, speed, nbr } = mesh;
+        const zl = nec.zl, r = nec.rec;
+        const lut = THEMES[state.light ? 'light' : 'dark'].lut;
+        const a0 = Math.log(VOL_S0), a1 = Math.log(VOL_S1);
+        const ci = new Int32Array(L * E), al = new Float32Array(L * E);
+        let P = 0;
+        for (let k = 0; k < L; k++) for (let e = 0; e < E; e++) {
+            const s = speed[(r * L + k) * E + e] / 1000;
+            const f = s > 0 ? Math.min(1, Math.max(0, (Math.log(s) - a0) / (a1 - a0))) : 0;
+            ci[k * E + e] = 3 * lutIndex(s);
+            al[k * E + e] = VOL_ALPHA * Math.pow(f, VOL_GAMMA);
+            if (al[k * E + e] >= 0.01) P++;
+        }
+        if (!P) return;
+        const pos = new Float32Array(P * 18), col = new Float32Array(P * 24);
+        const cx = new Float32Array(P), cy = new Float32Array(P), cz = new Float32Array(P);
+        const start = new Uint32Array(P + 1), idx = [];
+        let p = 0;
+        for (let k = 0; k < L; k++) for (let e = 0; e < E; e++) {
+            const a = al[k * E + e];
+            if (a < 0.01) continue;
+            const c = ci[k * E + e];
+            let sx = 0, sy = 0, sz = 0;
+            for (let j = 0; j < 6; j++) {
+                const i = tri[3 * e + (j % 3)], o = 6 * p + j, y = zl[(j < 3 ? k : k + 1) * N + i];
+                pos[3 * o] = ex[i]; pos[3 * o + 1] = y; pos[3 * o + 2] = -ny[i];
+                sx += ex[i]; sy += y; sz -= ny[i];
+                col[4 * o] = lut[c]; col[4 * o + 1] = lut[c + 1]; col[4 * o + 2] = lut[c + 2]; col[4 * o + 3] = a;
+            }
+            cx[p] = sx / 6; cy[p] = sy / 6; cz[p] = sz / 6;
+            const b = 6 * p;
+            // Top and bottom faces, each left out where the band beside it has the same color (so a column of one color
+            // is one prism, not a stack of plates).
+            if (k === 0 || ci[(k - 1) * E + e] !== c) idx.push(b, b + 1, b + 2);
+            if (k === L - 1 || ci[(k + 1) * E + e] !== c) idx.push(b + 3, b + 5, b + 4);
+            for (let j = 0; j < 3; j++) {
+                const n = nbr[3 * e + j];
+                if (n >= 0 && ci[k * E + n] === c) continue;
+                const j1 = (j + 1) % 3;
+                idx.push(b + j, b + 3 + j, b + j1, b + j1, b + 3 + j, b + 3 + j1);
+            }
+            start[++p] = idx.length;
+        }
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+        g.setAttribute('color', new THREE.BufferAttribute(col, 4));
+        g.setIndex(new THREE.BufferAttribute(new Uint32Array(idx.length), 1));
+        objs.cells = new THREE.Mesh(g, new THREE.MeshBasicMaterial({
+            vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+        }));
+        objs.cells.renderOrder = 2;
+        world.add(objs.cells);
+        objs.vol = { P, cx, cy, cz, start, src: new Uint32Array(idx), key: new Float32Array(P), order: new Uint32Array(P) };
+        sortVolume();
+        addCellEdges(0, L);
+    }
+    function sortVolume() {
+        const v = objs.vol;
+        if (!v || !camera || !objs.cells) return;
+        const s = world.scale.y, px = camera.position.x, py = camera.position.y, pz = camera.position.z;
+        for (let q = 0; q < v.P; q++) {
+            const dx = v.cx[q] - px, dy = v.cy[q] * s - py, dz = v.cz[q] - pz;
+            v.key[q] = dx * dx + dy * dy + dz * dz;
+            v.order[q] = q;
+        }
+        v.order.sort((a, b) => v.key[b] - v.key[a]);
+        const out = objs.cells.geometry.index.array;
+        let w = 0;
+        for (const q of v.order) { out.set(v.src.subarray(v.start[q], v.start[q + 1]), w); w += v.start[q + 1] - v.start[q]; }
+        objs.cells.geometry.index.needsUpdate = true;
+        needsRender = true;
+    }
+    function scheduleSort() {
+        if (!objs.vol || sortTimer) return;
+        sortTimer = setTimeout(() => { sortTimer = 0; sortVolume(); }, 120);
+    }
+
+    // ---- streamlines (data with w) ----
+    // Traced in 3D through the model's own cells at the record shown, from seeds on a jittered grid SL_SEED_M apart at
+    // SL_DEPTHS of the column, SL_SPAN of travel each way in midpoint steps of SL_DT. Horizontally, each element's u, v
+    // and w are averaged to its corners (corners at one place share one value, so DOPPIO's cells join) and interpolated
+    // linearly inside the triangle, as the 2D page's streamlines; in depth, linearly between the drawn layers' centers
+    // at the point (siglay.f32), held above the top one and below the bottom one. The column (surface and bed) is the
+    // element's own. A line keeps 1 m inside the water and stops where the horizontal flow is below SL_FLOOR or where it
+    // leaves the box's cells. It is the flow at one record, not where the water goes over the following hours.
+    function setupLines(wd, layB) {
+        const { N, E, L, T, tri, ex, ny } = mesh;
+        if (!wd || !layB || wd.w.length !== T * L * E || layB.byteLength !== 4 * L * N) return;
+        const id = new Int32Array(N), seen = new Map();
+        let M = 0;
+        for (let i = 0; i < N; i++) {
+            const k = `${Math.round(ex[i])},${Math.round(ny[i])}`;
+            let m = seen.get(k);
+            if (m === undefined) { m = M++; seen.set(k, m); }
+            id[i] = m;
+        }
+        const cnt = new Int32Array(M + 1);
+        for (let e = 0; e < E; e++) for (let j = 0; j < 3; j++) cnt[id[tri[3 * e + j]] + 1]++;
+        for (let m = 0; m < M; m++) cnt[m + 1] += cnt[m];
+        const adj = new Int32Array(cnt[M]), fill = cnt.slice(0, M);
+        for (let e = 0; e < E; e++) for (let j = 0; j < 3; j++) adj[fill[id[tri[3 * e + j]]]++] = e;
+        // A bin grid over the triangles, for point location.
+        const b = mesh.box, cell = Math.max(300, 1.5 * Math.sqrt(((b.x1 - b.x0) * (b.y1 - b.y0)) / E));
+        const nx = Math.ceil((b.x1 - b.x0) / cell) + 1, nyb = Math.ceil((b.y1 - b.y0) / cell) + 1;
+        const lists = Array.from({ length: nx * nyb }, () => []);
+        for (let e = 0; e < E; e++) {
+            const a = tri[3 * e], c = tri[3 * e + 1], d = tri[3 * e + 2];
+            const i0 = Math.floor((Math.min(ex[a], ex[c], ex[d]) - b.x0) / cell), i1 = Math.floor((Math.max(ex[a], ex[c], ex[d]) - b.x0) / cell);
+            const j0 = Math.floor((Math.min(ny[a], ny[c], ny[d]) - b.y0) / cell), j1 = Math.floor((Math.max(ny[a], ny[c], ny[d]) - b.y0) / cell);
+            for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) lists[j * nx + i].push(e);
+        }
+        sl = { w: wd.w, wStep: wd.step, lay: new Float32Array(layB), id, M, cnt, adj, cell, nx, nyb, lists, rec: -1 };
+    }
+    function bary(e, x, y, out) {
+        const { tri, ex, ny } = mesh;
+        const a = tri[3 * e], b = tri[3 * e + 1], c = tri[3 * e + 2];
+        const d = (ny[b] - ny[c]) * (ex[a] - ex[c]) + (ex[c] - ex[b]) * (ny[a] - ny[c]);
+        out[0] = ((ny[b] - ny[c]) * (x - ex[c]) + (ex[c] - ex[b]) * (y - ny[c])) / d;
+        out[1] = ((ny[c] - ny[a]) * (x - ex[c]) + (ex[a] - ex[c]) * (y - ny[c])) / d;
+        out[2] = 1 - out[0] - out[1];
+        return out[0] >= -1e-7 && out[1] >= -1e-7 && out[2] >= -1e-7;
+    }
+    function locate(x, y, hint, out) {
+        if (hint >= 0) {
+            if (bary(hint, x, y, out)) return hint;
+            for (let j = 0; j < 3; j++) { const n = mesh.nbr[3 * hint + j]; if (n >= 0 && bary(n, x, y, out)) return n; }
+        }
+        const b = mesh.box, i = Math.floor((x - b.x0) / sl.cell), j = Math.floor((y - b.y0) / sl.cell);
+        if (i < 0 || j < 0 || i >= sl.nx || j >= sl.nyb) return -1;
+        for (const e of sl.lists[j * sl.nx + i]) if (bary(e, x, y, out)) return e;
+        return -1;
+    }
+    function lineFields(r) {
+        // Per drawn layer and merged node, the mean of the touching elements' u, v and w (m/s).
+        const { E, L } = mesh, { M, cnt, adj, w, wStep } = sl;
+        const U = new Float32Array(L * M), V = new Float32Array(L * M), W = new Float32Array(L * M);
+        for (let k = 0; k < L; k++) {
+            const o = (r * L + k) * E;
+            for (let m = 0; m < M; m++) {
+                let su = 0, sv = 0, sw = 0;
+                for (let q = cnt[m]; q < cnt[m + 1]; q++) { const e = o + adj[q]; su += mesh.u[e]; sv += mesh.v[e]; sw += w[e]; }
+                const n = cnt[m + 1] - cnt[m];
+                U[k * M + m] = su / n / 1000; V[k * M + m] = sv / n / 1000; W[k * M + m] = (sw / n) * wStep;
+            }
+        }
+        Object.assign(sl, { U, V, W, rec: r });
+    }
+    const SB = new Float64Array(3);
+    function sample(x, y, z, hint, out) {
+        // u, v, w (m/s), surface and bed (m) at a point; returns its element, or -1 outside the box's cells.
+        const e = locate(x, y, hint, SB);
+        if (e < 0) return -1;
+        const { N, L, tri, h, zeta } = mesh, { id, M, lay, U, V, W } = sl, r = nec.rec;
+        const n0 = tri[3 * e], n1 = tri[3 * e + 1], n2 = tri[3 * e + 2];
+        const z0 = zeta[r * N + n0] / 1000, z1 = zeta[r * N + n1] / 1000, z2 = zeta[r * N + n2] / 1000;
+        const d0 = h[n0] + z0, d1 = h[n1] + z1, d2 = h[n2] + z2;
+        const zc = (k) => SB[0] * (lay[k * N + n0] * d0 + z0) + SB[1] * (lay[k * N + n1] * d1 + z1) + SB[2] * (lay[k * N + n2] * d2 + z2);
+        const m0 = id[n0], m1 = id[n1], m2 = id[n2];
+        const val = (A, k) => SB[0] * A[k * M + m0] + SB[1] * A[k * M + m1] + SB[2] * A[k * M + m2];
+        let ka = 0, kb = 0, f = 0;
+        let za = zc(0);
+        if (z < za) {
+            ka = kb = L - 1;
+            for (let k = 1; k < L; k++) {
+                const zb = zc(k);
+                if (z >= zb) { ka = k - 1; kb = k; f = (za - z) / Math.max(1e-6, za - zb); break; }
+                za = zb;
+            }
+        }
+        out[0] = val(U, ka) + (val(U, kb) - val(U, ka)) * f;
+        out[1] = val(V, ka) + (val(V, kb) - val(V, ka)) * f;
+        out[2] = val(W, ka) + (val(W, kb) - val(W, ka)) * f;
+        out[3] = SB[0] * z0 + SB[1] * z1 + SB[2] * z2;
+        out[4] = -(SB[0] * h[n0] + SB[1] * h[n1] + SB[2] * h[n2]);
+        return e;
+    }
+    function traceOne(x, y, z, e, dir, pts) {
+        // Points after the seed, one per step: x, y, z, horizontal speed, w, travel time from the seed (s).
+        const o = new Float64Array(5), m = new Float64Array(5), hdt = 0.5 * SL_DT * dir;
+        let t = 0;
+        for (let s = 0; s < SL_SPAN / SL_DT; s++) {
+            e = sample(x, y, z, e, o);
+            if (e < 0 || Math.hypot(o[0], o[1]) < SL_FLOOR) return;
+            const em = sample(x + o[0] * hdt, y + o[1] * hdt, z + o[2] * hdt, e, m);
+            if (em < 0) return;
+            x += m[0] * SL_DT * dir; y += m[1] * SL_DT * dir; z += m[2] * SL_DT * dir; t += SL_DT * dir;
+            e = sample(x, y, z, em, o);
+            if (e < 0) return;
+            z = Math.min(o[3] - 1, Math.max(o[4] + 1, z));
+            pts.push(x, y, z, Math.hypot(o[0], o[1]), o[2], t);
+        }
+    }
+    function computeLines() {
+        if (sl.rec !== nec.rec) lineFields(nec.rec);
+        const b = mesh.box, o = new Float64Array(5), lines = [];
+        let seed = 7;
+        const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+        for (let gy = b.y0 + SL_SEED_M / 2; gy < b.y1; gy += SL_SEED_M) for (let gx = b.x0 + SL_SEED_M / 2; gx < b.x1; gx += SL_SEED_M) {
+            const sx = gx + (rnd() - 0.5) * 0.6 * SL_SEED_M, sy = gy + (rnd() - 0.5) * 0.6 * SL_SEED_M;
+            const e = sample(sx, sy, 0, -1, o);
+            if (e < 0) continue;
+            const surf = o[3], bed = o[4];
+            for (const f of SL_DEPTHS) {
+                const sz = surf - f * (surf - bed);
+                if (sample(sx, sy, sz, e, o) < 0) continue;
+                const back = [], fwd = [];
+                traceOne(sx, sy, sz, e, -1, back);
+                traceOne(sx, sy, sz, e, 1, fwd);
+                const pts = [];
+                for (let q = back.length - 6; q >= 0; q -= 6) pts.push(...back.slice(q, q + 6));
+                pts.push(sx, sy, sz, Math.hypot(o[0], o[1]), o[2], 0, ...fwd);
+                if (pts.length >= 6 * 4) lines.push(pts);
+            }
+        }
+        return lines;
+    }
+    const LINE_VERT = `
+      attribute vec3 aCol; attribute float aT; varying vec3 vCol; varying float vT;
+      void main() { vCol = aCol; vT = aT; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+    // A mark every SL_MARK of travel, moving downstream at the flow's own speed (times SL_ANIM): bright at its head,
+    // fading behind it to the line's base opacity.
+    const LINE_FRAG = `
+      uniform float uTime; uniform float uMark; uniform float uBase; varying vec3 vCol; varying float vT;
+      void main() {
+        float ph = fract((vT - uTime) / uMark);
+        gl_FragColor = vec4(vCol, uBase + (1.0 - uBase) * pow(ph, 8.0));
+        #include <colorspace_fragment>
+      }`;
+    function updateLines() {
+        if (objs.lines) { world.remove(objs.lines); objs.lines.geometry.dispose(); objs.lines.material.dispose(); objs.lines = null; }
+        if (!state.ready || !sl || !state.lines || nec.rec < 0) { needsRender = true; return; }
+        const lines = computeLines();
+        let nseg = 0;
+        for (const L of lines) nseg += L.length / 6 - 1;
+        const pos = new Float32Array(nseg * 6), col = new Float32Array(nseg * 6), at = new Float32Array(nseg * 2);
+        const th = THEMES[state.light ? 'light' : 'dark'];
+        th.dlut = th.dlut || divergingLut(th.diverging);
+        const byW = state.lineColor === 'w';
+        let v = 0;
+        const put = (L, q) => {
+            pos[3 * v] = L[q]; pos[3 * v + 1] = L[q + 2]; pos[3 * v + 2] = -L[q + 1];
+            const wf = Math.min(1, Math.abs(L[q + 4]) / SL_W_FULL), ws = Math.sign(L[q + 4]) * Math.sqrt(wf);
+            const c = byW ? 3 * Math.round(((ws + 1) / 2) * 255) : 3 * lutIndex(L[q + 3]);
+            const lut = byW ? th.dlut : th.lut;
+            col[3 * v] = lut[c]; col[3 * v + 1] = lut[c + 1]; col[3 * v + 2] = lut[c + 2];
+            at[v] = L[q + 5];
+            v++;
+        };
+        for (const L of lines) for (let q = 0; q + 6 < L.length; q += 6) { put(L, q); put(L, q + 6); }
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+        g.setAttribute('aCol', new THREE.BufferAttribute(col, 3));
+        g.setAttribute('aT', new THREE.BufferAttribute(at, 1));
+        const mat = new THREE.ShaderMaterial({
+            vertexShader: LINE_VERT, fragmentShader: LINE_FRAG, transparent: true, depthWrite: false,
+            uniforms: { uTime: { value: 0 }, uMark: { value: SL_MARK }, uBase: { value: STILL ? 0.85 : SL_BASE } },
+        });
+        objs.lines = new THREE.LineSegments(g, mat);
+        objs.lines.renderOrder = 5; // after the translucent cells
+        world.add(objs.lines);
+        objs.lines.userData.count = lines.length;
         needsRender = true;
     }
 
@@ -1593,7 +1926,7 @@ export function mountPane(el, opts = {}) {
         if (rN !== nec.rec) {
             nec.rec = rN;
             nec.zl = rN >= 0 ? levelZ(rN) : null;
-            updateCells(); updateCurtain();
+            updateCells(); updateCurtain(); updateLines();
         }
         parts.push(`<b>${MODEL}</b> ${rN >= 0 ? fmtUtc(mesh.times[rN]) : 'no record yet'}`);
         // Measured profile: its own records, when the page has one.
@@ -1685,7 +2018,7 @@ export function mountPane(el, opts = {}) {
             applyThemeCss();
             if (!state.ready) return;
             applyThemeScene();
-            updateCells(); updateCurtain(); updateTracks(); updateBuoy();
+            updateCells(); updateCurtain(); updateTracks(); updateBuoy(); updateLines();
             needsRender = true;
         },
         dispose() {

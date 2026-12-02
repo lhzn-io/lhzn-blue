@@ -62,10 +62,21 @@ besides the ones above (without them the pane is the Sound's):
 | `bedRange` | `[shallow, deep]` (m): the model bed's gray range (default `[5, 100]`) |
 | `bedDiff` | with Seabed "Both", the model bed colored by its depth minus the survey's under each element, full at this many meters either way |
 | `credit`, `aria`, `aboutCells`, `aboutBed` | the credit line, the canvas label and the About paragraphs for the place's model and seabed |
+| `volume: true` | Model cells "Volume", the default: each element over each drawn band one translucent prism in its speed's color, more opaque the faster (clear below 0.05 m/s, 35% at 1 m/s), sides and faces left out between neighbors of one color, sorted back to front as the view moves |
+| `allLayers: false` | no "All layers" choice (the stacked sheets) |
+| `aboutLines` | the About paragraph for the streamlines |
 
 `demBase` (a mountPane option) points `dem.json` and `dem.bin` at a folder other than `dataBase`, so two models share
 one survey seabed. The window's sigma levels may vary by node (`sigma_uniform: false` and a `siglev` file), as both
 shelf models' do.
+
+Streamlines: when `mesh.json`'s `files` name `w` (`w.bin`: "LHZW", a JSON header, then per record w int16 per layer
+and element in steps of `w_step_um_s`) and `siglay` (`siglay.f32`: per layer and node, the sigma of the layer's
+center), the panel offers Streamlines and Line color. Lines are traced in 3D at the record shown (`setupLines` in
+`pane.js`): u, v and w averaged to the cells' corners and interpolated linearly in each triangle, linearly in depth
+between the layer centers, midpoint steps of 300 s, 6 h each way from seeds 7 km apart at 15, 50 and 85% of the
+depth. Colored by w on a signed square-root scale to 1 mm/s, or by speed; marks move with the flow (still under
+prefers-reduced-motion). Without the files the pane draws none.
 
 ## Curtains
 

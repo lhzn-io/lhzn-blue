@@ -47,7 +47,12 @@ interface PaneOpts {
 const BOX = "pioneer";
 const SEABED =
   "Survey: NOAA NCEI's Coastal Relief Model (3 arc-second), resampled to 150 m, shaded by depth. Model: the model's own seabed, shaded gray; NECOFS's is faceted between its nodes, DOPPIO's one flat depth per 7 km cell, so its steps show. Both: the model's bed colored by its depth minus the survey's under each element, blue where the model is shallower and orange where it is deeper, full color at 200 m. Model depths are relative to each model's mean sea level, the survey's to its own datum (close to mean sea level offshore).";
+const LINES =
+  "Lines traced in 3D through the model's own cells at the record shown, with its vertical velocity w (NECOFS: FVCOM's ww; DOPPIO: ROMS's w at the layer centers), from seeds about 7 km apart at 15, 50 and 85% of the depth, 6 hours of travel each way. u, v and w are averaged to the cells' corners and interpolated linearly inside each triangle, as the 2D page's streamlines, and linearly in depth between the centers of the layers drawn. A line stays inside the water and stops where the horizontal flow drops below 1 cm/s or where it leaves the box. Colored by w, blue down and brown up, on a square-root scale to full color at 1 mm/s (or by speed); the marks move with the flow, 30 minutes of travel per second. They are the flow at one instant, not where the water goes over the following hours, and w changes faster than u and v. Depth is exaggerated with the view, so a line's slope on screen is that many times its true slope.";
 const COMMON = {
+  volume: true,
+  allLayers: false,
+  aboutLines: LINES,
   mast: false,
   curtains: {},
   exag: 8,
@@ -71,7 +76,7 @@ const MODELS = [
       aria: "3D view of NECOFS model currents and seabed on the New England shelf break",
       credit: "Currents model: NECOFS/UMASSD (FVCOM GOM7, UMass Dartmouth SMAST). Seabed: NOAA NCEI.",
       aboutCells:
-        "NECOFS (FVCOM GOM7) currents on the model's own triangles, each element-layer one flat color by horizontal speed on a log scale after cmocean's tempo, as on the site's maps. The surface layer by default. All layers: every fourth of the 45 sigma layers and the bottom layer, each drawn down to the next one shown. 2-hourly records from the latest forecast, each held until the next.",
+        "NECOFS (FVCOM GOM7) currents on the model's own triangles. Volume (the default): each element over each band of layers one translucent prism, colored by horizontal speed on a log scale after cmocean's tempo, as on the site's maps, and more opaque the faster the water (clear below 0.05 m/s, 35% opaque at 1 m/s), so the slack water stays clear. The bands: every fourth of the 45 sigma layers and the bottom layer, each down to the next one shown. Surface: the surface layer alone. 2-hourly records from the latest forecast, each held until the next.",
     },
   },
   {
@@ -86,7 +91,7 @@ const MODELS = [
       aria: "3D view of DOPPIO model currents and seabed on the New England shelf break",
       credit: "Currents model: DOPPIO (ROMS, Rutgers University for MARACOOS). Seabed: NOAA NCEI.",
       aboutCells:
-        "DOPPIO (ROMS) currents on the model's own 7 km cells, each drawn as two triangles that share the cell's value, each cell-layer one flat color by horizontal speed on a log scale after cmocean's tempo, as on the site's maps. The surface layer by default. All layers: every fourth of the 40 s-levels and the bottom one, each drawn down to the next one shown. 2-hourly records from the latest forecast, each held until the next.",
+        "DOPPIO (ROMS) currents on the model's own 7 km cells, each drawn as two triangles that share the cell's value. Volume (the default): each cell over each band of layers one translucent prism, colored by horizontal speed on a log scale after cmocean's tempo, as on the site's maps, and more opaque the faster the water (clear below 0.05 m/s, 35% opaque at 1 m/s), so the slack water stays clear. The bands: every fourth of the 40 s-levels and the bottom one, each down to the next one shown. Surface: the surface layer alone. 2-hourly records from the latest forecast, each held until the next.",
     },
   },
 ] as const;
@@ -143,7 +148,7 @@ function ready(i: number, r: { t0: number; t1: number }): void {
 
 // The panes move together: a camera move or a panel choice in one is applied to the other. The last state passed
 // on is remembered, so the other pane's own echo of it stops there.
-const SYNC_KEYS = ["cells", "bed", "edges", "exag"];
+const SYNC_KEYS = ["cells", "bed", "edges", "exag", "lines", "lineColor"];
 let lastSync = "";
 function synced(from: number): void {
   const s = panes[from]?.getState();

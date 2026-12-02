@@ -13,7 +13,7 @@
 import { writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { METHODS, REF_LABELS, BUOY_SENSORS } from "../apps/web/src/methods.ts";
+import { METHODS, REF_LABELS, BUOY_SENSORS, docsHref } from "../apps/web/src/methods.ts";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SITE = "https://longhorizon.blue";
@@ -54,6 +54,17 @@ const missing = Object.keys(METHODS).filter((k) => !placed.has(k) && !(k in SKIP
 const unknown = [...placed].filter((k) => !METHODS[k]);
 if (missing.length || unknown.length) {
   console.error(`methods.ts and this script disagree. Not placed: ${missing.join(", ") || "none"}. Not in METHODS: ${unknown.join(", ") || "none"}.`);
+  process.exit(1);
+}
+
+// The pages' book links (docsHref) must point where this script puts each entry.
+const SKIP_TO = { tide: "dep" };
+const misplaced = PAGES.flatMap((p) => {
+  const path = `/${p.file.replace(/^docs\/src\//, "docs/").replace(/\.md$/, "/")}`;
+  return p.groups.flatMap(([, keys]) => keys).filter((k) => docsHref(k) !== `${path}#method-${k}`);
+}).concat(Object.keys(SKIP).filter((k) => !docsHref(k)?.endsWith(`#method-${SKIP_TO[k]}`)));
+if (misplaced.length) {
+  console.error(`docsHref in methods.ts disagrees with this script for: ${misplaced.join(", ")}.`);
   process.exit(1);
 }
 

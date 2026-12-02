@@ -5,7 +5,8 @@
 import "./places.css";
 import { renderLines, YELLOW, type ChartOptions, type Line } from "@lhzn-io/timecharts/chart";
 import { wireHints } from "../hints";
-import { chainButton, navigateTo, revealLinked, wireLinks } from "../links";
+import { chainButton, docsLink, navigateTo, revealLinked, wireLinks } from "../links";
+import { METHODS, docsHref } from "../methods";
 import { compass, windArrow, windGlyphs } from "@lhzn-io/timecharts/wind-dir";
 import { comfortTableHtml } from "../comfort-thresholds";
 import { smoothByAge } from "../trends";
@@ -1562,6 +1563,13 @@ function recordLine(d: StationData, perDepth: string): string {
   return start ? `Waves record: ${fmtDate.format(new Date(start))} to ${last ? fmtDate.format(new Date(last.time)) : "--"}` : "Waves record: loading";
 }
 
+/** A plot's book link to its docs entry (the entry its (i) opens: a virtual buoy's own where it has one). */
+function figDocs(d: StationData, key: string): string {
+  const mk = d.kind === "virtual" && METHODS[`virtual-${key}`] ? `virtual-${key}` : key;
+  const href = docsHref(mk);
+  return href ? docsLink(href, METHODS[mk].title) : "";
+}
+
 function sectionHtml(d: StationData): string {
   const st = d.meta;
   const id = st.id;
@@ -1573,7 +1581,7 @@ function sectionHtml(d: StationData): string {
     return `
     <figure${f.wide ? ' class="wide"' : ""}>
       <figcaption><span class="cap-label">${STATION_ID ? "" : `<span class="cap-code">${id}</span>: `}${f.label?.(d) ?? f.title}</span>${f.sub ? `<span class="cap-sub">${f.sub}</span>` : ""}${PLOT_PAGE && key === EMBED ? plotViewTabs(d) : ""}${f.depthTabs && d.depths.length > 1 ? depthTabsHtml(d, key, ((PLOT_PAGE && key === EMBED) || LINKED_PLOT === `${id}-${key}`) && d.depths.includes(PLOT_DEPTH) ? PLOT_DEPTH : d.depths[0]) : ""}
-        <span class="fig-actions"><button class="collect-btn" type="button" data-collect="${id}-${key}" data-title="${figName(f)}: ${st.name}" data-kind="plot" aria-pressed="false">+</button>${chainButton(`${id}-${key}`, `this plot: ${figName(f)}, ${st.name}`)}${PLOT_PAGE ? fullScreenButton() : ""}<button class="fig-info" type="button" data-about="${key}" aria-label="About this plot: ${figName(f)}" title="About this plot">i</button>${key === "next48" || key === "mfan" || key === "vcur" || d.kind === "virtual" ? "" : `<button class="expand" type="button" data-station="${id}" data-fig="${key}" data-full="1" aria-label="Full record: ${figName(f)}, ${st.name}">Full record</button>`}${key === "mfan" ? "" : `<button class="expand" type="button" data-station="${id}" data-fig="${key}" aria-label="Expand: ${figName(f)}, ${st.name}">Expand</button>`}</span></figcaption>
+        <span class="fig-actions"><button class="collect-btn" type="button" data-collect="${id}-${key}" data-title="${figName(f)}: ${st.name}" data-kind="plot" aria-pressed="false">+</button>${chainButton(`${id}-${key}`, `this plot: ${figName(f)}, ${st.name}`)}${PLOT_PAGE ? fullScreenButton() : ""}${figDocs(d, key)}<button class="fig-info" type="button" data-about="${key}" aria-label="About this plot: ${figName(f)}" title="About this plot">i</button>${key === "next48" || key === "mfan" || key === "vcur" || d.kind === "virtual" ? "" : `<button class="expand" type="button" data-station="${id}" data-fig="${key}" data-full="1" aria-label="Full record: ${figName(f)}, ${st.name}">Full record</button>`}${key === "mfan" ? "" : `<button class="expand" type="button" data-station="${id}" data-fig="${key}" aria-label="Expand: ${figName(f)}, ${st.name}">Expand</button>`}</span></figcaption>
       <div class="plot" id="${id}-${key}" data-station="${id}" data-fig="${key}"${PLOT_PAGE || key === "mfan" ? "" : ' title="Click to expand"'}><svg role="img" aria-label="${figName(f)}"></svg><div class="plot-labels" aria-hidden="true"></div></div>${key === "sb" && hasWind(d) ? windStripHtml(id) : ""}${key === "vcur" ? tideStripHtml(d) : ""}
       <div class="legend" id="${id}-${key}-legend"></div>
     </figure>`;

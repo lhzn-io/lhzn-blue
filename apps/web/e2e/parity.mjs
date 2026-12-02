@@ -123,7 +123,7 @@ async function readout(page) {
 for (const w of WATERWAYS) {
   // Desktop, light: the top bar, the banner, the time bar, Collect.
   let { ctx, page, errors } = await open(w, { width: 1280, height: 900 });
-  const chips = await page.evaluate(() => [...document.querySelectorAll(".topbar .ver-link, .topbar .collect-open")].map((a) => a.firstChild?.textContent?.trim()));
+  const chips = await page.evaluate(() => [...document.querySelectorAll(".topbar .ver-link, .topbar .collect-open")].map((a) => [...a.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim())?.textContent.trim())); // the label, after any icon
   record("top bar chips: Docs, Forecasts, Collect", w, CHIPS.every((c) => chips.includes(c)), chips.join(", "));
   const banner = await page.evaluate(() => document.querySelector(".mast-advisory")?.innerText.replace(/\s+/g, " ") ?? "");
   record("advisory banner", w, /SMALL CRAFT ADVISORY/i.test(banner), banner);

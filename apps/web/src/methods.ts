@@ -19,6 +19,22 @@ export interface Method {
   more?: { href: string; text: string; on: string[] };
 }
 
+/** Entries on the docs' map page; every other entry is on the plots page. scripts/build-docs-methods.mjs places the
+ * entries and checks that docsHref agrees. */
+const DOCS_MAP_KEYS = new Set([
+  "comfort", "map-comfort", "map-wat", "map-wind", "map-waves", "map-currents", "map-radar", "current-phase",
+  "map-sst", "map-chl", "map-kd490",
+]);
+/** Entries without a docs section of their own, and the section that covers them. */
+const DOCS_ALIAS: Record<string, string> = { tide: "dep" };
+
+/** The address of an entry's section in the docs, or null for a key with no entry. */
+export function docsHref(key: string): string | null {
+  if (!METHODS[key]) return null;
+  const k = DOCS_ALIAS[key] ?? key;
+  return `/docs/layers/${DOCS_MAP_KEYS.has(k) ? "map" : "plots"}/#method-${k}`;
+}
+
 const QC =
   "Gross-range checks (temperature -2 to 35 °C, salinity 5 to 36, dissolved oxygen 0 to 20 mg/L), narrowed where the " +
   "waterway sets its own range. A spike test drops a reading more than 1.5 °C, 1.5 salinity or 2 mg/L from the median of " +

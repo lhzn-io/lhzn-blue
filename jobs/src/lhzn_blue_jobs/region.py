@@ -14,9 +14,12 @@ Its stations live in one registry (stations/piscataqua-region.json) and its outp
 - region-wind, every third hour: the HRRR 10 m wind over the box (no history file), then
   v1/piscataqua-region/hrrr-history.json: HRRR's last forecast before each hour at the UNH buoys, the last 30 days,
   the stand-in the page draws where a buoy has no reading (``standin``), then the NECOFS waves over the same box on
-  the mesh's own nodes (fields/necofs-waves.json, wave_grids.region_build), written when a new run appears.
+  the mesh's own nodes (fields/necofs-waves.json, wave_grids.region_build), written when a new run appears; then
+  v1/piscataqua-region/forecast-hrrr.json: the HRRR cycles of the last few hours not yet held, read at every
+  station (``hrrr_forecast``), in the Sound's page format (forecast.page_file), for the outlook and the next 48
+  hours. No archive and no verification: those are the Sound's.
 
-About 47 writes a day in all.
+About 55 writes a day in all.
 """
 
 from __future__ import annotations
@@ -455,7 +458,65 @@ def publish_wind(store: Store) -> list[str]:
             store.write_json(rel, doc, max_age=3600)
     except Exception as exc:  # the held file stays; the page shows the hours it reaches
         outages.record(failed, "region necofs-waves", exc, log)
+    try:
+        hrrr_forecast(store)
+    except Exception as exc:  # the held file stays: its newest cycles reach 48 h
+        outages.record(failed, "region forecast-hrrr", exc, log)
     return failed
+
+
+# ---------------------------------------------------------------------------------------------
+# HRRR at the stations, for the page's outlook and next 48 hours (hrrr_forecast)
+
+FORECAST_LOOKBACK_H = 5  # cycles this recent are tried each run: the job runs every 3 hours, a cycle completes in about 2
+
+
+def forecast_points(reg: dict) -> dict[str, tuple[float, float]]:
+    """Every station the page draws HRRR at: the buoys, shore stations, tide gauges and the airport, {id: (lon, lat)}.
+    A registry part is a list of stations or {"stations": [...]}."""
+    def stations(part):
+        v = reg.get(part) or []
+        return v.get("stations", []) if isinstance(v, dict) else v
+
+    return {s["id"]: (s["lon"], s["lat"]) for part in ("buoys", "shore", "levels", "asos") for s in stations(part)}
+
+
+def hrrr_forecast(store: Store, end: datetime | None = None, lookback_hours: int = FORECAST_LOOKBACK_H, fetch=None, complete=None) -> list[str]:
+    """Refresh forecast-hrrr.json with the complete HRRR cycles of the last ``lookback_hours`` not yet held, each read
+    at every station at all of forecast.LEADS and FIELDS (18 h, or 48 h on the 00, 06, 12 and 18 UTC cycles); the
+    file keeps forecast.KEEP_HOURS of cycles and a week of the 48 h ones. ``fetch(cycle, points)`` and
+    ``complete(cycle)`` stand in for forcingkit in tests. Returns the cycles added."""
+    from . import forecast
+
+    end = end or now_utc()
+    reg = load()
+    rel = key(reg, "forecast-hrrr.json")
+    prev = store.read_json(rel)
+    held = set((prev or {}).get("cycles", {}))
+    pts = forecast_points(reg)
+    if fetch is None:
+        from forcingkit.fetchers.hrrr_points import fetch_points
+
+        fetch = lambda c, p: fetch_points([c], forecast.LEADS, p, forecast.FIELDS, max_km=forecast.MAX_KM)  # noqa: E731
+    complete = complete or forecast.complete
+    now = pd.Timestamp(end).tz_localize(None).floor("h")
+    recent = [now - pd.Timedelta(hours=h) for h in range(lookback_hours, 0, -1)]
+    todo = [c for c in recent if f"{c:%Y-%m-%dT%HZ}" not in held and complete(c)]
+    frames = []
+    for cycle in todo:
+        df = fetch(cycle, pts)
+        if df is None or df.empty:
+            log.warning("region HRRR %s: no rows", cycle)
+            continue
+        frames.append(df)
+    added = sorted({f"{pd.Timestamp(t):%Y-%m-%d %HZ}" for f in frames for t in f["issue_time"].unique()})
+    log.info("region forecast-hrrr: %d cycles tried, added %s", len(todo), added or "none")
+    if frames:
+        doc = forecast.page_file(prev, pd.concat(frames), end)
+        doc["waterway"] = reg["waterway"]["id"]
+        doc["source"] = "NOAA HRRR (noaa-hrrr-bdp-pds), read at the region's stations through forcingkit"
+        store.write_json(rel, doc, max_age=600)
+    return added
 
 
 # ---------------------------------------------------------------------------------------------

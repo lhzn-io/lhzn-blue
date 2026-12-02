@@ -53,7 +53,7 @@ import { embedMode, PLOT_PAGES, plotSlug, type PlotPage } from "./embed";
 import { wireCollect } from "./prompt";
 import { currentSpeed, metricTemp, setUnit, tempOpts, waveUnit, WIND_UNITS, windFmt, windVal, WU } from "./units";
 import { CURRENT_PAIR } from "./current-pair";
-import { configureVirtual, loadVirtual, makeVirtual, virtualFromPath, VIRTUAL_ID, virtualIntro, virtualPath, VIRTUAL_PLOTS, virtualReadouts, virtualSources, VSST, VWAVES } from "./virtual";
+import { configureVirtual, loadVirtual, makeVirtual, virtualFromPath, VIRTUAL_ID, virtualIntro, virtualPath, VIRTUAL_PLOTS, virtualReadouts, virtualSources, VCURRENT, VSST, VWAVES } from "./virtual";
 
 /** The waterway this page is mounted for (mountWaterwayPage), and its parts. */
 let CFG: StationDataWaterway;
@@ -566,7 +566,7 @@ const FIGS: Record<Kind, Fig> = {
   },
   next48: NEXT48,
   vwaves: VWAVES,
-  vcur: CURRENT_PAIR, // measured (HF radar) beside forecast (NECOFS), at buoys and virtual buoys
+  vcur: CURRENT_PAIR, // measured (HF radar) beside forecast (NECOFS), at buoys and virtual buoys; NECOFS alone without radar
   vsst: VSST,
   // The wind record: no longer a plot of the Wind view (the next 48 hours, named Wind, took its place and its page's
   // address); kept for the wind strip under surface minus bottom in the water views, and the strip's zoom.
@@ -3500,7 +3500,7 @@ export function mountWaterwayPage(config: StationDataWaterway, parts: PageParts,
     const path = `${virtualPath(PAGES.base, at.lat, at.lon)}${VIRTUAL_SLUG ? `${VIRTUAL_SLUG}/` : ""}`;
     if (location.pathname !== path) history.replaceState(null, "", `${path}${location.search}${location.hash}`);
   }
-  configureVirtual({ places: () => STATIONS.map((d) => d.meta), stationUrl: (id) => placeUrl(id) });
+  configureVirtual({ places: () => STATIONS.map((d) => d.meta), stationUrl: (id) => placeUrl(id), waves: CFG.fields.waves });
   if (PAGES) wirePlaces();
   // A station photo held short on an upright phone opens whole on a tap, and folds on another (places.css).
   document.addEventListener("click", (e) => {
@@ -3541,6 +3541,8 @@ export function mountWaterwayPage(config: StationDataWaterway, parts: PageParts,
   OXYGEN_NOTE = `shading: under ${DO_LEVELS.anoxic} mg/L anoxic, under ${DO_LEVELS.hypoxic} hypoxic (${CFG.oxygenAuthority}), under ${DO_LEVELS.growth} below EPA's growth criterion`;
   fieldPick = (["sst", "chl", "kd490", "currents", "radar", "wind", "waves", "comfort"] as const).find((k) => k === LINK.get("layer") && published(k)) ?? viewDef(VK);
   if (!published("wat")) overlayWat = false;
+  // Without HF radar (and its flood axis, drawn for the Sound) a virtual buoy's current is NECOFS alone.
+  if (!published("radar")) FIGS.vcur = VCURRENT;
   if (!CFG.fields.waves.models.includes(waveModel) || !LINK.get("wm")) waveModel = CFG.fields.waves.models[0];
   configureData({ data: DATA, forecastPage: CFG.forecastPage, forecasts: CFG.forecasts });
   OUTLOOK.pin = CFG.defaults.outlookStation;

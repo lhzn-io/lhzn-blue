@@ -1,15 +1,17 @@
 /** A virtual buoy: any point on a waterway (/long-island-sound/at/41.050,-72.900/), shown as a station page from the
  * models the map already holds, read at that point in the browser: HRRR wind and gusts on its 3 km cell (and GFS
- * past 48 h, from its water cells near the point), NWPS waves on its 1.8 km cell, the NECOFS surface current on its
- * triangle, and the satellite water temperature on its pixel. Nothing is measured there; HRRR's and GFS's typical miss is borrowed from
- * the nearest buoy they are scored at (or the scored buoys together, where none is near), and named as such. */
-import type { CurrentsField, CurrentsMesh, RasterHistory, WindField } from "../fields";
+ * past 48 h, from its water cells near the point), NWPS waves on its 1.8 km cell (NECOFS waves on its nearest mesh node
+ * where the waterway has no NWPS), the NECOFS surface current on its triangle, and the satellite water temperature on
+ * its pixel. Nothing is measured there; HRRR's and GFS's typical miss is borrowed from the nearest buoy they are scored
+ * at (or the scored buoys together, where none is near), and named as such; a waterway without forecast files has no
+ * GFS and no miss. */
+import type { CurrentsField, CurrentsMesh, NecofsWavesDoc, RasterHistory, WindField } from "../fields";
 import type { Line } from "@lhzn-io/timecharts/chart";
 import { DAY, getJson, grid, HOUR } from "@lhzn-io/timecharts/series";
 import { compass } from "@lhzn-io/timecharts/wind-dir";
 import { DATA, FORECAST_PAGE, requestRedraw } from "./data";
 import type { Fig } from "./figures";
-import { FCST, GFS, loadForecast, MS_KT, VER_AS, type FcRun, type GfsGrid, type GfsRun } from "./forecast";
+import { FCST, GFS, loadForecast, MS_KT, pointRuns, VER_AS, type FcRun, type GfsGrid, type GfsRun } from "./forecast";
 import { M } from "./models";
 import type { StationData } from "./station-data";
 import { currentSpeed, tempOfC, tempUnit, waveUnit, WIND_UNITS, windFmt, WU } from "./units";
@@ -25,10 +27,24 @@ type Place = { id: string; name: string; lat: number; lon: number };
 let places: () => Place[] = () => [];
 let stationUrl: (id: string) => string = () => "/";
 
-/** Where the page's stations are, and their pages' addresses (for the nearest-station links). */
-export function configureVirtual(o: { places: () => Place[]; stationUrl: (id: string) => string }): void {
+/** The point's wave model, in words: NWPS on its cells, or NECOFS on its mesh nodes (the waterway's NECOFS waves
+ * file) where the waterway has no NWPS. */
+const WAVE_WORDS = {
+  nwps: { line: "NWS wave model (NWPS)", sub: "NWPS model", short: "NWPS", none: "no NWPS cell", period: "Peak period", reach: 2, empty: "No NWPS water cell within 2 km of this point.", note: "NWS NWPS, raw, 1.8 km cell" },
+  necofs: { line: "NECOFS wave model", sub: "NECOFS model", short: "NECOFS", none: "no NECOFS node", period: "Mean period", reach: 2, empty: "No NECOFS mesh node within 2 km of this point.", note: "NECOFS (NECOFS/UMASSD), raw, nearest mesh node, every 3 h" },
+};
+let waveModel: keyof typeof WAVE_WORDS = "nwps";
+let necofsFile = "";
+const WW = () => WAVE_WORDS[waveModel];
+
+/** Where the page's stations are, and their pages' addresses (for the nearest-station links); the waterway's wave
+ * models and NECOFS waves file. */
+export function configureVirtual(o: { places: () => Place[]; stationUrl: (id: string) => string; waves: { models: ("nwps" | "necofs")[]; necofsFile: string } }): void {
   places = o.places;
   stationUrl = o.stationUrl;
+  waveModel = o.waves.models.includes("nwps") ? "nwps" : "necofs";
+  necofsFile = o.waves.necofsFile;
+  VWAVES.sub = WW().sub;
 }
 
 const km = (a: { lat: number; lon: number }, b: { lat: number; lon: number }) =>
@@ -141,7 +157,7 @@ export function loadVirtualWind(): void {
       r.t2m.push(null);
       r.mslp.push(null);
     }
-    if (FCST) FCST.runs[VIRTUAL_ID] = [...runs.values()].sort((a, b) => b.issue - a.issue);
+    pointRuns()[VIRTUAL_ID] = [...runs.values()].sort((a, b) => b.issue - a.issue);
     VB.wind = { cell: c.i, land: !!w.mesh.land[c.i], shoreKm, cycles: runs.size };
     // The miss: the nearest buoy HRRR is scored at, if near enough; otherwise the scored buoys together (no alias).
     const pl = places();
@@ -195,8 +211,10 @@ function gfsAtPoint(grids: GfsGrid[]): { runs: GfsRun[]; cells: number; km: numb
   return runs.length ? { runs, ...used } : null;
 }
 
-/** NWPS at the point: the nearest water cell within 2 km, every frame (24 h back to 72 h ahead). */
+/** NWPS at the point: the nearest water cell within 2 km, every frame (24 h back to 72 h ahead); or NECOFS, where the
+ * waterway has no NWPS. */
 export function loadVirtualWaves(): void {
+  if (waveModel === "necofs") return loadNecofsWaves();
   once("waves", async () => {
     type NwpsField = Omit<WindField, "encoding" | "frames"> & { encoding: { step: number; tp_step?: number }; frames: (WindField["frames"][number] & { tp?: string })[] };
     const w = await getJson<NwpsField>(`${DATA}/fields/nwps-waves.json`);
@@ -252,6 +270,37 @@ export function loadVirtualCurrent(): void {
       }
     }
     VB.current = { element: e, at, slack };
+  });
+}
+
+/** NECOFS's waves at the point: its nearest mesh node within 2 km with a value (the jobs' wave_grids file: every 3 hours
+ * of the newest run, one byte per node for height, direction of travel and mean period). */
+function loadNecofsWaves(): void {
+  once("waves", async () => {
+    const doc = await getJson<NecofsWavesDoc>(`${DATA}/fields/${necofsFile}`);
+    const m = (Array.isArray(doc.models) ? doc.models : Object.values(doc.models)).find((x) => x.id === "necofs");
+    if (!m || m.grid.type !== "nodes" || !m.frames.length) {
+      VB.waves = null;
+      return;
+    }
+    const e = doc.encoding;
+    const none = e.none ?? 255;
+    const hs0 = atob(m.frames[0].hs);
+    const c = nearest({ centre_lon: m.grid.lon, centre_lat: m.grid.lat, land: m.grid.lon.map((_, i) => (hs0.charCodeAt(i) === none ? 1 : 0)) }, WAVE_WORDS.necofs.reach, true);
+    if (c.i < 0) {
+      VB.waves = null;
+      return;
+    }
+    const byte = (s: string | undefined, step: number | undefined) => {
+      if (!s || !step) return NaN;
+      const x = atob(s).charCodeAt(c.i);
+      return x === none ? NaN : x * step;
+    };
+    const at = m.frames
+      .map((f) => ({ t: Date.parse(f.valid_time) / 1000, hs: byte(f.hs, e.hs_step), tp: byte(f.tp, e.tp_step), to: byte(f.dir, e.dir_step) }))
+      .filter((x) => Number.isFinite(x.t) && Number.isFinite(x.hs))
+      .sort((a, b) => a.t - b.t);
+    VB.waves = at.length ? { cell: c.i, km: c.km, at } : null;
   });
 }
 
@@ -326,7 +375,7 @@ export function virtualReadouts(t: number): string {
   const hs = wv ? linear(wv.at, h, (x) => x.hs) : NaN;
   const tp = wv ? linear(wv.at, h, (x) => x.tp) : NaN;
   const to = wv?.at.find((x) => Math.abs(x.t - h) < HOUR)?.to;
-  out.push(readout(Number.isFinite(hs) ? (hs * waveUnit().factor).toFixed(waveUnit().digits) : "--", waveUnit().label, to != null ? `Waves from ${compass((to + 180) % 360)}` : "Waves", wv === null ? "no NWPS cell" : `NWPS${Number.isFinite(tp) ? `, ${tp.toFixed(1)} s` : ""}`));
+  out.push(readout(Number.isFinite(hs) ? (hs * waveUnit().factor).toFixed(waveUnit().digits) : "--", waveUnit().label, to != null ? `Waves from ${compass((to + 180) % 360)}` : "Waves", wv === null ? WW().none : `${WW().short}${Number.isFinite(tp) ? `, ${tp.toFixed(1)} s` : ""}`));
   const cu = VB.current;
   const cs = currentSpeed();
   const cuU = cu ? linear(cu.at, h, (x) => x.u) : NaN;
@@ -357,7 +406,8 @@ export function virtualIntro(d: StationData): { sid: string; links: string; note
 function gfsSource(g: GfsFrom | null): string {
   if (g && "cells" in g) return `GFS, ${g.cells} water cell${g.cells === 1 ? "" : "s"}, nearest ${fmtKm(g.km)}`;
   if (g && g.km <= GFS_KM) return `GFS at ${g.name}, ${fmtKm(g.km)}`;
-  return GFS?.grids.length ? `no GFS water cell within ${GFS_CELL_KM} km` : `no GFS within ${GFS_KM} km`;
+  if (!GFS) return "none (no GFS file)";
+  return GFS.grids.length ? `no GFS water cell within ${GFS_CELL_KM} km` : `no GFS within ${GFS_KM} km`;
 }
 
 /** The status column on a virtual buoy's page: where each value at this point comes from, and how far away. */
@@ -369,9 +419,9 @@ export function virtualSources(): string {
   return `<section class="outlook vb-sources" aria-label="Where this point's values come from">
     <p class="ol-title">At this point</p>
     ${row("Wind", VB.wind === undefined ? wait : VB.wind ? `HRRR, 3 km ${VB.wind.land ? "land " : ""}cell` : "no HRRR cell")}
-    ${row("Miss", s === undefined ? wait : s && s.km <= SCORED_KM ? `${s.name}, ${fmtKm(s.km)}` : "the 4 scored buoys")}
+    ${row("Miss", s === undefined ? wait : s && s.km <= SCORED_KM ? `${s.name}, ${fmtKm(s.km)}` : FCST?.ver ? "the 4 scored buoys" : "not scored here")}
     ${row("Past 48 h", g === undefined ? wait : gfsSource(g))}
-    ${row("Waves", VB.waves === undefined ? wait : VB.waves ? "NWPS, 1.8 km cell" : "no NWPS cell")}
+    ${row("Waves", VB.waves === undefined ? wait : VB.waves ? (waveModel === "nwps" ? "NWPS, 1.8 km cell" : `NECOFS node, ${fmtKm(VB.waves.km)}`) : WW().none)}
     ${row("Current", VB.current === undefined ? wait : VB.current ? "NECOFS triangle" : "outside NECOFS")}
     ${row("Water", VB.sst === undefined ? wait : VB.sst ? "MUR satellite, 1 km" : "no satellite pixel")}
     <p class="status-key">Click the map to read another point.</p>
@@ -385,6 +435,8 @@ export function virtualMiss(): { label: string; note: string } {
   const g = VB.gfs;
   const gNote =
     g === undefined ? "" : g && "cells" in g ? " &middot; past 48 h: GFS at this point (0.25&deg;)" : g && g.km <= GFS_KM ? ` &middot; past 48 h: GFS at ${g.name}` : ` &middot; ${gfsSource(g)}`;
+  // A waterway without forecast files: HRRR at the point, with no verification to borrow a miss from.
+  if (!FCST?.ver) return { label: "Typical miss", note: "NOAA HRRR, raw, 3 km cell &middot; not scored" };
   return {
     label: near ? `Typical miss at ${s.name}` : "Typical miss, 4 scored buoys",
     note:
@@ -403,7 +455,7 @@ const isVirtual = (d: StationData) => d.kind === "virtual";
 
 export const VWAVES: Fig = {
   title: "Waves, next 72 hours",
-  sub: "NWPS model",
+  sub: "NWPS model", // NECOFS model where the waterway has no NWPS (configureVirtual)
   varies: false,
   in: (k) => k === "wind",
   depthTabs: false,
@@ -418,16 +470,16 @@ export const VWAVES: Fig = {
     const at = VB.waves?.at ?? [];
     const fmt = (v: number) => `${v.toFixed(u.digits)} ${u.label}`;
     const lines: Line[] = [
-      { ys: xs.map((t) => linear(at, t, (x) => x.hs) * u.factor), color: M.palette().line, width: 2, dash: "6 3", label: "NWS wave model (NWPS)", fmt },
-      { ys: xs.map((t) => linear(at, t, (x) => x.tp)), color: M.palette().contrast, label: "Peak period", hidden: true, fmt: (v) => `${v.toFixed(1)} s` },
+      { ys: xs.map((t) => linear(at, t, (x) => x.hs) * u.factor), color: M.palette().line, width: 2, dash: "6 3", label: WW().line, fmt },
+      { ys: xs.map((t) => linear(at, t, (x) => x.tp)), color: M.palette().contrast, label: WW().period, hidden: true, fmt: (v) => `${v.toFixed(1)} s` },
       { ys: xs.map((t) => at.find((x) => x.t === t)?.to ?? NaN), color: M.palette().contrast, label: "From", hidden: true, fmt: (v) => compass((v + 180) % 360) },
     ];
     if (!VB.waves) lines.length = 0; // no cell, or not yet: the empty message, not empty axes
     const glyphs = at.filter((x) => x.t >= x0 && x.t <= x1 && x.hs >= 0.05).map((x) => ({ x: x.t, deg: x.to, color: M.palette().line, title: `toward ${compass(x.to)}` }));
     return {
-      opts: { xs, lines, glyphs, unit: ` ${u.label}`, zero: true, hoverDigits: u.digits, marker: { x: Date.now() / 1000, label: "now" }, empty: VB.waves === null ? "No NWPS water cell within 2 km of this point." : "The wave model is loading." },
-      legend: [["NWS wave model (NWPS)", M.palette().line, 1, "NWPS model"]],
-      note: "NWS NWPS, raw, 1.8 km cell &middot; not scored",
+      opts: { xs, lines, glyphs, unit: ` ${u.label}`, zero: true, hoverDigits: u.digits, marker: { x: Date.now() / 1000, label: "now" }, empty: VB.waves === null ? WW().empty : "The wave model is loading." },
+      legend: [[WW().line, M.palette().line, 1, WW().sub]],
+      note: `${WW().note} &middot; not scored`,
     };
   },
 };

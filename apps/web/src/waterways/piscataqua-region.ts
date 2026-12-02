@@ -50,6 +50,7 @@ export const PISCATAQUA: StationDataWaterway = {
     waves: { models: ["necofs"], necofsFile: "necofs-waves.json" },
   },
   defaults: { embedStation: "GBB", outlookStation: "GBB", tideStation: "SEAV", view: "temp" },
+  virtual: { box: [[-71.02, 42.78], [-70.4, 43.3]] }, // the NECOFS waves file's nodes, inside the HRRR grid file
   groups: {
     buoy: "Buoys, UNH",
     shore: "Tide and water level, NOAA and NERACOOS gauges",

@@ -23,6 +23,14 @@ export let GFS: { runs: Record<string, GfsRun[]>; ver: Verification | null; grid
 let fcstLoading: Promise<void> | null = null;
 export const MS_KT = 1.943844;
 
+/** The runs a point reads from the map's HRRR grid file (a virtual buoy's), under its id: in the forecast's runs, or,
+ * where the waterway publishes no forecast files, in a forecast of its own with no verification. Call after
+ * loadForecast. */
+export function pointRuns(): Record<string, FcRun[]> {
+  FCST ??= { runs: {}, ver: null, generated: Date.now() / 1000 };
+  return FCST.runs;
+}
+
 type ModelPage = {
   generated_at: string;
   grid_encoding?: { step: number };

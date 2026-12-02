@@ -1,13 +1,21 @@
-/* The shelf's 3D page: two panes side by side (one per model), stacked on a narrow screen. */
+/* The shelf's 3D page: across the whole window, as the ocean-models page; two panes side by side (one per model),
+   stacked on a narrow screen, as tall as the window leaves under the controls; the seabed section under them. */
+/* Compound selectors (.mg-x.s3-x): the build may load models-page.css after this file, and these must win. */
+.mg-main.s3-main { max-width: none; }
 .s3-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-top: 14px; }
 .s3-grid figure { margin: 0; min-width: 0; }
 .s3-grid figcaption { margin-bottom: 6px; }
-.s3-grid .l3-pane { height: min(70vh, 640px); }
+.s3-grid .l3-pane { height: clamp(420px, calc(100svh - 320px), 1000px); }
 
 @media (max-width: 900px) {
   .s3-grid { grid-template-columns: minmax(0, 1fr); }
   .s3-grid .l3-pane { height: 62vh; min-height: 360px; }
 }
+
+/* The seabed section (shelf-section.css has the plot's rules). */
+.s3-sec { margin: 22px 0 0; min-width: 0; }
+.s3-sec figcaption { margin-bottom: 6px; }
+.l3-notes { margin-top: 18px; }
 
 /* The Box menu at the end of the time bar; on a phone, its own row under the time. */
 #controls { grid-template-columns: auto minmax(0, 1fr) auto auto; }

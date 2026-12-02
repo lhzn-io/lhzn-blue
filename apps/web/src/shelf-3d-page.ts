@@ -7,6 +7,9 @@
  *
  * Boxes (BOXES, as jobs shelf_pane.BOXES): Veatch Canyon by default; Pioneer with ?box=pioneer or the Box menu.
  *
+ * Under the views, a seabed section across the box (the survey and both models' beds, as the views draw them), its
+ * line drawn in both views.
+ *
  * Data: the tile store's shelf/v1/3d/<box>/ (necofs/ and doppio/: mesh.json, nodes.f32, tri.u16, siglev.f32,
  * window.bin, from the shelf job's shelf_pane module; dem.json and dem.bin, from scripts/build-shelf-relief.py).
  */
@@ -16,6 +19,7 @@ import "./models-page.css";
 import "./lis-3d-page.css";
 import "./shelf-3d-page.css";
 import { setPlayButton, timeTrack } from "@lhzn-io/timecharts/time-axis";
+import { plotExag, sectionSvg, summary, type Section } from "./shelf-section";
 
 const PANE_BASE = "/long-island-sound/currents-3d/pane/";
 const TILES = import.meta.env.DEV ? "/tiles/shelf/v1/" : "https://tiles.lhzn.blue/shelf/v1/";
@@ -34,6 +38,8 @@ interface Pane {
   setUnits(unit: "kt" | "mph" | "ms"): void;
   getState(): PaneState;
   setState(s: PaneState): void;
+  resetView(): void;
+  setTrack(points: [number, number][] | null): void;
   dispose(): void;
 }
 interface PaneOpts {
@@ -51,6 +57,10 @@ interface BoxDef {
   label: string;
   lede: string;
   boxNote: string;
+  origin: [number, number]; // the frame's origin (lon, lat), the box's center (jobs shelf_pane.BOXES)
+  // The opening view (pane.js VIEW): from the west-southwest, so the section's line runs from the shelf on the left to
+  // the slope on the right, as in the plot under the views; cx, cy 0 so both panes open on the box's center, whatever
+  // their grids' extents; the distance scaled with the panes' shape (fitAspect).
   view: Record<string, number>;
 }
 const BOXES: BoxDef[] = [
@@ -59,14 +69,16 @@ const BOXES: BoxDef[] = [
     label: "Veatch Canyon",
     lede: "The New England shelf break at Veatch Canyon, about 54 by 53 km, from the outer shelf at 85 m to the slope at 2,200 m: NECOFS's triangles and DOPPIO's 7 km cells, each on its own grid and its own seabed, over a survey seabed, 2-hourly over the latest forecast.",
     boxNote: "The box: about 54 by 53 km of the New England shelf break around Veatch Canyon, 39.66 to 40.14 N, 69.89 to 69.26 W.",
-    view: { bearing: 165, horiz: 52000, height: 33000, far: 400000, narrow: 1.9 },
+    origin: [-69.575, 39.9],
+    view: { bearing: 250, horiz: 84000, height: 46500, ty: -9500, far: 400000, narrow: 1.9, fitAspect: 1, cx: 0, cy: 0 },
   },
   {
     key: "pioneer",
     label: "Pioneer moorings",
     lede: "The New England shelf break around the OOI Pioneer Array, about 100 by 100 km: NECOFS's triangles and DOPPIO's 7 km cells, each on its own grid and its own seabed, over NOAA's survey seabed, 2-hourly over the latest forecast.",
     boxNote: "The box: about 100 by 100 km of the New England shelf break, 39.7 to 40.6 N, 71.4 to 70.2 W, around the OOI Pioneer Array's moorings (2013 to 2022).",
-    view: { bearing: 165, horiz: 95000, height: 60000, far: 700000, narrow: 1.9 },
+    origin: [-70.8, 40.15],
+    view: { bearing: 250, horiz: 155000, height: 86000, ty: -9500, far: 700000, narrow: 1.9, fitAspect: 1, cx: 0, cy: 0 },
   },
 ];
 const BOX = BOXES.find((b) => b.key === new URLSearchParams(location.search).get("box")) ?? BOXES[0];
@@ -171,20 +183,223 @@ function ready(i: number, r: { t0: number; t1: number }): void {
   setTime(T !== null && T >= t0 && T <= t1 ? T : now);
 }
 
-// The panes move together: a camera move or a panel choice in one is applied to the other. The last state passed
-// on is remembered, so the other pane's own echo of it stops there.
+// The panes move together: a camera move or a panel choice in the pane last touched (a press, wheel, key or touch
+// on it) is applied to the other. Only that pane leads: the other reports its own camera a frame later, from the
+// view it was given, and passing that back would pull the leader to where it was a frame before (a drag that
+// stutters). Reset in the leader (no camera in its state) resets the other too.
 const SYNC_KEYS = ["cells", "bed", "edges", "exag", "lines", "lineColor"];
+let leader = 0;
 let lastSync = "";
 function synced(from: number): void {
+  if (from !== leader) return;
   const s = panes[from]?.getState();
-  if (!s) return;
+  const other = panes[1 - from];
+  if (!s || !other) return;
   const pick: PaneState = {};
   for (const k of SYNC_KEYS) if (s[k] !== undefined) pick[k] = s[k];
   if (s.cam) pick.cam = s.cam;
   const key = JSON.stringify(pick);
   if (key === lastSync) return;
   lastSync = key;
-  panes[1 - from]?.setState(pick);
+  other.setState(pick);
+  if (!s.cam) other.resetView();
+}
+function wireLeader(el: HTMLElement, i: number): void {
+  for (const ev of ["pointerdown", "wheel", "keydown", "touchstart"]) el.addEventListener(ev, () => (leader = i), { capture: true, passive: true });
+}
+
+// ---- The seabed section under the views: a line through the box's center, down the survey's mean slope (a plane
+// fitted to the views' seabed grid), from edge to edge, sampled every SEC_STEP m. Each bed as the views draw it: the
+// survey grid (bilinear), NECOFS's node depths inside each triangle, DOPPIO's one depth per cell; NECOFS's drawn
+// bands at rest from its siglev.f32.
+const SEC_STEP = 100;
+const EARTH_M = 6371000;
+interface Dem {
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
+  nx: number;
+  ny: number;
+  scale: number;
+  nodata: number;
+  sources: string[];
+  z: Int16Array;
+}
+interface Bed {
+  nodes: Float32Array; // east, north, depth (m) per node
+  tri: Uint16Array;
+  sig: Float32Array | null; // per drawn interface and node, surface first
+  n: number;
+}
+const getBuf = async (url: string) => {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
+  return r.arrayBuffer();
+};
+async function loadDem(base: string): Promise<Dem> {
+  const [m, b] = await Promise.all([fetch(`${base}dem.json`).then((r) => r.json()), getBuf(`${base}dem.bin`)]);
+  return { ...m, sources: m.sources ?? [], z: new Int16Array(b) };
+}
+async function loadBed(base: string): Promise<Bed> {
+  const m = await fetch(`${base}mesh.json`).then((r) => r.json());
+  const [nodes, tri, sig] = await Promise.all([getBuf(base + m.files.nodes), getBuf(base + m.files.tri), m.files.siglev ? getBuf(base + m.files.siglev) : null]);
+  return { nodes: new Float32Array(nodes), tri: new Uint16Array(tri), sig: sig ? new Float32Array(sig) : null, n: m.nodes };
+}
+function demAt(d: Dem, e: number, n: number): number {
+  const x = ((e - d.x0) / (d.x1 - d.x0)) * (d.nx - 1), y = ((n - d.y0) / (d.y1 - d.y0)) * (d.ny - 1);
+  if (!(x >= 0 && y >= 0 && x <= d.nx - 1 && y <= d.ny - 1)) return NaN;
+  const i = Math.min(d.nx - 2, Math.floor(x)), j = Math.min(d.ny - 2, Math.floor(y)), tx = x - i, ty = y - j;
+  const at = (a: number, b: number) => (d.z[b * d.nx + a] === d.nodata ? NaN : d.z[b * d.nx + a] * d.scale);
+  return (1 - ty) * ((1 - tx) * at(i, j) + tx * at(i + 1, j)) + ty * ((1 - tx) * at(i, j + 1) + tx * at(i + 1, j + 1));
+}
+/** The triangle holding a point and its weights, or -1 (a scan: the boxes hold a few thousand triangles). */
+function locate(b: Bed, e: number, n: number, w: number[]): number {
+  const P = b.nodes, T = b.tri;
+  for (let k = 0; k < T.length / 3; k++) {
+    const a = 3 * T[3 * k], c = 3 * T[3 * k + 1], d = 3 * T[3 * k + 2];
+    const ax = P[a], ay = P[a + 1];
+    const bx = P[c] - ax, by = P[c + 1] - ay, cx = P[d] - ax, cy = P[d + 1] - ay;
+    const px = e - ax, py = n - ay;
+    if (px < Math.min(0, bx, cx) || px > Math.max(0, bx, cx) || py < Math.min(0, by, cy) || py > Math.max(0, by, cy)) continue;
+    const det = bx * cy - cx * by;
+    if (!det) continue;
+    const w1 = (px * cy - cx * py) / det, w2 = (bx * py - px * by) / det, w0 = 1 - w1 - w2;
+    if (w0 >= -1e-9 && w1 >= -1e-9 && w2 >= -1e-9) {
+      [w[0], w[1], w[2]] = [w0, w1, w2];
+      return k;
+    }
+  }
+  return -1;
+}
+interface Line3 {
+  sec: Section;
+  pts: [number, number][]; // its ends, east and north m
+  bearing: number;
+}
+function buildLine(dem: Dem, nec: Bed, dop: Bed): Line3 {
+  // The survey's mean slope: least squares z = a + b e + c n over the grid's water cells (every second one).
+  let s1 = 0, se = 0, sn = 0, see = 0, snn = 0, sen = 0, sz = 0, sze = 0, szn = 0;
+  for (let j = 0; j < dem.ny; j += 2) for (let i = 0; i < dem.nx; i += 2) {
+    const v = dem.z[j * dem.nx + i];
+    if (v === dem.nodata || v >= 0) continue;
+    const e = dem.x0 + ((dem.x1 - dem.x0) * i) / (dem.nx - 1), n = dem.y0 + ((dem.y1 - dem.y0) * j) / (dem.ny - 1), z = v * dem.scale;
+    s1++; se += e; sn += n; see += e * e; snn += n * n; sen += e * n; sz += z; sze += z * e; szn += z * n;
+  }
+  const Cee = see - (se * se) / s1, Cnn = snn - (sn * sn) / s1, Cen = sen - (se * sn) / s1, Cze = sze - (sz * se) / s1, Czn = szn - (sz * sn) / s1;
+  const det = Cee * Cnn - Cen * Cen;
+  let ux = 0, uy = -1; // north to south where there is no slope
+  if (s1 > 10 && det) {
+    const b = (Cze * Cnn - Czn * Cen) / det, c = (Czn * Cee - Cze * Cen) / det, len = Math.hypot(b, c);
+    if (len > 1e-6) [ux, uy] = [-b / len, -c / len];
+  }
+  // From edge to edge of the grid through its center (0, 0), 1% inside.
+  const lim = (lo: number, hi: number, u: number) => (Math.abs(u) < 1e-9 ? Infinity : Math.min(Math.abs(lo / u), Math.abs(hi / u)));
+  const t = 0.99 * Math.min(lim(dem.x0, dem.x1, ux), lim(dem.y0, dem.y1, uy));
+  const nS = Math.floor((2 * t) / SEC_STEP) + 1;
+  const sec: Section = { km: [], survey: [], necofs: [], doppio: [], sigma: [], bearing: 0, sources: dem.sources, at: [0, 0] };
+  const w = [0, 0, 0];
+  for (let q = 0; q < nS; q++) {
+    const s = -t + q * SEC_STEP, e = ux * s, n = uy * s;
+    sec.km.push((q * SEC_STEP) / 1000);
+    sec.survey.push(demAt(dem, e, n));
+    const k = locate(nec, e, n, w);
+    let h = NaN;
+    let sig: number[] | null = null;
+    if (k >= 0) {
+      const v = [0, 1, 2].map((j) => nec.tri[3 * k + j]);
+      h = v.reduce((a, nd, j) => a + w[j] * nec.nodes[3 * nd + 2], 0);
+      const sg = nec.sig;
+      if (sg) sig = Array.from({ length: sg.length / nec.n }, (_, l) => v.reduce((a, nd, j) => a + w[j] * sg[l * nec.n + nd], 0));
+    }
+    sec.necofs.push(-h);
+    sec.sigma.push(sig);
+    const kd = locate(dop, e, n, w);
+    sec.doppio.push(kd >= 0 ? -[0, 1, 2].reduce((a, j) => a + w[j] * dop.nodes[3 * dop.tri[3 * kd + j] + 2], 0) : NaN);
+  }
+  sec.bearing = ((Math.atan2(ux, uy) * 180) / Math.PI + 360) % 360;
+  return { sec, pts: [[-ux * t, -uy * t], [ux * t, uy * t]], bearing: sec.bearing };
+}
+
+let line: Line3 | null = null;
+let secCompare: "necofs" | "doppio" = "necofs";
+let secLayers = true;
+let secShow = true;
+function drawSection(): void {
+  if (!line) return;
+  const body = $("s3-sec-body");
+  const { sec } = line;
+  const width = Math.max(300, Math.round(body.clientWidth));
+  const height = Math.round(Math.min(420, Math.max(240, width * 0.3)));
+  const exag = plotExag(sec, 0, width, height);
+  const [lon0, lat0] = BOX.origin;
+  const ll = ([e, n]: [number, number]) => {
+    const lat = lat0 + (n / EARTH_M) * (180 / Math.PI), lon = lon0 + (e / (EARTH_M * Math.cos((lat0 * Math.PI) / 180))) * (180 / Math.PI);
+    return `${lat.toFixed(2)}&deg; N, ${Math.abs(lon).toFixed(2)}&deg; W`;
+  };
+  const pick = (k: "necofs" | "doppio", label: string) => `<button type="button" class="tab" data-sec-compare="${k}" aria-pressed="${secCompare === k}">${label}</button>`;
+  const name = secCompare === "necofs" ? "NECOFS" : "DOPPIO";
+  body.innerHTML = `
+    <p class="sh-sec-where">${sec.km[sec.km.length - 1].toFixed(0)} km through the box's center, down the survey seabed's mean slope toward ${Math.round(line.bearing)}&deg;, from ${ll(line.pts[0])} to ${ll(line.pts[1])} (deeper water on the right)${exag > 1 ? `; depth stretched about ${exag}x` : ""}.</p>
+    <div class="sh-sec-tools"><span class="sh-sec-tg" role="group" aria-label="Fill">Fill: ${pick("necofs", "NECOFS")}${pick("doppio", "DOPPIO")}</span>
+      <label><input type="checkbox" data-sec-layers${secLayers ? " checked" : ""}/> NECOFS layers</label>
+      <label><input type="checkbox" data-sec-show${secShow ? " checked" : ""}/> Line in the views</label></div>
+    ${sectionSvg(sec, { compare: secCompare, layers: secLayers, depth: 0, width, height })}
+    <div class="sh-sec-key">
+      <span><i class="sec-sw sec-sw-survey"></i>Survey seabed</span>
+      <span><i class="sec-sw sec-sw-necofs"></i>NECOFS bed</span>
+      <span><i class="sec-sw sec-sw-doppio"></i>DOPPIO bed</span>
+      <span><i class="sec-sw sec-sw-shallow"></i>${name} shallower</span>
+      <span><i class="sec-sw sec-sw-deep"></i>${name} deeper</span>
+    </div>
+    <dl class="sh-sec-stats">
+      <dt>NECOFS minus survey</dt><dd>${summary(sec.necofs, sec.survey, SEC_STEP / 1000)}</dd>
+      <dt>DOPPIO minus survey</dt><dd>${summary(sec.doppio, sec.survey, SEC_STEP / 1000)}</dd>
+    </dl>
+    <p class="sh-sec-note">Each bed as the views above draw it. Depths positive down. NECOFS (NECOFS/UMASSD): its depth at the
+      mesh's nodes, interpolated in each triangle${secLayers ? "; gray lines, the bands the views draw (every fourth of its 45 sigma layers) at rest" : ""}.
+      DOPPIO (Rutgers): one depth per 7 km cell. Survey: ${sec.sources.join("; ")}, on the views' 150 m grid. In the views,
+      the line follows the survey seabed, with the same line on the surface. Model depths are relative to each model's
+      mean sea level, the survey's to its own datum. Not for navigation.</p>`;
+}
+function wireSection(): void {
+  const body = $("s3-sec-body");
+  body.addEventListener("click", (e) => {
+    const c = (e.target as HTMLElement).closest<HTMLElement>("[data-sec-compare]");
+    if (!c) return;
+    secCompare = c.dataset.secCompare as "necofs" | "doppio";
+    drawSection();
+  });
+  body.addEventListener("change", (e) => {
+    const t = e.target as HTMLInputElement;
+    if (t.matches("[data-sec-layers]")) secLayers = t.checked;
+    else if (t.matches("[data-sec-show]")) {
+      secShow = t.checked;
+      for (const p of panes) p.setTrack(secShow && line ? line.pts : null);
+    } else return;
+    drawSection();
+  });
+  let w = 0;
+  new ResizeObserver(() => {
+    const now = Math.round(body.clientWidth);
+    if (now !== w) {
+      w = now;
+      requestAnimationFrame(drawSection);
+    }
+  }).observe(body);
+}
+async function section(): Promise<void> {
+  wireSection();
+  try {
+    const base = `${TILES}3d/${BOX.key}/`;
+    const [dem, nec, dop] = await Promise.all([loadDem(base), loadBed(`${base}necofs/`), loadBed(`${base}doppio/`)]);
+    line = buildLine(dem, nec, dop);
+    for (const p of panes) p.setTrack(secShow ? line.pts : null);
+    drawSection();
+  } catch (e) {
+    console.warn("section:", e);
+    $("s3-sec-body").innerHTML = `<p class="sh-sec-where">The section could not load.</p>`;
+  }
 }
 
 function wireTheme(redraw: () => void): void {
@@ -244,6 +459,7 @@ async function main(): Promise<void> {
     return failed("The 3D view could not load.");
   }
   MODELS.forEach((m, i) => {
+    wireLeader($(`pane-${m.key}`), i);
     const pane = mod.mountPane($(`pane-${m.key}`), {
       dataBase: `${TILES}3d/${BOX.key}/${m.key}/`,
       demBase: `${TILES}3d/${BOX.key}/`,
@@ -257,10 +473,12 @@ async function main(): Promise<void> {
     pane.setUnits("kt");
     panes.push(pane);
   });
+  void section();
   if (import.meta.env.DEV) {
     const w = window as unknown as Record<string, unknown>;
     w.__s3Panes = panes;
     w.__s3Time = () => ({ T, T0, N });
+    w.__s3Line = () => line;
   }
 }
 

@@ -14,8 +14,10 @@
  * - The fill between a model's bed and the survey: blue where the model's bed is shallower, orange where deeper.
  * - Under the plot, per model: the median and 5 to 95% of model depth minus survey depth over the samples in water.
  *
- * Everything loads the first time a section opens and is kept for the next one.
+ * Everything loads the first time a section opens and is kept for the next one. The 3D page draws its own section
+ * from its box's files with sectionSvg and summary.
  */
+import "./shelf-section.css";
 
 export interface SecCells {
   m: number;
@@ -42,8 +44,8 @@ const BOXES = [
   { key: "pioneer", bbox: [-71.4, 39.7, -70.2, 40.6] },
 ]; // as jobs shelf_pane.BOXES
 const NODATA = -32768;
-const W = 640;
-const H = 300;
+const W0 = 640; // the dialog's plot, px
+const H0 = 300;
 const PAD = { l: 50, r: 12, t: 22, b: 34 };
 
 interface Grid {
@@ -222,7 +224,7 @@ function sigmaAt(g: Geometry, h: number): number[] | null {
   return g.levels[k].map((x, i) => g.levels[k - 1][i] + (x - g.levels[k - 1][i]) * t);
 }
 
-interface Section {
+export interface Section {
   km: number[];
   survey: number[]; // elevation, m, positive up
   necofs: number[]; // model bed elevation (-h)
@@ -293,11 +295,11 @@ function quantile(a: number[], q: number): number {
 const signed = (v: number) => `${v > 0 ? "+" : v < 0 ? "-" : ""}${Math.abs(Math.round(v))}`;
 
 /** Model depth minus survey depth over the samples where both are in water. */
-function summary(model: number[], survey: number[]): string {
+export function summary(model: number[], survey: number[], stepKm = STEP_M / 1000): string {
   const d: number[] = [];
   for (let i = 0; i < model.length; i++) if (Number.isFinite(model[i]) && Number.isFinite(survey[i]) && survey[i] < 0) d.push(survey[i] - model[i]);
   if (d.length < 5) return "no overlap with the survey along this line";
-  return `median ${signed(quantile(d, 0.5))} m, 5 to 95%: ${signed(quantile(d, 0.05))} to ${signed(quantile(d, 0.95))} m (${Math.round((d.length * STEP_M) / 1000)} km)`;
+  return `median ${signed(quantile(d, 0.5))} m, 5 to 95%: ${signed(quantile(d, 0.05))} to ${signed(quantile(d, 0.95))} m (${Math.round(d.length * stepKm)} km)`;
 }
 
 function niceStep(span: number, target: number): number {
@@ -306,14 +308,33 @@ function niceStep(span: number, target: number): number {
   return [1, 2, 2.5, 5, 10].map((m) => m * p).find((s) => s >= raw) ?? 10 * p;
 }
 
+export interface PlotOpts {
+  compare: "necofs" | "doppio";
+  layers: boolean;
+  depth: number; // the dashed line's depth (m); 0 for none
+  width?: number; // the viewBox, px; the dialog's 640 by 300 by default
+  height?: number;
+}
+
+/** The vertical exaggeration of a plot of the section at a size (1 when it cannot tell). */
+export function plotExag(sec: Section, depth: number, width = W0, height = H0): number {
+  const zr = sec.survey.filter(Number.isFinite);
+  const len = sec.km[sec.km.length - 1] * 1000;
+  if (!zr.length || !len) return 1;
+  return Math.round((len / ((Math.max(10, ...zr) - Math.min(...zr, -depth)) * 1.1)) * ((height - PAD.t - PAD.b) / (width - PAD.l - PAD.r)));
+}
+
 /** The plot: depth against km, the survey's ground, a model's difference fill, both models' beds, NECOFS's levels. */
-function svg(sec: Section, compare: "necofs" | "doppio", layers: boolean, depth: number): string {
+export function sectionSvg(sec: Section, o: PlotOpts): string {
+  const { compare, layers, depth } = o;
+  const W = o.width ?? W0, H = o.height ?? H0;
+  const len = sec.km[sec.km.length - 1];
   const all = [...sec.survey, ...sec.necofs, ...sec.doppio].filter(Number.isFinite);
   if (!all.length) return `<p class="sh-sec-none">No seabed data along this line.</p>`;
   const zTop = Math.min(Math.max(10, ...all.map((z) => Math.min(z, 60))) + 10, 80);
   const zBot = Math.min(...all, -depth) * 1.06 - 5;
   const pw = W - PAD.l - PAD.r, ph = H - PAD.t - PAD.b;
-  const X = (km: number) => PAD.l + (km / LINE_KM) * pw;
+  const X = (km: number) => PAD.l + (km / len) * pw;
   const Y = (z: number) => PAD.t + ((zTop - z) / (zTop - zBot)) * ph;
   const f = (v: number) => v.toFixed(1);
   const path = (zs: number[]) => {
@@ -356,10 +377,11 @@ function svg(sec: Section, compare: "necofs" | "doppio", layers: boolean, depth:
   for (let z = Math.ceil(zBot / zs) * zs; z <= zTop; z += zs) {
     ticks += `<line class="sec-grid" x1="${PAD.l}" x2="${W - PAD.r}" y1="${f(Y(z))}" y2="${f(Y(z))}"/><text class="sec-tick" x="${PAD.l - 5}" y="${f(Y(z) + 3.5)}" text-anchor="end">${z === 0 ? 0 : -z}</text>`;
   }
-  for (let km = 0; km <= LINE_KM; km += 10) ticks += `<text class="sec-tick" x="${f(X(km))}" y="${H - PAD.b + 14}" text-anchor="middle">${km}</text>`;
+  const ks = niceStep(len, Math.max(3, Math.min(12, pw / 70)));
+  for (let km = 0; km <= len + 1e-9; km += ks) ticks += `<text class="sec-tick" x="${f(X(km))}" y="${H - PAD.b + 14}" text-anchor="middle">${+km.toFixed(1)}</text>`;
   const sea = `<line class="sec-sea" x1="${PAD.l}" x2="${W - PAD.r}" y1="${f(Y(0))}" y2="${f(Y(0))}"/>`;
   const chosen = depth > 0 && -depth > zBot ? `<line class="sec-depth" x1="${PAD.l}" x2="${W - PAD.r}" y1="${f(Y(-depth))}" y2="${f(Y(-depth))}"/><text class="sec-tick" x="${W - PAD.r - 2}" y="${f(Y(-depth) - 4)}" text-anchor="end">${depth} m, the maps' depth</text>` : "";
-  return `<svg class="sh-sec-plot" viewBox="0 0 ${W} ${H}" role="img" aria-label="Seabed along the line: the survey and both models' beds">
+  return `<svg class="sh-sec-plot" viewBox="0 0 ${W} ${H}"${o.width ? ` width="${W}" height="${H}"` : ""} role="img" aria-label="Seabed along the line: the survey and both models' beds">
     ${ticks}${sea}
     <path class="sec-ground" d="${ground}"/>
     <path class="sec-shallow" d="${shallow}"/><path class="sec-deep" d="${deep}"/>
@@ -384,14 +406,13 @@ function render(): void {
   if (!shown) return;
   const { sec, ctx } = shown;
   const body = document.getElementById("sh-sec-body")!;
-  const zr = sec.survey.filter(Number.isFinite);
-  const exag = zr.length ? Math.round((LINE_KM * 1000) / ((Math.max(10, ...zr) - Math.min(...zr, -ctx.depth)) * 1.1) * ((H - PAD.t - PAD.b) / (W - PAD.l - PAD.r))) : 0;
+  const exag = plotExag(sec, ctx.depth);
   const pick = (k: "necofs" | "doppio", label: string) => `<button type="button" class="tab" data-sec-compare="${k}" aria-pressed="${compare === k}">${label}</button>`;
   body.innerHTML = `
     <p class="sh-sec-where">${LINE_KM} km across the depth contours through ${fmtLat(sec.at[1])}, ${fmtLon(sec.at[0])}, toward ${Math.round(sec.bearing)}&deg; (deeper water on the right)${exag > 1 ? `; depth stretched about ${exag}x` : ""}.</p>
     <div class="sh-sec-tools"><span class="sh-sec-tg" role="group" aria-label="Fill">Fill: ${pick("necofs", "NECOFS")}${pick("doppio", "DOPPIO")}</span>
       <label><input type="checkbox" data-sec-layers${layers ? " checked" : ""}/> NECOFS layers</label></div>
-    ${svg(sec, compare, layers, ctx.depth)}
+    ${sectionSvg(sec, { compare, layers, depth: ctx.depth })}
     <div class="sh-sec-key">
       <span><i class="sec-sw sec-sw-survey"></i>Survey seabed</span>
       <span><i class="sec-sw sec-sw-necofs"></i>NECOFS bed</span>

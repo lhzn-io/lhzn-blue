@@ -15,6 +15,9 @@
 // Other places (the Northeast Shelf's boxes) pass `place.model`, `mast: false`, `curtains: {}`, `demDepth`, `bedRange`,
 // `bedDiff` and their own notes: see mountPane. Without them the pane is the Sound's, as before. `volume` adds Model cells
 // "Volume" (translucent prisms, the default there); data with w.bin and siglay.f32 add Streamlines traced in 3D.
+// `view` may name the opening view's center (cx, cy: east and north meters), look-at height (ty, scene units) and
+// fitAspect (see resetView), so two panes on different grids open on the same view; resetView() returns to it, and setTrack([[east, north], ...])
+// draws a line over the survey seabed and on the surface (a section's line; null removes it).
 //
 // Frame: east and north metres from the Groton meter (41.39180 N, 72.09230 W); scene x = east,
 // scene -z = north, scene y = elevation in metres times the vertical exaggeration.
@@ -845,7 +848,7 @@ export function mountPane(el, opts = {}) {
         if (HAS.dem) buildDem();
         buildNecofsBed();
         buildCurtainCrossings();
-        if (HAS.tracks) buildTracks();
+        if (HAS.tracks) buildSecLines();
         buildBuoy();
         applyThemeScene();
         resize();
@@ -854,15 +857,58 @@ export function mountPane(el, opts = {}) {
         resetView();
         nav.saveHome(); // the gamepad's A button returns here
         if (pendingCam) { applyCam(pendingCam); pendingCam = null; }
+        buildSecLine();
+    }
+
+    // ---- section line (setTrack): a line over the survey seabed, lifted TRACK_LIFT m, with the same line on the
+    // surface and a post at each end, drawn over the cells. Colored as the section plot's survey line.
+    let secLine = null;
+    const TRACK_LIFT = 4;
+    function demAt(e, n) {
+        const m = dem.meta;
+        const x = ((e - m.x0) / (m.x1 - m.x0)) * (m.nx - 1), y = ((n - m.y0) / (m.y1 - m.y0)) * (m.ny - 1);
+        if (!(x >= 0 && y >= 0 && x <= m.nx - 1 && y <= m.ny - 1)) return NaN;
+        const i = Math.min(m.nx - 2, Math.floor(x)), j = Math.min(m.ny - 2, Math.floor(y)), tx = x - i, ty = y - j;
+        const at = (a, c) => (dem.z[c * m.nx + a] === -32768 ? NaN : dem.zs[c * m.nx + a]);
+        return (1 - ty) * ((1 - tx) * at(i, j) + tx * at(i + 1, j)) + ty * ((1 - tx) * at(i, j + 1) + tx * at(i + 1, j + 1));
+    }
+    function buildSecLine() {
+        if (objs.secLine) { world.remove(objs.secLine); objs.secLine.geometry.dispose(); objs.secLine.material.dispose(); objs.secLine = null; }
+        if (!secLine || !world || !dem || secLine.length < 2) { needsRender = true; return; }
+        // Densified to about 150 m, the DEM's spacing, so the bed line follows the relief.
+        const pts = [];
+        for (let k = 0; k + 1 < secLine.length; k++) {
+            const [e0, n0] = secLine[k], [e1, n1] = secLine[k + 1];
+            const steps = Math.max(1, Math.ceil(Math.hypot(e1 - e0, n1 - n0) / 150));
+            for (let q = 0; q <= steps; q++) if (q < steps || k + 2 === secLine.length) pts.push([e0 + ((e1 - e0) * q) / steps, n0 + ((n1 - n0) * q) / steps]);
+        }
+        const seg = [];
+        const bed = pts.map(([e, n]) => [e, demAt(e, n) + TRACK_LIFT, n]);
+        for (let k = 0; k + 1 < bed.length; k++) if (Number.isFinite(bed[k][1]) && Number.isFinite(bed[k + 1][1])) seg.push(bed[k], bed[k + 1]);
+        const [a, z] = [pts[0], pts[pts.length - 1]];
+        seg.push([a[0], TRACK_LIFT, a[1]], [z[0], TRACK_LIFT, z[1]]);
+        for (const q of [bed[0], bed[bed.length - 1]]) if (Number.isFinite(q[1])) seg.push([q[0], q[1], q[2]], [q[0], TRACK_LIFT, q[2]]);
+        const pos = new Float32Array(seg.length * 3);
+        seg.forEach(([e, y, n], i) => { pos[3 * i] = e; pos[3 * i + 1] = y; pos[3 * i + 2] = -n; });
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+        objs.secLine = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: state.light ? 0x1c2a48 : 0xf4f1e8, depthTest: false, transparent: true, opacity: 0.9 }));
+        objs.secLine.renderOrder = 10;
+        world.add(objs.secLine);
+        needsRender = true;
     }
 
     function resetView() {
         if (!camera) return;
         // From the place's bearing (from the box's middle) and height: for the eastern Sound, from the west-north-west
         // across the Race's line, so its curtain faces the camera; for the whole Sound, steeply from the south-south-east.
-        const b = mesh.box, cx = (b.x0 + b.x1) / 2, cn = (b.y0 + b.y1) / 2, d = narrow() ? VIEW.narrow : 1.0;
+        // The distance: the place's, times VIEW.narrow on a narrow pane; or, with VIEW.fitAspect (the pane's width over
+        // height at which the place's distance fits), farther on a narrower pane, up to VIEW.narrow times.
+        const b = mesh.box;
+        const d = VIEW.fitAspect ? Math.min(VIEW.narrow, Math.max(1, VIEW.fitAspect / (camera.aspect || 1))) : narrow() ? VIEW.narrow : 1.0;
+        const cx = VIEW.cx ?? (b.x0 + b.x1) / 2, cn = VIEW.cy ?? (b.y0 + b.y1) / 2, ty = VIEW.ty ?? -200;
         const az = (VIEW.bearing * Math.PI) / 180, horiz = VIEW.horiz * d;
-        nav.setLookAt([cx + Math.sin(az) * horiz, VIEW.height * d, -(cn + Math.cos(az) * horiz)], [cx, -200, -cn]);
+        nav.setLookAt([cx + Math.sin(az) * horiz, (VIEW.ty ?? 0) + VIEW.height * d, -(cn + Math.cos(az) * horiz)], [cx, ty, -cn]);
         needsRender = true;
     }
 
@@ -1581,7 +1627,7 @@ export function mountPane(el, opts = {}) {
         gl_FragColor = vCol;
         #include <colorspace_fragment>
       }`;
-    function buildTracks() {
+    function buildSecLines() {
         const m = trk.meta, P = m.particles, R = m.records, d = trk.data, step = m.record_step_s;
         trk.segSpeed = new Float32Array(P * R).fill(NaN);
         let ns = 0;
@@ -1903,6 +1949,7 @@ export function mountPane(el, opts = {}) {
         objs.hemi.intensity = state.light ? 1.9 : 1.4;
         objs.sun.intensity = state.light ? 1.3 : 1.6;
         if (HAS.dem) demColours();
+        if (objs.secLine) objs.secLine.material.color.set(state.light ? 0x1c2a48 : 0xf4f1e8);
         nbedColours();
         objs.nbedEdges.material.color.setRGB(...th.edge);
         objs.nbedEdges.material.opacity = th.edgeAlpha;
@@ -2006,6 +2053,18 @@ export function mountPane(el, opts = {}) {
                 if (camera) applyCam(s.cam);
                 else pendingCam = s.cam.slice();
             }
+        },
+        /** The opening view (the Home key's); the camera is then left out of getState until moved again. */
+        resetView() {
+            if (state.disposed || !camera) return;
+            resetView();
+            camMoved = false;
+        },
+        /** A line to draw over the survey seabed: [[east, north], ...] in meters, or null. */
+        setTrack(points) {
+            if (state.disposed) return;
+            secLine = Array.isArray(points) ? points.map((q) => [Number(q[0]), Number(q[1])]).filter((q) => q.every(Number.isFinite)) : null;
+            if (world) buildSecLine();
         },
         timeRange() {
             return mesh ? { t0: mesh.times[0], t1: mesh.times[mesh.times.length - 1] } : null;

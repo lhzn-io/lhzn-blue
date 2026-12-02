@@ -167,7 +167,7 @@ function currentTheme(): Theme {
 }
 
 
-let VK: VarKey = "wind"; // a first visit opens on Wind & waves (the comfort map); a link or a remembered view wins
+let VK: VarKey = "wind"; // a first visit opens on Wind & waves (the waves map); a link or a remembered view wins
 /** What a link asked for: ?view=oxygen&layer=sst&t=-30d#WLIS-col (see linkUrl). */
 const LINK = new URLSearchParams(location.search);
 let VIEW_ASKED = !!LINK.get("view"); // a link or a remembered view; otherwise the waterway's own first view
@@ -1179,7 +1179,7 @@ function meterPlace(): { lon: number; lat: number; zoom: number } | null {
 const METER_HOURS_BACK = 14 * 24;
 // The Waves view reaches back as far as the Wind view: the models' past days (the tile store's day files) stand in for
 // the buoys' often missing wave readings.
-const hoursBack = () => (VK === "wind" || VK === "waves" ? WS_BACK / HOUR : meterPlace() || VK === "tides" ? METER_HOURS_BACK : 24);
+const hoursBack = () => (VK === "wind" || VK === "waves" || VK === "comfort" ? WS_BACK / HOUR : meterPlace() || VK === "tides" ? METER_HOURS_BACK : 24);
 
 /** The Tides view's diagram is the Sound's gauges; a current meter's page shows the map in its place. */
 function syncDiagram(): void {
@@ -1297,7 +1297,7 @@ function turbTable(): string {
  * far the costliest part to draw; its height is held from the column as drawn). */
 function statusHtml(all: StationData[], survey = false): string {
   if (VIRTUAL) return virtualSources(); // a virtual buoy has no row in the tables: where its values come from instead
-  if (MAP_VIEWS.includes(VK)) return ""; // the Currents and Waves views are the map alone
+  if (MAP_VIEWS.includes(VK)) return ""; // the Currents, Waves and Comfort views are the map alone
   const stations = all.filter(onStation);
   if (VK === "turbidity") return turbTable() + PARTS.shoreTable() + outlookHtml(STATIONS);
   if (VK === "rivers") return riverTable(riverSecs()[0]) + outlookHtml(STATIONS);
@@ -1916,7 +1916,7 @@ const FIELD_CHOICES: { kind: FieldKind | "none"; label: string }[] = [
   { kind: "currents", label: "Surface currents (model)" },
   { kind: "radar", label: "Surface currents (HF radar, measured)" },
   { kind: "wind", label: "Wind (HRRR)" },
-  { kind: "waves", label: "Waves (NWS model)" },
+  { kind: "waves", label: "Waves (model)" },
 ];
 /** Whether the waterway publishes a layer ("none" always), and a view's default layer: its own where published, else
  * the first it offers that is. */
@@ -1924,16 +1924,17 @@ const published = (k: FieldKind | "none"): boolean => k === "none" || CFG.fields
 const viewDef = (k: VarKey): FieldKind | "none" =>
   published(VIEW_LAYERS[k].def) ? VIEW_LAYERS[k].def : VIEW_LAYERS[k].offer.find(published) ?? "none";
 /** The views that are the map alone: no status column or station list. */
-const MAP_VIEWS: VarKey[] = ["currents", "waves"];
+const MAP_VIEWS: VarKey[] = ["currents", "waves", "comfort"];
 /** The map layers each view offers, and the one it opens with; the others sit under "More layers". */
 const VIEW_LAYERS: Record<VarKey, { offer: FieldKind[]; def: FieldKind | "none"; overlay?: boolean }> = {
   temp: { offer: ["sst"], def: "sst" },
   salinity: { offer: ["chl"], def: "none" },
   oxygen: { offer: ["chl"], def: "chl" },
   turbidity: { offer: ["kd490", "chl"], def: "kd490" },
-  wind: { offer: ["comfort", "wind", "waves", "currents", "radar"], def: "comfort", overlay: true }, // the wind-against-tide overlay
+  wind: { offer: ["waves", "wind", "currents", "radar"], def: "waves", overlay: true }, // wave crests under wind lines; the wind-against-tide overlay
   currents: { offer: ["currents", "radar"], def: "currents", overlay: true }, // the map is the view; wind against tide on offer
   waves: { offer: ["waves", "wind", "currents"], def: "waves", overlay: true }, // the map is the view, as Currents
+  comfort: { offer: ["comfort"], def: "comfort", overlay: true }, // the map is the view, with both overlays on offer
   tides: { offer: [], def: "none" },
   rivers: { offer: [], def: "none" },
 };
@@ -1959,7 +1960,7 @@ let flowLink: [string, string][] = [
   ...(LINK.get("raw") === "1" ? [["raw", "1"]] : []),
   ...(LINK.get("cells") === "1" ? [["cells", "1"]] : []),
 ] as [string, string][];
-/** The waves layer's model: NWPS, or NECOFS on its mesh nodes ("wm=necofs"). */
+/** The waves layer's model: NWPS, or NECOFS on its mesh nodes; the waterway's first unless a link names one ("wm"). */
 let waveModel: "nwps" | "necofs" = LINK.get("wm") === "necofs" ? "necofs" : "nwps";
 document.addEventListener("lhzn-flow", (e) => {
   flowLink = (e as CustomEvent<[string, string][]>).detail;
@@ -1974,7 +1975,7 @@ function linkUrl(plot?: string): string {
   const ovs = VIEW_LAYERS[VK].overlay ? [overlayWat && "wat", overlayHaz && "dz"].filter(Boolean) : [];
   if (ovs.length && !EMBED) p.set("ov", ovs.join(","));
   if ((fieldPick === "currents" || fieldPick === "radar" || fieldPick === "waves" || fieldPick === "wind") && !EMBED) for (const [k, v] of flowLink) p.set(k, v);
-  if (fieldPick === "waves" && waveModel === "necofs" && CFG.fields.waves.models.length > 1 && !EMBED) p.set("wm", "necofs");
+  if (fieldPick === "waves" && waveModel !== CFG.fields.waves.models[0] && !EMBED) p.set("wm", waveModel);
   const tl = timelineModule?.position();
   if (tl && tl.offset !== 0) p.set("t", tl.scale === "days" ? `${Math.round(tl.offset / 24)}d` : `${tl.offset > 0 ? "+" : ""}${tl.offset}h`);
   if (PLOT_PAGE && PLOT_DEPTH) p.set("depth", PLOT_DEPTH.toLowerCase()); // a plot page's depth tab
@@ -3527,6 +3528,8 @@ export function mountWaterwayPage(config: StationDataWaterway, parts: PageParts,
   if (gauge) VK = "rivers";
   else if (PLOT) VK = (PLOT.views.includes(linked) ? linked : PLOT.views[0]) as VarKey;
   else if (EMBED) VK = EMBED === "next48" ? "wind" : "temp";
+  // The Waves view's map is now Wind & waves' default: its links and a remembered Waves view open Wind & waves.
+  if (VK === "waves" && !CFG.views.includes("waves") && CFG.views.includes("wind")) VK = "wind";
   // The waterway's views only: a link or a remembered view outside them opens the first, and the other buttons hide.
   if (!CFG.views.includes(VK)) VK = CFG.views[0];
   showViews(null);
@@ -3538,7 +3541,7 @@ export function mountWaterwayPage(config: StationDataWaterway, parts: PageParts,
   OXYGEN_NOTE = `shading: under ${DO_LEVELS.anoxic} mg/L anoxic, under ${DO_LEVELS.hypoxic} hypoxic (${CFG.oxygenAuthority}), under ${DO_LEVELS.growth} below EPA's growth criterion`;
   fieldPick = (["sst", "chl", "kd490", "currents", "radar", "wind", "waves", "comfort"] as const).find((k) => k === LINK.get("layer") && published(k)) ?? viewDef(VK);
   if (!published("wat")) overlayWat = false;
-  if (CFG.fields.waves.models.length === 1) waveModel = CFG.fields.waves.models[0];
+  if (!CFG.fields.waves.models.includes(waveModel) || !LINK.get("wm")) waveModel = CFG.fields.waves.models[0];
   configureData({ data: DATA, forecastPage: CFG.forecastPage, forecasts: CFG.forecasts });
   OUTLOOK.pin = CFG.defaults.outlookStation;
   PARTS.diagram?.configure({ stations: () => STATIONS, redrawTable: () => statusGrid(STATIONS) });

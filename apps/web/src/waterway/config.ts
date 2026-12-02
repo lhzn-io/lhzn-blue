@@ -33,7 +33,8 @@ export interface StationDataWaterway {
    * them opens the first. */
   views: VarKey[];
   /** Its map: the layers it publishes (under <data>/fields/; "wat" is the wind-against-tide overlay), and its waves
-   * model or models (with both, the key has an NWPS | NECOFS switch and NWPS leads) with the NECOFS waves file. */
+   * model or models (with both, the key has an NECOFS | NWPS switch and the first listed leads) with the NECOFS
+   * waves file. */
   fields: { layers: FieldKind[]; waves: { models: ("nwps" | "necofs")[]; necofsFile: string } };
   /** The stations a page opens on: an embed's, the outlook's, and the tide gauge the tides view falls back to; and the
    * view a first visit opens on (Wind and waves where none is named). */

@@ -857,7 +857,7 @@ function waveSwitch(): string {
   const nec = data.wind?.model === "necofs";
   const mpick = (k: "nwps" | "necofs", label: string, title: string) => `<button type="button" data-wmodel="${k}" aria-pressed="${nec === (k === "necofs")}" title="${title}">${label}</button>`;
   const model = controls?.setWaveModel
-    ? `<span class="field-range" role="group" aria-label="Wave model">${mpick("nwps", "NWPS", "NWS NWPS (SWAN): 1.8 km cells")}${mpick("necofs", "NECOFS", "NECOFS/UMASSD: mesh nodes 0.2 to 1.5 km apart, each over its dual cell")}</span>` : "";
+    ? `<span class="field-range" role="group" aria-label="Wave model">${mpick("necofs", "NECOFS", "NECOFS/UMASSD: mesh nodes 0.2 to 1.5 km apart, each over its dual cell")}${mpick("nwps", "NWPS", "NWS NWPS (SWAN): 1.8 km cells")}</span>` : "";
   return `${model}<span class="field-range" role="group" aria-label="Shading">${pick("height", "height", "Shade the cells by significant wave height")}${pick("period", "period", nec ? "Shade the cells by mean wave period (T0m1)" : "Shade the cells by peak wave period")}</span>${wind}${flowMode === "lines" ? GLYPH_KEY : ""}`;
 }
 

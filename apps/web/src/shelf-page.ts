@@ -587,6 +587,18 @@ function styleFlow(p: Panel): void {
   p.flow?.setStyle(light ? "#1c2a48" : "#f4f1e8", light ? "#fbf8f1" : "#10182a");
 }
 
+/** The streamlines' marks move by default ("anim=0" in the link stops them), unless the reader asks for reduced motion;
+ * as fields.ts on the Sound's and the Piscataqua Region's maps. */
+let animate = ((): boolean => {
+  const a = new URLSearchParams(location.search).get("anim");
+  if (a === "0" || a === "1") return a === "1";
+  try {
+    return !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  } catch {
+    return true;
+  }
+})();
+
 /** The panel's streamlines at the current frame: a new mesh when the blobs drawn change, else only the vectors. */
 function drawFlow(p: Panel): void {
   if (p.map?.getLayer("arrows"))
@@ -605,6 +617,7 @@ function drawFlow(p: Panel): void {
     p.flowOf = blobs;
     p.flow = new Streamlets(p.map!, p.flowMesh.mesh); // cm/s, as the blobs hold them
     styleFlow(p);
+    p.flow.setAnimate(animate);
   }
   const j = stepOf(p);
   if (j < 0) return p.flow.setField(null, null);
@@ -832,6 +845,7 @@ function writeUrl(): void {
   if (!asDefault) q.set("layers", LAYERS.filter((l) => shown.has(l)).join(","));
   if (depth) q.set("depth", String(depth));
   if (field !== "currents") q.set("field", field);
+  if (!animate) q.set("anim", "0");
   const s = q.toString().replace(/%2C/g, ",");
   const url = `${location.pathname}${s ? `?${s}` : ""}${location.hash}`;
   if (url !== location.pathname + location.search + location.hash) history.replaceState(null, "", url);
@@ -1059,9 +1073,18 @@ function wireDepth(): void {
 }
 
 function wireLayers(): void {
-  const boxes = [...document.querySelectorAll<HTMLInputElement>("#layers input[type=checkbox]")];
+  const boxes = [...document.querySelectorAll<HTMLInputElement>("#layers input[type=checkbox][value]")];
+  const anim = $("anim") as HTMLInputElement;
+  anim.checked = animate;
+  anim.addEventListener("change", () => {
+    animate = anim.checked;
+    for (const p of panels) p.flow?.setAnimate(animate);
+    writeUrl();
+  });
   const show = () => {
     for (const b of boxes) b.checked = shown.has(b.value as Layer);
+    anim.disabled = !shown.has("lines");
+    anim.parentElement!.classList.toggle("sh-off", !shown.has("lines"));
     $("key").classList.toggle("sh-off", !shown.has("color")); // the key, faint while the colors are off
   };
   show();

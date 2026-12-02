@@ -145,3 +145,6 @@
   .sh-sec-stats { grid-template-columns: 1fr; gap: 0 0; }
   .sh-sec-stats dd { margin-bottom: 6px; }
 }
+
+/* Animate, faint while the streamlines are off. */
+.sh-layers label.sh-off { opacity: 0.45; cursor: default; }

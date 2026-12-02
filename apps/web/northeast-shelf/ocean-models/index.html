@@ -97,6 +97,7 @@
           <legend>Show</legend>
           <label><input type="checkbox" value="color" checked /> Color</label>
           <label><input type="checkbox" value="lines" checked /> Streamlines</label>
+          <label title="Move the marks along the streamlines at the flow's own speed"><input type="checkbox" id="anim" checked /> Animate</label>
           <label><input type="checkbox" value="arrows" /> Arrows</label>
           <label><input type="checkbox" value="grid" checked /> Grid</label>
           <label><input type="checkbox" value="depth" checked /> Depth lines</label>
@@ -145,7 +146,8 @@
             Direction: <a href="/references/#ware2014improving">streamlines</a>, evenly spaced on screen
             (<a href="/references/#jobard1997evenly">Jobard and Lefer 1997</a>) and traced through each model's own cells,
             with marks spaced evenly in travel time, so they close up where the current is slow; they stop at the edge of
-            the model's water. They are the flow at one hour, not where the water goes over the following hours. NECOFS's
+            the model's water. Animate moves the marks at the flow's own speed, 1 m/s crossing the map in 20 s (off by
+            default for a reader who asks for reduced motion). They are the flow at one hour, not where the water goes over the following hours. NECOFS's
             averaged view shows its arrows in their place; its lines start at zoom 7, on its own triangles. Arrows, if chosen: one per cell,
             fixed length. Gray lines: each model's own depth, 100 to 3000 m (50 m from
             zoom 7). Hover over a cell, or tap it, for its values on both maps, its center, and the model's own depth there (averaged, like the values, in NECOFS's averaged view). The depth maps and readouts follow

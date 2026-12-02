@@ -31,7 +31,14 @@ function loadWaveModel(file: string, set: (m: WaveModel) => void): Promise<void>
     .catch(() => undefined);
 }
 
+let nwpsOn = true;
+/** Whether the waterway publishes NWPS at its buoys (waves-nwps.json); without it NWPS stays null, never asked for. */
+export function configureNwps(on: boolean): void {
+  nwpsOn = on;
+}
+
 export function loadNwps(): Promise<void> {
+  if (!nwpsOn) return (nwpsLoading ??= Promise.resolve());
   nwpsLoading ??= loadWaveModel("waves-nwps.json", (m) => (NWPS = m));
   return nwpsLoading;
 }

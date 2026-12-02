@@ -18,8 +18,9 @@ export interface StationDataWaterway {
   oxygenAuthority: string; // whose hypoxia levels the oxygen shading follows
   forecastPage: string; // the forecast verification page the forecasts link to ("" where there is none)
   /** false: no forecast files (forecast-*.json, hrrr-history/), so the outlook, the wind strip, the next 48 hours and
-   * the HRRR stand-ins in the plots stay empty rather than asking for them. */
-  forecasts?: boolean;
+   * the HRRR stand-ins in the plots stay empty rather than asking for them. "hrrr": HRRR at the stations only
+   * (forecast-hrrr.json): no verification, no GFS and no per-station HRRR history files. */
+  forecasts?: boolean | "hrrr";
   zones: string[]; // the NWS marine zones on its map
   /** The NWS marine zones' outlines, for the zone line in a map click's readout. */
   zonesUrl: string;

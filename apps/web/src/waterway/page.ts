@@ -32,7 +32,7 @@ import { stationReadouts } from "./readouts";
 import { openAbout, wireAbout } from "./about";
 import { configureData, onModelData, requestRedraw } from "./data";
 import { chooseRun, chosenRun, FCST, forecastAt, gfsAt, HRRR_HIST_LABEL, hrrrAsOf, hrrrHist, loadForecast, mountVintage, runForecastAt, unmountRunSlider } from "./forecast";
-import { loadNecofsWaves, loadNwps, mountNwpsVintage, NECOFS_WAVES, necofsWavesLabel, necofsWavesRuns, necofsWavesSeries, NWPS, nwpsLabel, nwpsRunAt, nwpsRuns, nwpsSeries } from "./nwps";
+import { configureNwps, loadNecofsWaves, loadNwps, mountNwpsVintage, NECOFS_WAVES, necofsWavesLabel, necofsWavesRuns, necofsWavesSeries, NWPS, nwpsLabel, nwpsRunAt, nwpsRuns, nwpsSeries } from "./nwps";
 import { OUTLOOK, outlookHtml } from "./outlook";
 import { longRange, mountLongRange, NEXT48, onLongRange } from "./next48";
 import { mountRevisions, revisionsOn, setRevisionTime } from "./revisions";
@@ -3545,6 +3545,7 @@ export function mountWaterwayPage(config: StationDataWaterway, parts: PageParts,
   if (!published("radar")) FIGS.vcur = VCURRENT;
   if (!CFG.fields.waves.models.includes(waveModel) || !LINK.get("wm")) waveModel = CFG.fields.waves.models[0];
   configureData({ data: DATA, forecastPage: CFG.forecastPage, forecasts: CFG.forecasts });
+  configureNwps(CFG.fields.waves.models.includes("nwps"));
   OUTLOOK.pin = CFG.defaults.outlookStation;
   PARTS.diagram?.configure({ stations: () => STATIONS, redrawTable: () => statusGrid(STATIONS) });
   configureModels({

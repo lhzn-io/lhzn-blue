@@ -5,10 +5,12 @@
 export let DATA = "/data/v1";
 export let FORECAST_PAGE = "";
 export let FORECASTS = true; // whether the waterway publishes the forecast files (forecast-*.json, hrrr-history/)
-export function configureData(o: { data: string; forecastPage: string; forecasts?: boolean }): void {
+export let FORECASTS_FULL = true; // and with them HRRR's verification, GFS and the stations' HRRR history files
+export function configureData(o: { data: string; forecastPage: string; forecasts?: boolean | "hrrr" }): void {
   DATA = o.data;
   FORECAST_PAGE = o.forecastPage;
   FORECASTS = o.forecasts !== false;
+  FORECASTS_FULL = o.forecasts === undefined || o.forecasts === true;
 }
 
 let redraw: () => void = () => undefined;

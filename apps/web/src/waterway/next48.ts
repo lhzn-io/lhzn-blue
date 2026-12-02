@@ -212,11 +212,12 @@ export const NEXT48: Fig = {
       },
       legend: [
         ...(virtual ? ([["HRRR before now", M.palette().line, 0.7, "Before now"]] as [string, string, number, string][]) : ([["Measured", M.palette().now, 1]] as [string, string, number][])),
-        ["Stitched forecast", M.palette().line, 1, "HRRR"], ["", M.palette().miss, 0.5, "HRRR error", "band"],
+        ["Stitched forecast", M.palette().line, 1, "HRRR"], ...(FCST?.ver ? ([["", M.palette().miss, 0.5, "HRRR error", "band"]] as [string, string, number, string, "band"][]) : []),
         ...(hasGfs ? ([["GFS forecast", M.palette().gfs, 1, "GFS"], ["", M.palette().gfs, 0.4, "GFS error", "band"]] as [string, string, number, string?, "band"?][]) : []),
         ...(hasBeside && !hasGfs ? ([["GFS beside HRRR", M.palette().gfs, 1, "GFS"]] as [string, string, number, string][]) : []),
       ],
-      note: vm ? vm.note : `NOAA HRRR, raw &middot; the shading is HRRR's typical miss at each lead, ${verTag()}` +
+      // Without verification (a waterway with HRRR at its stations only) there is no miss to shade.
+      note: vm ? vm.note : (FCST?.ver ? `NOAA HRRR, raw &middot; the shading is HRRR's typical miss at each lead, ${verTag()}` : "NOAA HRRR, raw &middot; not scored here") +
         (hasGfs ? ` &middot; past HRRR's 48 hours, NOAA GFS (0.25&deg;, raw), shaded with its own typical miss, ${gfsTag()}` : "") +
         (hasBeside ? ` &middot; GFS also runs beside HRRR from now: where they part, the step at the handoff is the models' difference` : "") +
         (hasPast ? ` &middot; before now, GFS's last forecast before each hour; the cursor also reads HRRR's` : "") +

@@ -24,10 +24,13 @@ export const OUTLOOK: { pin: string; peek: string | null } = { pin: "", peek: nu
 const OL_W = 160;
 const OL_H = 22;
 
-/** The nearest NOAA tide gauge to a station (a shore station is its own). */
+/** The nearest tide gauge with predictions to a station (a shore station with them is its own); the nearest gauge
+ * while the predictions load, or where none has them. */
 function tideGauge(d: StationData, stations: StationData[]): StationData | undefined {
-  if (d.kind === "shore") return d;
-  const shore = stations.filter((s) => s.kind === "shore");
+  if (d.kind === "shore" && d.tides.length) return d;
+  const all = stations.filter((s) => s.kind === "shore");
+  const predicted = all.filter((s) => s.tides.length);
+  const shore = predicted.length ? predicted : all;
   const k = Math.cos((d.meta.lat * Math.PI) / 180);
   const dist = (s: StationData) => (s.meta.lat - d.meta.lat) ** 2 + ((s.meta.lon - d.meta.lon) * k) ** 2;
   return shore.length ? shore.reduce((a, b) => (dist(b) < dist(a) ? b : a)) : undefined;

@@ -39,7 +39,7 @@ export const PISCATAQUA: StationDataWaterway = {
   operator: "UNH",
   oxygenAuthority: "", // no oxygen view: the two buoys report oxygen in different units
   forecastPage: "",
-  forecasts: false, // no forecast files yet
+  forecasts: "hrrr", // HRRR at the stations (region-wind); no verification, GFS or per-station HRRR history
   zones: Object.keys(registry.advisories.zones),
   zonesUrl: "", // no zone outlines file for the region yet
   map: { home: [[-70.95, 42.88], [-70.55, 43.2]], near: [[-71.3, 42.7], [-70.3, 43.45]] },

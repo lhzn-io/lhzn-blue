@@ -58,9 +58,13 @@ def necofs_volume(times, layers):
     T = len(times)
     u = np.stack([np.full((T, 2), 0.3 + 0.1 * k) for k in ks], axis=1)
     sig = np.linspace(0, -1, 5)
+    mid = 0.5 * (sig[:-1] + sig[1:])[ks]
+    w = np.stack([np.full((T, 2), 0.001 * (k + 1)) for k in ks], axis=1)  # upward, 1 mm/s per layer index plus one
     return xr.Dataset(
         {
             "u": (("time", "siglay", "element"), u), "v": (("time", "siglay", "element"), -u),
+            "ww": (("time", "siglay", "element"), w),
+            "siglay": (("siglay", "node"), np.repeat(mid[:, None], 4, axis=1)),
             "zeta": (("time", "node"), np.full((T, 4), 0.2)),
             "h": (("node",), np.array([60.0, 80.0, 120.0, 100.0])),
             "siglev": (("siglev", "node"), np.repeat(sig[:, None], 4, axis=1)),
@@ -99,6 +103,20 @@ def test_necofs_box_files(tmp_path, monkeypatch):
     for name, blob in files.items():
         ts.put(f"{BOX.prefix}necofs/{name}", blob, 60)
     assert (tmp_path / "shelf/v1/3d/test/necofs/nodes.f32").stat().st_size == 4 * 3 * 4
+    # The streamlines' data: w per step, layer and element; the layer centers per node.
+    assert all(c["variables"] == ["u", "v", "ww", "zeta"] for c in calls[1:])
+    assert mesh["files"]["w"] == "w.bin" and mesh["files"]["siglay"] == "siglay.f32"
+    whead, w = sp.decode_w(files["w.bin"])
+    assert w.shape == (len(steps), 2, 2) and whead["times"] == head["times"]
+    assert np.allclose(w[0, :, 0], [0.001, 0.004])  # the surface layer and the bottom (index 3) layer
+    lay = np.frombuffer(files["siglay.f32"], dtype="<f4").reshape(2, 4)
+    assert np.allclose(lay[:, 0], [-0.125, -0.875])
+    assert mesh["stats"]["w_mm_s_max"] == 4.0
+
+
+def test_quantise_w_steps_and_limits():
+    q = sp.quantise_w(np.array([0.0, 1e-5, -2.5e-4, np.nan, 1.0]))
+    assert q.tolist() == [0, 1, -25, 0, 32767]
 
 
 def test_geometry_round_trip_and_sigma_table():

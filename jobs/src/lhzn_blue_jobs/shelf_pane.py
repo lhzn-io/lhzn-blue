@@ -10,6 +10,10 @@ Per model, under ``shelf/v1/3d/<box>/<model>/`` in the tile store (tiles.py; nev
 - ``nodes.f32``: per node east and north meters from the box's origin and the model's depth (m, positive down).
 - ``tri.u16``: per element three node indices.
 - ``siglev.f32``: per drawn level and node, the level's sigma (surface first); both models' levels vary with depth.
+- ``siglay.f32``: per drawn layer and node, the sigma of the layer's center, where its velocities are.
+- ``w.bin``: the vertical velocity (upward, in z) for each step of ``window.bin``, per drawn layer and element, as int16
+  in steps of ``W_STEP_UM`` micrometers per second (``encode_w``), for the pane's streamlines. NECOFS: FVCOM's
+  ``ww``; DOPPIO: ROMS's ``w`` averaged from its interfaces to the layer centers (forcingkit's read_volume).
 - ``mesh.json``: counts, times, files, the frame and the layers drawn.
 
 NECOFS (FVCOM GOM7): the elements whose centers lie in the box, on their own nodes and depths. DOPPIO (ROMS, 7 km):
@@ -52,6 +56,8 @@ LAYER_STRIDE = 4
 PANE_BUDGET_S = 10 * 60  # the box's reads, after the run's surface and depths
 GEOM_REL = f"{shelf.BASE}/geom/necofs-h.bin"
 GEOM_MAGIC = b"LHZG"
+W_STEP_UM = 10  # w steps of 0.01 mm/s, to +-327 mm/s (NECOFS's largest in the box on 2026-12-01: 306 mm/s)
+W_MAGIC = b"LHZW"
 SIGMA_BINS = 96  # depths of the sigma-by-depth table, log spaced (max depth error 0.34 m in the Pioneer box)
 
 
@@ -105,7 +111,7 @@ def necofs_box(box: Box, start: pd.Timestamp, hours: int, deadline: float, reade
             log.warning("shelf pane %s necofs: budget spent at %s", box.key, t0)
             break
         try:
-            ds = shelf._read_tries(lambda: read(list(box.bbox), t0, n, url, variables=["u", "v", "zeta"], layers=layers), f"pane necofs {t0}")
+            ds = shelf._read_tries(lambda: read(list(box.bbox), t0, n, url, variables=["u", "v", "ww", "zeta"], layers=layers), f"pane necofs {t0}")
         except RuntimeError as exc:  # hours past the forecast's end
             if steps and "none of" in str(exc):
                 break
@@ -120,12 +126,13 @@ def necofs_box(box: Box, start: pd.Timestamp, hours: int, deadline: float, reade
         "nodes": np.stack([e, n, h], axis=1).astype("<f4"),
         "tri": geo["triangles"].values.astype("<u2"),
         "siglev": band_levels(np.asarray(geo["siglev"].values, dtype=np.float64), layers).astype("<f4"),
+        "siglay": np.asarray(geo["siglay"].values, dtype="<f4") if "siglay" in geo else None,  # (drawn layers, nodes)
         "layers": layers, "model_layers": n_layers, "steps": steps, "url": geo.attrs.get("url"),
     }
 
 
 def _take(steps: dict, ds, start: pd.Timestamp, per_node, per_elem=None) -> None:
-    """The read's 2-hourly steps (on the run's step grid) into `steps`: {time: {u, v, zeta}}."""
+    """The read's 2-hourly steps (on the run's step grid) into `steps`: {time: {u, v, zeta}, and w when read}."""
     times = pd.DatetimeIndex(ds["time"].values)
     for i, t in enumerate(times):
         t = lis_pane._naive(t)
@@ -138,6 +145,37 @@ def _take(steps: dict, ds, start: pd.Timestamp, per_node, per_elem=None) -> None
             "zeta": lis_pane.quantise_zeta(per_node(ds["zeta"].values[i])),
             "from": "forecast",
         }
+        if "ww" in ds:
+            w = ds["ww"].values[i]
+            steps[t]["w"] = quantise_w(per_elem(w) if per_elem else w)
+
+
+def quantise_w(a: np.ndarray) -> np.ndarray:
+    """m/s to int16 steps of W_STEP_UM micrometers per second (NaN, a dry or missing value, to 0)."""
+    um = np.where(np.isfinite(a), np.asarray(a, dtype=np.float64) * 1e6, 0.0)
+    return np.clip(np.round(um / W_STEP_UM), -32767, 32767).astype("<i2")
+
+
+def encode_w(header: dict, steps: dict) -> bytes:
+    """w.bin: "LHZW", the header's length (uint32), a JSON header, then per step (window.bin's order) w int16
+    (layer, element)."""
+    ts = sorted(steps)
+    head = dict(header, times=[lis_pane._epoch(t) for t in ts], w_step_um_s=W_STEP_UM,
+                order="per step: w int16 (layer, element), upward in z")
+    body = b"".join(steps[t]["w"].astype("<i2").tobytes() for t in ts)
+    blob = json.dumps(head, separators=(",", ":")).encode()
+    return gzip.compress(W_MAGIC + struct.pack("<I", len(blob)) + blob + body, compresslevel=9, mtime=0)
+
+
+def decode_w(blob: bytes) -> tuple[dict, np.ndarray]:
+    """w.bin to its header and w in m/s, (steps, layers, elements)."""
+    raw = gzip.decompress(blob)
+    if raw[:4] != W_MAGIC:
+        raise ValueError("not a w file")
+    n = struct.unpack("<I", raw[4:8])[0]
+    head = json.loads(raw[8:8 + n])
+    w = np.frombuffer(raw[8 + n:], dtype="<i2").reshape(len(head["times"]), head["layers"], head["elements"])
+    return head, w.astype(np.float64) * head["w_step_um_s"] * 1e-6
 
 
 # ---- DOPPIO in the box ----
@@ -173,19 +211,24 @@ def doppio_box(box: Box, start: pd.Timestamp, hours: int, deadline: float, reade
     per_node = lambda a: np.repeat(np.asarray(a)[wet], 4)  # noqa: E731 (a cell's value on its four corners)
     per_elem = lambda a: np.repeat(np.asarray(a)[:, wet], 2, axis=1)  # noqa: E731 (layers, cells) to both halves
     steps: dict = {}
+    last = None
     for t0, n in shelf._pieces(start, hours):
         if time.monotonic() > deadline:
             log.warning("shelf pane %s doppio: budget spent at %s", box.key, t0)
             break
         try:
-            ds = shelf._read_tries(lambda: read(list(box.bbox), t0, n, variables=["u", "v", "zeta"], layers=layers), f"pane doppio {t0}")
+            ds = shelf._read_tries(lambda: read(list(box.bbox), t0, n, variables=["u", "v", "ww", "zeta"], layers=layers), f"pane doppio {t0}")
         except RuntimeError as exc:  # a piece past the forecast's end
             if steps and "none of" in str(exc):
                 break
             raise
         _take(steps, ds, start, per_node, per_elem)
+        last = ds
     if not steps:
         raise ValueError("no DOPPIO hours in the box")
+    siglay = None
+    if last is not None and "siglay" in last:
+        siglay = np.repeat(np.asarray(last["siglay"].values, dtype=np.float64)[:, wet], 4, axis=1).astype("<f4")
     e, n = east_north(nodes_ll[:, 0], nodes_ll[:, 1], box.origin)
     h = np.repeat(first["h"].values.astype(np.float64)[wet], 4)
     sig = np.asarray(first["siglev"].values, dtype=np.float64)[:, wet]  # (levels, cells)
@@ -193,6 +236,7 @@ def doppio_box(box: Box, start: pd.Timestamp, hours: int, deadline: float, reade
         "nodes": np.stack([e, n, h], axis=1).astype("<f4"),
         "tri": tri.astype("<u2"),
         "siglev": np.repeat(band_levels(sig, layers), 4, axis=1).astype("<f4"),
+        "siglay": siglay,
         "layers": layers, "model_layers": n_layers, "steps": steps, "url": first.attrs.get("url"), "cells": int(wet.sum()),
     }
 
@@ -231,10 +275,18 @@ def model_files(box: Box, key: str, got: dict, end: datetime) -> dict[str, bytes
     }
     if "cells" in got:
         mesh["cells"] = got["cells"]
-    return {
-        "nodes.f32": nodes.tobytes(), "tri.u16": tri.tobytes(), "siglev.f32": got["siglev"].tobytes(),
-        "window.bin": window, "mesh.json": json.dumps(mesh, separators=(",", ":")).encode(),
-    }
+    out = {"nodes.f32": nodes.tobytes(), "tri.u16": tri.tobytes(), "siglev.f32": got["siglev"].tobytes(), "window.bin": window}
+    # Streamlines need w at every step and the layer centers; without either the pane draws none.
+    siglay = got.get("siglay")
+    if siglay is not None and siglay.shape == (L, nodes.shape[0]) and all("w" in s for s in steps.values()):
+        out["w.bin"] = encode_w(header, steps)
+        out["siglay.f32"] = np.asarray(siglay, dtype="<f4").tobytes()
+        mesh["files"].update({"w": "w.bin", "siglay": "siglay.f32"})
+        w = np.abs(np.concatenate([s["w"].ravel() for s in steps.values()]).astype(np.float64)) * W_STEP_UM / 1000
+        mesh["stats"]["w_mm_s_p99"] = round(float(np.percentile(w, 99)), 3)
+        mesh["stats"]["w_mm_s_max"] = round(float(w.max()), 2)
+    out["mesh.json"] = json.dumps(mesh, separators=(",", ":")).encode()
+    return out
 
 
 def publish_box(ts: tiles.TileStore, box: Box, end: datetime, deadline: float, readers: dict | None = None) -> dict:

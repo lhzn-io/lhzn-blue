@@ -409,14 +409,17 @@ export const METHODS: Record<string, Method> = {
   "map-wat": {
     title: "Wind against tide",
     shows:
-      "Where the tidal current runs against the waves and steepens them, on the wave model's 1.8 km cells, every 2 hours from " +
+      "Where the tidal current runs against the waves and steepens them, on the wave model's cells (on Long Island Sound " +
+      "NWPS's 1.8 km cells, every 2 hours; in the Piscataqua Region each NECOFS mesh node's median dual cell, hourly), from " +
       "24 hours back to 72 hours ahead, in four levels: the current steepening the waves; steep, short seas likely; breaking " +
       "seas likely; and the waves blocked by the current (they break at its edge). Arrows show where the opposing current runs. " +
       "Clicking a cell gives the current, the waves and how much steeper they get. It is an overlay: the layer menu lays it " +
       "over the wind, waves or currents layer (their arrows then stand for the overlay's), or shows it on its own.",
     method:
       "The waves (height, peak period and direction) are the NWS NWPS forecast (SWAN [[booij1999swan]]); the current is the " +
-      "NECOFS FVCOM surface layer [[chen2006fvcom]] averaged over each wave cell. With r the current along the waves' direction divided by their deep-water speed (gT/2\u03c0), " +
+      "NECOFS FVCOM surface layer [[chen2006fvcom]] averaged over each wave cell. In the Piscataqua Region the waves are " +
+      "NECOFS's own (height, mean period and direction on its mesh nodes, every 3 hours; each hour takes the nearest), with " +
+      "the current averaged over the elements nearest each node. With r the current along the waves' direction divided by their deep-water speed (gT/2\u03c0), " +
       "conservation of wave action gives how much closer together (wavelength) and higher the crests get while the period " +
       "holds [[longuet1961currents]]; the waves stop where " +
       "r reaches -0.25. Levels: steepening when the current makes the waves 20 percent steeper or more; steep at 60 percent, or at " +
@@ -429,7 +432,9 @@ export const METHODS: Record<string, Method> = {
       "A model-derived index: not an observation and not an NWS product; NWS advisories take precedence. Linear, " +
       "deep-water theory for waves entering the current from slack water. Excludes shoals, rips and overfalls finer than the " +
       "cells (the Race, Plum Gut and Hell Gate in detail), boat wakes and wave groups. The thresholds are provisional and " +
-      "have not been validated against wave observations.",
+      "have not been validated against wave observations. In the Piscataqua Region a mean period, shorter than the peak " +
+      "period, makes the index err high; if NECOFS's wave forecast (WAVEWATCH III) is forced with its currents, part of " +
+      "the steepening is already in its heights and is then counted twice.",
   },
   "map-wind": {
     title: "Wind (HRRR)",
@@ -529,8 +534,8 @@ METHODS.comfort = {
   // No Shows row: the readout and the charts below say it, and the modal fits without scrolling.
   shows: "",
   method:
-    "The worst factor below for your boat, from HRRR wind, NWPS waves, the wave-current level and (kayaks) NECOFS " +
-    "current; for kayaks, the paddlers' 120 rule (air and water temperature together under 120 °F, when a dry suit is " +
+    "The worst factor below for your boat, from HRRR wind, the wave model's waves (NWPS on Long Island Sound, NECOFS " +
+    "in the Piscataqua Region), the wave-current level and (kayaks) NECOFS current; for kayaks, the paddlers' 120 rule (air and water temperature together under 120 °F, when a dry suit is " +
     "called for) raises a level. Water temperature does not count for the other boats. " +
     "Steps follow Beaufort, WMO sea states and the NWS small craft advisory; the 30% rule, post-Fastnet (1979) capsize tests.",
   caveats:
@@ -544,8 +549,10 @@ METHODS["map-comfort"] = {
   title: "Comfort index (map)",
   shows: "",
   method:
-    "The comfort index of a click's readout, for every NWPS wave cell (1.8 km) at the time bar's hour: HRRR wind from the " +
-    "nearest HRRR cell, NWPS waves, the wind-against-tide level and, for kayaks, the NECOFS current, by the steps for " +
+    "The comfort index of a click's readout, for every wave model cell at the time bar's hour (NWPS's 1.8 km cells on " +
+    "Long Island Sound; in the Piscataqua Region, each NECOFS mesh node's median dual cell, 0.2 to 1.5 km across): HRRR " +
+    "wind from the nearest HRRR cell, the model's waves, the wind-against-tide level and, for " +
+    "kayaks, the NECOFS current, by the steps for " +
     "the boat set in the byline; for kayaks, air and water together under 120 °F (HRRR's air at the nearest forecast station) raise a level. Shore cells (harbors, coves) carry wind only. Shown as a " +
     "score from 0 to 7: each factor runs linearly between its steps, so 1 is the Moderate step, 2 Uncomfortable and 3 " +
     "Discomfort; past Discomfort it gains a point for each half of that step again (for a center console, 30, 40 and " +

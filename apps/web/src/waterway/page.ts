@@ -2065,6 +2065,8 @@ function comfortData(): Promise<FieldData> {
 
 function fieldData(kind: FieldKind): Promise<FieldData> {
   if (kind === "comfort") return comfortData();
+  // A waterway without wind against tide (no NWPS grid) never asks for its file; comfort and the readout go without.
+  if (kind === "wat" && !CFG.fields.layers.includes("wat")) return Promise.reject(new Error("no wind-against-tide layer"));
   if (!fieldCache.has(kind)) {
     const load: Promise<FieldData> =
       kind === "wat"

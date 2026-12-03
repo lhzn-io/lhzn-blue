@@ -22,7 +22,7 @@ export const PISCATAQUA_WORDS: { text: Record<string, string>; method: [string, 
     ["Area", "Great Bay, Little Bay, the Piscataqua, Portsmouth Harbor and the Hampton-Seabrook estuary, out to the Isles of Shoals (42.88 to 43.20 N, 70.95 to 70.55 W)."],
     ["Buoys", 'The University of New Hampshire\'s <a href="https://data.neracoos.org/erddap/tabledap/UNH_GBB.html">Great Bay buoy</a> and <a href="https://data.neracoos.org/erddap/tabledap/UNH_CML.html">Coastal Marine Laboratory</a> station, through the NERACOOS ERDDAP. Values the operator flags suspect or failed (QARTOD) are left out; that currently includes both stations\' wind direction. Hourly means; oxygen as each station reports it (percent saturation at the buoy, micromoles per kilogram at the lab).'],
     ["Water level", 'NOAA CO-OPS <a href="https://tidesandcurrents.noaa.gov/stationhome.html?id=8419870">Seavey Island (8419870)</a>, and the Gulf of Maine Research Institute\'s Hohonu gauges and Onset\'s Hampton Harbor gauge through NERACOOS. Gauges that publish a level above MLLW are shown so; the others above NAVD88. Tide predictions from NOAA CO-OPS.'],
-    ["Currents", 'The NOAA PORTS current meter at <a href="https://tidesandcurrents.noaa.gov/cdata/StationInfo?id=pm0101">Gangway Rocks (pm0101)</a>, hourly means by components of its 6-minute readings; NOAA tidal current predictions for the harbor entrance (PIR0701) and the General Sullivan Bridge (PIR0710). On the map, the NECOFS model\'s surface currents (FVCOM GOM7, top layer), University of Massachusetts Dartmouth (SMAST), hourly.'],
+    ["Currents", 'The NOAA PORTS current meter at <a href="https://tidesandcurrents.noaa.gov/cdata/StationInfo?id=pm0101">Gangway Rocks (pm0101)</a>, hourly means by components of its 6-minute readings; NOAA tidal current predictions for the harbor entrance (PIR0701) and the General Sullivan Bridge (PIR0710). On the map, the NECOFS model\'s surface currents (FVCOM GOM7, top layer), University of Massachusetts Dartmouth (SMAST), hourly. Wind against tide on the map: the NECOFS current against the NECOFS waves, on the wave mesh nodes.'],
     ["Rivers", "USGS streamflow, provisional. The percentile bands are USGS's day-of-year statistics of daily mean discharge for each gauge's record."],
     ["Wind and SST", "NOAA's HRRR 10 m wind (3 km), and the satellite sea surface temperature analysis (MUR, NASA JPL), each over the region's box. Pease airport (KPSM) through the Iowa Environmental Mesonet."],
     ["Colors", "Measurements are gold, predictions blue, the model teal; the selected time is purple and now a gray dash."],
@@ -44,13 +44,13 @@ export const PISCATAQUA: StationDataWaterway = {
   zonesUrl: "", // no zone outlines file for the region yet
   map: { home: [[-70.95, 42.88], [-70.55, 43.2]], near: [[-71.3, 42.7], [-70.3, 43.45]] },
   advisories: { office: "Gray, ME" },
-  views: ["temp", "salinity", "tides", "currents", "rivers", "wind"],
+  views: ["temp", "salinity", "tides", "currents", "comfort", "rivers", "wind"],
   fields: {
-    layers: ["sst", "currents", "wind", "waves"],
+    layers: ["sst", "currents", "wind", "waves", "wat", "comfort"],
     waves: { models: ["necofs"], necofsFile: "necofs-waves.json" },
   },
   defaults: { embedStation: "GBB", outlookStation: "GBB", tideStation: "SEAV", view: "temp" },
-  virtual: { box: [[-71.02, 42.78], [-70.4, 43.3]] }, // the NECOFS waves file's nodes, inside the HRRR grid file
+  virtual: { box: [[-71.02, 42.78], [-70.25, 43.3]] }, // the NECOFS waves file's nodes, inside the HRRR grid file
   groups: {
     buoy: "Buoys, UNH",
     shore: "Tide and water level, NOAA and NERACOOS gauges",

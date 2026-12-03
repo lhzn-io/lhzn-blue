@@ -216,16 +216,20 @@ export interface RasterHistory {
   body: Uint8Array;
 }
 
-/** Wind against tide (see the jobs' wat.py): on the NWPS grid (regular lon-lat), the cells where the NECOFS current
- * opposes and steepens the NWPS waves. Each frame lists only those cells (indices into the grid) with level (1 to
+/** Wind against tide (see the jobs' wat.py): on the NWPS grid (regular lon-lat; the Sound) or NECOFS's wave nodes (the
+ * region, with each listed cell's position and median dual cell beside `cells`), the cells where the NECOFS current
+ * opposes and steepens the waves. Each frame lists only those cells (indices into the grid) with level (1 to
  * 4), steepness ratio in tenths (255: blocking), current east and north in cm/s, wave height in cm, peak period in
  * tenths of a second and the direction the waves travel. */
 export interface WatField {
   generated_at: string;
   source: string;
   attribution: string;
-  grid: { lon0: number; lat0: number; dlon: number; dlat: number; nx: number; ny: number };
+  grid: { type?: undefined; lon0: number; lat0: number; dlon: number; dlat: number; nx: number; ny: number } | { type: "nodes"; n: number };
   cells: number[];
+  lon?: number[];
+  lat?: number[];
+  rings?: [number, number][][];
   arrow_level: number[];
   frames: { valid_time: string; cycle: string; lead: number; currents_run: string; i: number[]; lv: number[]; s: number[]; u: number[]; v: number[]; hs: number[]; tp: number[]; to: number[] }[];
 }
@@ -415,8 +419,8 @@ const META: Record<FieldKind, Meta> = {
   currents: { title: "Surface currents", short: "Currents", ramp: "currents", log: true, range: [CURRENTS_FLOOR * 100, CURRENTS_TOP * 100], unit: "cm/s", digits: 0, note: "Model forecast (NECOFS FVCOM), top layer; arrows show where the water is going." },
   radar: { title: "Surface currents (HF radar)", short: "Currents, HF radar", ramp: "currents", log: false, range: [0, MEASURED_TOP * 100], unit: "cm/s", digits: 0, note: "Measured by shore-based HF radar: hourly totals on 1 km cells, where two sites both see the water. The radar reaches the western Sound only; cells with no total that hour are left empty, not filled in. Gold marks a measurement, as on the site's other measured currents; the model layer runs from pale sage through teal to navy." },
   waves: { title: "Waves (NWS NWPS)", short: "Waves, NWPS", ramp: "wind", log: false, range: [0, WAVE_TOP], unit: "m", digits: 2, note: "Model forecast (NWS Nearshore Wave Prediction System, SWAN): significant wave height on the model's own 1.8 km cells; arrows show where the waves travel. The runs exclude currents; steepening where wind opposes the tide is not represented." },
-  wat: { title: "Wind against tide", short: "Wind against tide", ramp: "wind", log: false, unit: "", digits: 0, note: "A model-derived index, not an observation and not an NWS product: where the NECOFS current runs against the NWPS waves and steepens them (linear theory). Excludes shoals, rips and overfalls finer than the 1.8 km cells." },
-  comfort: { title: "Comfort index", short: "Comfort", ramp: "wind", log: false, unit: "", digits: 0, note: "How the water suits the boat set in the byline, cell by cell, as a score from 0 to 7 (1 Moderate, 2 Uncomfortable, 3 Discomfort, then one point for each half of that step again): the worst of HRRR wind, NWPS waves and wind against tide (for kayaks also the NECOFS current, and a level more when air and water together are under 120 F), as in a click's readout. Advisories are not in the shading: the masthead and the zone lines show them, and a click's readout includes them. Shore cells (harbours, coves) carry wind only. No shading beyond HRRR's 48 hours." },
+  wat: { title: "Wind against tide", short: "Wind against tide", ramp: "wind", log: false, unit: "", digits: 0, note: "A model-derived index, not an observation and not an NWS product: where the NECOFS current runs against the wave model's waves (NWPS on Long Island Sound, NECOFS in the Piscataqua Region) and steepens them (linear theory). Excludes shoals, rips and overfalls finer than the model's cells." },
+  comfort: { title: "Comfort index", short: "Comfort", ramp: "wind", log: false, unit: "", digits: 0, note: "How the water suits the boat set in the byline, cell by cell, as a score from 0 to 7 (1 Moderate, 2 Uncomfortable, 3 Discomfort, then one point for each half of that step again): the worst of HRRR wind, the wave model's waves and wind against tide (for kayaks also the NECOFS current, and a level more when air and water together are under 120 F), as in a click's readout. Advisories are not in the shading: the masthead and the zone lines show them, and a click's readout includes them. Shore cells (harbors, coves) carry wind only. No shading beyond HRRR's 48 hours." },
   wind: { title: "Wind (HRRR)", short: "Wind, HRRR", ramp: "wind", log: false, range: [0, WIND_TOP], unit: "m/s", digits: 1, note: "Model forecast (NOAA HRRR), 10 m above the surface, on the model's own 3 km cells; arrows show where the wind blows toward. Drawn over land as over water: the wind crosses both, and the rivers and estuaries run between them." },
 };
 
@@ -1696,18 +1700,66 @@ function watFrameAt(w: WatField): number {
   return gap <= 3600 ? best : -1;
 }
 
-/** The frame's active cells, each its own square with its level and cell index. */
+/** Wind against tide on NECOFS's wave nodes (the region) rather than on NWPS's grid (the Sound). */
+const watNodes = (w: WatField): boolean => w.grid.type === "nodes";
+/** The models behind a frame, for the key and the readouts. */
+const watRun = (w: WatField, f: WatField["frames"][number]): string => (watNodes(w) ? "NECOFS waves and currents" : `NWPS ${f.cycle.slice(11, 13)}Z run`);
+/** Cells in the field's index space (grid cells, or nodes). */
+const watSize = (w: WatField): number => (w.grid.type === "nodes" ? w.grid.n : w.grid.nx * w.grid.ny);
+const watPosCache = new WeakMap<WatField, Map<number, number>>();
+/** A listed cell's place in `cells` (nodes only: its lon, lat and ring sit at the same place). */
+function watPos(w: WatField, c: number): number {
+  let m = watPosCache.get(w);
+  if (!m) {
+    m = new Map(w.cells.map((x, j) => [x, j]));
+    watPosCache.set(w, m);
+  }
+  return m.get(c) ?? -1;
+}
+function watCenter(w: WatField, c: number): [number, number] {
+  const g = w.grid;
+  if (g.type === "nodes") {
+    const j = watPos(w, c);
+    return [w.lon![j], w.lat![j]];
+  }
+  return [g.lon0 + g.dlon * (c % g.nx), g.lat0 + g.dlat * Math.floor(c / g.nx)];
+}
+/** A cell's outline: the grid cell's square, or the node's median dual cell. */
+function watRing(w: WatField, c: number): [number, number][] {
+  const g = w.grid;
+  if (g.type === "nodes") return w.rings?.[watPos(w, c)] ?? [];
+  const [x, y] = watCenter(w, c);
+  const [x0, x1, y0, y1] = [x - g.dlon / 2, x + g.dlon / 2, y - g.dlat / 2, y + g.dlat / 2];
+  return [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]];
+}
+function ringHolds(r: [number, number][], x: number, y: number): boolean {
+  let inside = false;
+  for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+    const [xi, yi] = r[i];
+    const [xj, yj] = r[j];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+/** The cell at a point: on the grid, its index (null off the grid); on the nodes, the listed cell whose dual cell
+ * holds the point (-1: none, so no level). */
+function watCellAt(w: WatField, lng: number, lat: number): number | null {
+  const g = w.grid;
+  if (g.type === "nodes") return w.cells.find((_, j) => ringHolds(w.rings?.[j] ?? [], lng, lat)) ?? -1;
+  const i = Math.round((lng - g.lon0) / g.dlon);
+  const j = Math.round((lat - g.lat0) / g.dlat);
+  return i < 0 || i >= g.nx || j < 0 || j >= g.ny ? null : j * g.nx + i;
+}
+
+/** The frame's active cells, each its own outline with its level and cell index. */
 function watCellsGeoJSON(w: WatField, k: number) {
   if (k < 0) return { type: "FeatureCollection" as const, features: [] };
   const f = w.frames[k];
-  const { lon0, lat0, dlon, dlat, nx } = w.grid;
   return {
     type: "FeatureCollection" as const,
-    features: f.i.map((c, j) => {
-      const x = lon0 + dlon * (c % nx);
-      const y = lat0 + dlat * Math.floor(c / nx);
-      const [x0, x1, y0, y1] = [x - dlon / 2, x + dlon / 2, y - dlat / 2, y + dlat / 2];
-      return { type: "Feature" as const, properties: { cell: c, lv: f.lv[j] }, geometry: { type: "Polygon" as const, coordinates: [[[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]] } };
+    features: f.i.flatMap((c, j) => {
+      const ring = watRing(w, c);
+      return ring.length > 3 ? [{ type: "Feature" as const, properties: { cell: c, lv: f.lv[j] }, geometry: { type: "Polygon" as const, coordinates: [ring] } }] : [];
     }),
   };
 }
@@ -1723,13 +1775,12 @@ function watPointsGeoJSON(w: WatField, k: number) {
     watArrowLevel.set(w, levels);
   }
   const f = w.frames[k];
-  const { lon0, lat0, dlon, dlat, nx } = w.grid;
   return {
     type: "FeatureCollection" as const,
     features: f.i.map((c, j) => ({
       type: "Feature" as const,
       properties: { level: levels!.get(c) ?? 6, lv: f.lv[j], s: Math.hypot(f.u[j], f.v[j]), d: (Math.atan2(f.u[j], f.v[j]) * 180) / Math.PI },
-      geometry: { type: "Point" as const, coordinates: [lon0 + dlon * (c % nx), lat0 + dlat * Math.floor(c / nx)] },
+      geometry: { type: "Point" as const, coordinates: watCenter(w, c) },
     })),
   };
 }
@@ -1807,7 +1858,7 @@ function withOverlay(text: string): string {
 function watText(w: WatField, cell: number): string {
   if (watFrame < 0) return "no model hour at this time";
   const f = w.frames[watFrame];
-  const when = `<small>${fmtProbe.format(new Date(f.valid_time))}, NWPS ${f.cycle.slice(11, 13)}Z run with NECOFS currents; a model-derived index</small>`;
+  const when = `<small>${fmtProbe.format(new Date(f.valid_time))}, ${watNodes(w) ? "NECOFS waves and currents" : `NWPS ${f.cycle.slice(11, 13)}Z run with NECOFS currents`}; a model-derived index</small>`;
   const j = f.i.indexOf(cell);
   if (j < 0) return `No meaningful wave-current interaction here<br>${when}`;
   const un = windUnit();
@@ -1893,15 +1944,13 @@ function comfortAt(src: PointSources, lng: number, lat: number, t: number, boat:
     }
   }
   if (src.wat) {
-    const g = src.wat.grid;
-    const i = Math.round((lng - g.lon0) / g.dlon);
-    const j = Math.round((lat - g.lat0) / g.dlat);
+    const cell = watCellAt(src.wat, lng, lat);
     let best = Infinity;
     for (const fr of src.wat.frames) {
       const d = Math.abs(Date.parse(fr.valid_time) / 1000 - t);
       if (d < best && d <= 3600) {
         best = d;
-        const k = fr.i.indexOf(j * g.nx + i);
+        const k = cell == null ? -1 : fr.i.indexOf(cell);
         wl = k >= 0 ? fr.lv[k] : 0;
       }
     }
@@ -2020,7 +2069,7 @@ function watLevelsAt(w: WatField, t: number): Uint8Array | null {
   });
   if (best < 0) return null;
   const fr = w.frames[best];
-  const out = new Uint8Array(w.grid.nx * w.grid.ny);
+  const out = new Uint8Array(watSize(w));
   fr.i.forEach((cell, n) => (out[cell] = fr.lv[n]));
   return out;
 }
@@ -2065,8 +2114,16 @@ function comfortLevels(src: PointSources, t: number, boat: Boat): { g: ComfortGr
   return { g, lv };
 }
 
-/** The NWPS cells the field shades, each its own quadrilateral from the mesh corners (feature id: the cell index). */
+/** The wave cells the field shades (feature id: the cell index): NWPS's quadrilaterals from the mesh corners, or
+ * NECOFS's median dual cells, one per node. */
 function comfortCellsGeoJSON(m: WindField["mesh"], cells: number[]) {
+  if (m.rings) {
+    const rings = m.rings;
+    return {
+      type: "FeatureCollection" as const,
+      features: cells.flatMap((id) => (rings[id]?.length > 3 ? [{ type: "Feature" as const, id, properties: {}, geometry: { type: "Polygon" as const, coordinates: [rings[id]] } }] : [])),
+    };
+  }
   const { nx, corner_lon: x, corner_lat: y } = m;
   const c = (j: number, i: number) => [x[j * (nx + 1) + i], y[j * (nx + 1) + i]];
   return {
@@ -2562,13 +2619,10 @@ function headingsAt(src: PointSources, lng: number, lat: number): { waveTo: numb
 /** Wind against tide at the point: the cell's level whenever it has one, factored into its parts; "none" only while
  * the overlay is on. */
 function watLine(w: WatField, lng: number, lat: number, on: boolean, heads: { waveTo: number; currentTo: number; along: number } | null = null): string | null {
-  const { lon0, lat0, dlon, dlat, nx, ny } = w.grid;
-  const i = Math.round((lng - lon0) / dlon);
-  const j = Math.round((lat - lat0) / dlat);
-  if (i < 0 || i >= nx || j < 0 || j >= ny) return null;
+  const cell = watCellAt(w, lng, lat);
+  if (cell == null) return null;
   const k = watFrameAt(w);
   if (k < 0) return on ? "No wave-current model hour at this time" : null;
-  const cell = j * nx + i;
   const f = w.frames[k];
   if (!f.i.includes(cell)) {
     if (!on) return null;
@@ -2576,7 +2630,7 @@ function watLine(w: WatField, lng: number, lat: number, on: boolean, heads: { wa
     const un = windUnit();
     const part = heads ? `${((Math.abs(heads.along) / 100) * un.perMs).toFixed(un.digits + 1)} ${un.label} ${heads.along < 0 ? "opposing" : "following"}` : "";
     const what = heads ? `Waves from ${compass16((heads.waveTo + 180) % 360)}, current toward ${compass16(heads.currentTo)}, ${part}.` : "";
-    return `No wave-current steepening<br><small>${fig}${what}</small><hr class="pop-rule"><small class="pop-src">${fmtProbe.format(new Date(f.valid_time))}, NWPS + NECOFS (model)</small>`;
+    return `No wave-current steepening<br><small>${fig}${what}</small><hr class="pop-rule"><small class="pop-src">${fmtProbe.format(new Date(f.valid_time))}, ${watNodes(w) ? "NECOFS" : "NWPS + NECOFS"} (model)</small>`;
   }
   const j2 = f.i.indexOf(cell);
   const un = windUnit();
@@ -2597,7 +2651,7 @@ function watLine(w: WatField, lng: number, lat: number, on: boolean, heads: { wa
   return `<b>${WAT_LABELS[f.lv[j2]]}</b>` +
     `<br><small>${vectorsSvg(f.to[j2], ((Math.atan2(cu, cv) * 180) / Math.PI + 360) % 360)}${((f.hs[j2] / 100) * 3.28084).toFixed(1)} ft ${tp.toFixed(1)} s waves from ${compass16((f.to[j2] + 180) % 360)}, ${kt(against)} opposing. ` +
     `${effect} (r ${r.toFixed(2)}).</small>` +
-    `<hr class="pop-rule"><small class="pop-src">${fmtProbe.format(new Date(f.valid_time))}, NWPS ${f.cycle.slice(11, 13)}Z + NECOFS (model)</small>`;
+    `<hr class="pop-rule"><small class="pop-src">${fmtProbe.format(new Date(f.valid_time))}, ${watNodes(w) ? "NECOFS" : `NWPS ${f.cycle.slice(11, 13)}Z + NECOFS`} (model)</small>`;
 }
 
 /** The readout at a point: the comfort index (where the page sets a boat), the SST layer's value while it shows, wind,
@@ -2722,11 +2776,8 @@ function renderCell(): void {
     }
   }
   if (src.wat) {
-    const g = src.wat.grid;
-    const i = Math.round((lng - g.lon0) / g.dlon);
-    const j = Math.round((lat - g.lat0) / g.dlat);
-    if (i >= 0 && i < g.nx && j >= 0 && j < g.ny) {
-      const cellIx = j * g.nx + i;
+    const cellIx = watCellAt(src.wat, lng, lat);
+    if (cellIx != null) {
       const W = 600;
       const x = (t: number) => ((t - t0) / (t1 - t0)) * W;
       let blocks = "";
@@ -3182,7 +3233,7 @@ function renderPanel(fallback: HTMLElement): void {
         : "no HRRR hour"
       : wt
       ? tf
-        ? `${fmtProbe.format(new Date(tf.valid_time))}, NWPS ${tf.cycle.slice(11, 13)}Z run`
+        ? `${fmtProbe.format(new Date(tf.valid_time))}, ${watRun(wt!, tf)}`
         : "no model hour"
       : rd
       ? rf
@@ -3201,9 +3252,11 @@ function renderPanel(fallback: HTMLElement): void {
           : "";
     const span = r && r.window_days > 2 && oldest - newest >= 1 ? ` Each pixel is the latest clear view in the last ${Math.round(oldest) + 1} days; older pixels are fainter.` : "";
     const run = cm
-      ? " Each hour from HRRR wind (14 days back to 48h ahead), NWPS waves and wind against tide (24h back; wind only before that); the time bar below moves it."
+      ? " Each hour from HRRR wind (14 days back to 48h ahead), the wave model's waves and wind against tide (24h back; wind only before that); the time bar below moves it."
       : wt
-      ? " Every 2 hours from 24h back to 72h ahead: the newest NWPS run for each hour with the day's NECOFS currents; the time bar below moves it."
+      ? watNodes(wt)
+        ? " Hourly from 24h back to 72h ahead: the day's NECOFS currents with its nearest 3-hourly waves; the time bar below moves it."
+        : " Every 2 hours from 24h back to 72h ahead: the newest NWPS run for each hour with the day's NECOFS currents; the time bar below moves it."
       : rd
       ? ` Hourly, the ${rd.frames.length} hours to ${fmtProbe.format(new Date(rd.frames[rd.frames.length - 1].valid_time))} (the network publishes a few hours behind); the time bar below moves it.`
       : c
@@ -3227,7 +3280,7 @@ function renderPanel(fallback: HTMLElement): void {
       <p class="field-note" hidden><b>${meta.title}.</b> ${meta.note}${active === "currents" && flowMode === "lines" ? FLOW_NOTE : ""}${active === "wind" && flowMode === "lines" ? WIND_NOTE : ""}${active === "radar" && flowMode === "lines" ? RADAR_NOTE : ""}${isWaves() ? waveNote() : ""}${span}${run} <span class="field-credit">${credit}</span></p>`;
     if (overlay && !wt) {
       const of = watFrame >= 0 ? overlay.frames[watFrame] : null;
-      body += `<div class="field-key field-overlay"><span class="field-name" title="${META.wat.title}">+ ${META.wat.short}</span><span class="field-when">${of ? `NWPS ${of.cycle.slice(11, 13)}Z run` : "no model hour"}</span>
+      body += `<div class="field-key field-overlay"><span class="field-name" title="${META.wat.title}">+ ${META.wat.short}</span><span class="field-when">${of ? watRun(overlay, of) : "no model hour"}</span>
         <button type="button" class="field-info" data-about="map-wat" aria-haspopup="dialog" aria-label="About wind against tide" title="About wind against tide">i</button>${scaleHtml(META.wat, true)}</div>`;
     }
     if (hazard && !cm) {

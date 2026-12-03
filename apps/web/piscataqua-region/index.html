@@ -35,6 +35,7 @@
         <button class="tab" type="button" data-var="salinity" aria-pressed="false">Salinity</button>
         <button class="tab" type="button" data-var="wind" aria-pressed="false">Wind &amp; waves</button>
         <button class="tab" type="button" data-var="currents" aria-pressed="false">Currents</button>
+        <button class="tab" type="button" data-var="comfort" aria-pressed="false">Comfort</button>
         <button class="tab" type="button" data-var="rivers" aria-pressed="false">Rivers</button>
         <button class="tab" type="button" data-var="tides" aria-pressed="false">Tides</button>
       </div>
@@ -71,6 +72,7 @@
           </div>
         </div>
         <button type="button" data-more="theme">Dark theme</button>
+        <div class="more-boat" data-boat-slot><span class="more-boat-k">Boat</span></div>
         <button type="button" data-more="locate" aria-pressed="false" title="Opens the map on your part of the region. Off by default; your location stays in this browser.">Use my location: off</button>
       </div>
     </div>
@@ -81,7 +83,7 @@
           <span class="wm-bottom">PISCATAQUA REGION</span>
         </a>
         <p class="mast-short">Not for navigation<button type="button" class="fig-info mast-more" aria-expanded="false" title="About this site">i</button></p>
-        <p class="mast-by"><a class="lho" href="https://longhorizon.eco/observatory">Long Horizon Observatory</a> <span class="sep" aria-hidden="true">&middot;</span> <span class="stage" title="A preview: views, wording and data handling may change">Preview</span> <span class="outage-wrap"><button class="outage-icon" id="outage-icon" type="button" hidden aria-describedby="outage-pop" title="Data notice" aria-label="Data notice"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><circle cx="8" cy="8" r="6.6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 4.4v4.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="11.4" r="0.9" fill="currentColor"/></svg><span>Data</span></button><span class="outage-pop" id="outage-pop" role="tooltip"></span></span></p>
+        <p class="mast-by"><a class="lho" href="https://longhorizon.eco/observatory">Long Horizon Observatory</a> <span class="sep" aria-hidden="true">&middot;</span> <span class="stage" title="A preview: views, wording and data handling may change">Preview</span> <span class="outage-wrap"><button class="outage-icon" id="outage-icon" type="button" hidden aria-describedby="outage-pop" title="Data notice" aria-label="Data notice"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><circle cx="8" cy="8" r="6.6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 4.4v4.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="11.4" r="0.9" fill="currentColor"/></svg><span>Data</span></button><span class="outage-pop" id="outage-pop" role="tooltip"></span></span><span class="boat-wrap" data-boat-mast></span></p>
         <p class="mast-caveat">Provisional observations and model forecasts, not for navigation. Use of this site is subject to the <a href="/terms/">Terms</a>. <a href="/about/#limits">Limitations</a></p>
       </div>
       <p class="outage mast-outage" id="outage" role="status" hidden></p>
@@ -98,6 +100,7 @@
           <button class="tab" type="button" data-var="salinity" aria-pressed="false">Salinity</button>
           <button class="tab" type="button" data-var="wind" aria-pressed="false">Wind &amp; waves</button>
           <button class="tab" type="button" data-var="currents" aria-pressed="false">Currents</button>
+          <button class="tab" type="button" data-var="comfort" aria-pressed="false">Comfort</button>
           <button class="tab" type="button" data-var="rivers" aria-pressed="false">Rivers</button>
           <button class="tab" type="button" data-var="tides" aria-pressed="false">Tides</button>
         </div>

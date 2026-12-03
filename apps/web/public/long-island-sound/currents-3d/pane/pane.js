@@ -117,7 +117,7 @@ const THEMES = {
         bg: '#0d1418', ink: '#ffffff', inkSoft: 'rgba(255,255,255,0.85)', dim: '#9aa8b3',
         faint: '#6f7c86', rule: 'rgba(255,255,255,0.18)', accent: '#decf03', panel: 'rgba(26,31,36,0.92)',
         buttonInk: '#111111', edge: [1, 1, 1], edgeAlpha: 0.13, arrow: '#decf03', label: '#ffffff',
-        sea: [[11, 18, 22], [22, 32, 38], [36, 46, 52]],     // deep, mid, shallow (L* about 6 to 18)
+        sea: [[44, 56, 64], [70, 84, 92], [104, 116, 122]], // survey bed: deep, mid, shallow (L* about 23 to 48)
         land: [[46, 43, 38], [70, 66, 58]],                  // low, high
         nbed: [[52, 55, 58], [150, 155, 159]],              // model bed gray, shallow to deep
         ramp: RAMP_DARK, tracer: TRACER_DARK, diverging: DIVERGING_DARK,
@@ -669,7 +669,7 @@ export function mountPane(el, opts = {}) {
         else if (k === 'secLine') { if (objs.secLine) objs.secLine.visible = state.secLine; }
         else if (k === 'buoy' || k === 'buoyDeep') updateBuoy();
         else if (k === 'showMeas' || k === 'showModel' || k === 'showDiff') applyTime();
-        if (k === 'edges') updateCurtain();
+        if (k === 'edges') { updateCurtain(); updateBeds(); } // the bed's mesh lines as well as the cells'
         needsRender = true;
     }
     onControl('');
@@ -1004,7 +1004,8 @@ export function mountPane(el, opts = {}) {
         g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(nx * nyy * 3), 3));
         g.setIndex(new THREE.BufferAttribute(idx, 1));
         // Normals in the exaggerated frame, recomputed when the exaggeration changes.
-        const mat = track(new THREE.MeshLambertMaterial({ vertexColors: true }));
+        // Both sides, as the model bed: seen from below (under the streamlines) it would otherwise vanish.
+        const mat = track(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
         objs.dem = new THREE.Mesh(g, mat);
         world.add(objs.dem);
         dem.normalsFor = -1;

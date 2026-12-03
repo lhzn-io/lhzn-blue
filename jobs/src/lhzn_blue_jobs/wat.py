@@ -229,3 +229,185 @@ def build(prev: dict | None, runs: dict[str, dict], currents: dict, mesh: dict, 
         "arrow_level": arrow_levels(lon, lat).astype(int).tolist() if cells else [],
         "frames": kept,
     }
+
+
+# ---------------------------------------------------------------------------------------------
+# On NECOFS's wave nodes (a waterway without NWPS: the Piscataqua Region)
+#
+# The waves are NECOFS's own forecast on its mesh nodes (fields/necofs-waves.json, wave_grids.region_build): height,
+# mean period (T0m1, not peak) and the direction of travel, every 3 hours. A mean period is shorter than the peak
+# period, so r = u_par / c0 is larger for the same current and the level errs high. The operational wave forecast is
+# WAVEWATCH III on the GOM7 mesh (the file's title and history, "ww3_gom6"), not the FVCOM-SWAVE of the coupled
+# NECOFS papers; the file does not say whether FVCOM's currents force it. If they do, part of the steepening is counted
+# twice. At the Piscataqua's entrance the region's file shows no tidal swing in wave height at its 5 cm steps
+# (2026-12-03), so the index is applied as over NWPS. Each currents step (hourly) takes the nearest waves frame within NODE_REACH_S.
+# A node's current is the mean of the elements whose centers lie nearer it than any other node, else the nearest
+# element within NEAREST_KM. The file lists the nodes that reach level 1 in any frame, with each node's median dual
+# cell (the area its value stands for), so the page draws them with no other file.
+
+NODE_REACH_S = 5400  # half the 3-hour gap between NECOFS waves frames
+NODES_VERSION = 1
+
+
+def decode_waves(doc: dict) -> tuple[dict, list[dict]]:
+    """The NECOFS model of a necofs-waves.json document, and its frames as arrays (hs m, tp s, travel deg; NaN where
+    none), each with its valid time."""
+    import base64
+
+    enc = doc["encoding"]
+    model = doc["models"]["necofs"]
+    none = enc["none"]
+
+    def arr(s: str, step: float) -> np.ndarray:
+        q = np.frombuffer(base64.b64decode(s), dtype=np.uint8).astype(np.float64)
+        out = q * step
+        out[q == none] = np.nan
+        return out
+
+    frames = [{"valid": datetime.strptime(f["valid_time"], "%Y-%m-%dT%H:%MZ"), "hs": arr(f["hs"], enc["hs_step"]),
+               "tp": arr(f["tp"], enc["tp_step"]), "to": arr(f["dir"], enc["dir_step"])} for f in model["frames"]]
+    return model, frames
+
+
+def node_currents(lon: np.ndarray, lat: np.ndarray, mesh: dict) -> tuple[np.ndarray, np.ndarray]:
+    """For each element center, the node it averages into (the nearest node; -1 when over NEAREST_KM away), and for
+    each node with no element of its own, the nearest element within NEAREST_KM (-1: none)."""
+    from scipy.spatial import cKDTree
+
+    xy = np.asarray(mesh["centres"], dtype=np.float64)
+    coslat = math.cos(math.radians(float(np.mean(lat))))
+    d, owner = cKDTree(np.c_[lon * coslat, lat]).query(np.c_[xy[:, 0] * coslat, xy[:, 1]])
+    owner = np.where(d * 111.2 <= NEAREST_KM, owner, -1)
+    has = np.zeros(lon.size, dtype=bool)
+    has[owner[owner >= 0]] = True
+    standin = np.full(lon.size, -1, dtype=np.int64)
+    empty = np.where(~has)[0]
+    if empty.size:
+        d2, k = cKDTree(np.c_[xy[:, 0] * coslat, xy[:, 1]]).query(np.c_[lon[empty] * coslat, lat[empty]])
+        near = d2 * 111.2 <= NEAREST_KM
+        standin[empty[near]] = k[near]
+    return owner, standin
+
+
+def dual_rings(lon: np.ndarray, lat: np.ndarray, tri, nodes) -> list[list[list[float]]]:
+    """Median dual cells of the given nodes (as the page's dual-cells.ts): the centroids of the triangles around each
+    node and the midpoints of its edges, in angle order; a node on the mesh's edge also passes through itself. Closed
+    rings, coordinates to 5 decimals; an empty list for a node no triangle uses."""
+    t = np.asarray(tri, dtype=np.int64).reshape(-1, 3)
+    edges = np.sort(np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), axis=1)
+    uniq, count = np.unique(edges, axis=0, return_counts=True)
+    single = {(int(a), int(b)) for (a, b), c in zip(uniq, count) if c == 1}
+    out = []
+    for i in nodes:
+        i = int(i)
+        rows = np.where((t == i).any(axis=1))[0]
+        if not rows.size:
+            out.append([])
+            continue
+        pts, seen, edge = [], set(), False
+        for r in rows:
+            a, b, c = (int(x) for x in t[r])
+            pts.append(((lon[a] + lon[b] + lon[c]) / 3, (lat[a] + lat[b] + lat[c]) / 3))
+            for o in (a, b, c):
+                if o == i:
+                    continue
+                k = (min(i, o), max(i, o))
+                if k in seen:
+                    continue
+                seen.add(k)
+                pts.append(((lon[i] + lon[o]) / 2, (lat[i] + lat[o]) / 2))
+                edge |= k in single
+        if edge:
+            pts.append((lon[i], lat[i]))
+        cos = math.cos(math.radians(lat[i]))
+        p = np.asarray(pts)
+        p = p[np.argsort(np.arctan2(p[:, 1] - lat[i], (p[:, 0] - lon[i]) * cos))]
+        ring = [[round(float(x), 5), round(float(y), 5)] for x, y in p]
+        out.append(ring + [ring[0]])
+    return out
+
+
+def build_nodes(prev: dict | None, waves_doc: dict, currents: dict, mesh: dict, end: datetime) -> dict | None:
+    """The map file on NECOFS's wave nodes, or None when it would be the held one (the same waves run and currents
+    file) or nothing is left in its window. Layout as build()'s, with ``grid: {type: "nodes", n}`` and, beside
+    ``cells``, each cell's ``lon``, ``lat`` and median dual ``rings``."""
+    from .fields import arrow_levels
+
+    model, wframes = decode_waves(waves_doc)
+    g = model["grid"]
+    lon, lat = np.asarray(g["lon"], dtype=np.float64), np.asarray(g["lat"], dtype=np.float64)
+    n = lon.size
+    grid = {"type": "nodes", "n": int(n)}
+    inputs = {"waves_run": model.get("run"), "currents_run": currents.get("generated_at"), "box": waves_doc.get("box")}
+    if prev and (prev.get("version") != NODES_VERSION or prev.get("grid") != grid or prev.get("box") != inputs["box"]):
+        prev = None
+    if prev and prev.get("inputs") == inputs:
+        return None
+    owner, standin = node_currents(lon, lat, mesh)
+    now = end.replace(tzinfo=None, minute=0, second=0, microsecond=0)
+    lo, hi = now - timedelta(hours=BACK), now + timedelta(hours=AHEAD)
+    t0 = datetime.strptime(currents["t0"], "%Y-%m-%dT%H:%M:%SZ")
+    frames: dict[str, dict] = {f["valid_time"]: f for f in (prev or {}).get("frames", [])}
+    for k in range(int(currents["steps"])):
+        valid = t0 + timedelta(seconds=k * int(currents["step"]))
+        if not lo <= valid <= hi or not wframes:
+            continue
+        w = min(wframes, key=lambda f: abs((f["valid"] - valid).total_seconds()))
+        if abs((w["valid"] - valid).total_seconds()) > NODE_REACH_S:
+            continue
+        vkey = f"{valid:%Y-%m-%dT%H:%MZ}"
+        u = np.asarray(currents["u"][k], dtype=np.float64) / 100.0
+        v = np.asarray(currents["v"][k], dtype=np.float64) / 100.0
+        cu, cv = current_on_cells(u, v, owner, standin, n)
+        lv, s = levels(w["hs"], w["tp"], w["to"], cu, cv)
+        idx = np.where(lv > 0)[0]
+        frames[vkey] = {
+            "valid_time": vkey,
+            "cycle": f"{w['valid']:%Y-%m-%dT%H:%MZ}",
+            "lead": 0,
+            "currents_run": currents["generated_at"],
+            "i": idx.tolist(),
+            "lv": lv[idx].astype(int).tolist(),
+            "s": [255 if not math.isfinite(x) else min(254, int(round(x * 10))) for x in s[idx]],
+            "u": np.round(cu[idx] * 100).astype(int).tolist(),
+            "v": np.round(cv[idx] * 100).astype(int).tolist(),
+            "hs": np.round(w["hs"][idx] * 100).astype(int).tolist(),
+            "tp": np.round(w["tp"][idx] * 10).astype(int).tolist(),
+            "to": np.round(w["to"][idx]).astype(int).tolist(),
+        }
+    kept = sorted((f for f in frames.values() if lo <= datetime.strptime(f["valid_time"], "%Y-%m-%dT%H:%MZ") <= hi), key=lambda f: f["valid_time"])
+    if not kept:
+        return None
+    cells = sorted({i for f in kept for i in f["i"]})
+    ca = np.asarray(cells, dtype=np.int64)
+    counts = {lvl: sum(f["lv"].count(lvl) for f in kept) for lvl in (1, 2, 3, 4)}
+    log.info("wind against tide (nodes): %d frames, %d nodes ever active, node-frames by level %s", len(kept), len(cells), counts)
+    return {
+        "schema": SCHEMA,
+        "kind": "wind-against-tide",
+        "version": NODES_VERSION,
+        "label": "model-derived index",
+        "source": "NECOFS waves (WAVEWATCH III on the GOM7 mesh's nodes, mean period) with NECOFS FVCOM surface currents "
+        "(NECOFS/UMASSD: UMass Dartmouth SMAST), averaged over the elements nearest each node",
+        "attribution": "NECOFS/UMASSD (FVCOM, UMass Dartmouth SMAST)",
+        "method": "r = current along the wave direction / deep-water phase speed (g T / 2 pi, T the mean period); "
+        "steepness ratio S from wave action conservation (Longuet-Higgins and Stewart 1961); blocking at r <= -0.25",
+        "levels": {
+            "1": "the current steepens the waves",
+            "2": "steep, short seas likely",
+            "3": "breaking seas likely",
+            "4": "blocking: waves break at the current front",
+        },
+        "thresholds": {"min_current_ms": MIN_CURRENT, "min_hs_m": MIN_HS},
+        "units": {"s": "tenths (255: blocking)", "u": "cm/s", "v": "cm/s", "hs": "cm", "tp": "tenths of a second", "to": "deg true, toward"},
+        "generated_at": iso(end),
+        "box": inputs["box"],
+        "inputs": inputs,
+        "grid": grid,
+        "cells": cells,
+        "lon": [round(float(x), 5) for x in lon[ca]],
+        "lat": [round(float(y), 5) for y in lat[ca]],
+        "rings": dual_rings(lon, lat, g["tri"], cells),
+        "arrow_level": arrow_levels(lon[ca], lat[ca]).astype(int).tolist() if cells else [],
+        "frames": kept,
+    }

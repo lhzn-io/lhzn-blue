@@ -95,7 +95,7 @@ const FILES: Record<string, number> = {
   ...Object.fromEntries(
     ([["live.json", 300], ["history.json", 3600], ["fields/currents.bin", 3600], ["fields/currents-mesh.json", 86400],
       ["fields/sst.json", 3600], ["fields/sst-90d.bin", 3600], ["fields/hrrr-wind.json", 600], ["hrrr-history.json", 3600],
-      ["fields/necofs-waves.json", 3600], ["shore-tides.json", 3600], ["forecast-hrrr.json", 600]] as const).map(([f, s]) => [`v1/piscataqua-region/${f}`, s]),
+      ["fields/necofs-waves.json", 3600], ["fields/wind-against-tide.json", 3600], ["shore-tides.json", 3600], ["forecast-hrrr.json", 600]] as const).map(([f, s]) => [`v1/piscataqua-region/${f}`, s]),
   ),
 };
 

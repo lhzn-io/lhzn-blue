@@ -15,6 +15,8 @@ Its stations live in one registry (stations/piscataqua-region.json) and its outp
   v1/piscataqua-region/hrrr-history.json: HRRR's last forecast before each hour at the UNH buoys, the last 30 days,
   the stand-in the page draws where a buoy has no reading (``standin``), then the NECOFS waves over the same box on
   the mesh's own nodes (fields/necofs-waves.json, wave_grids.region_build), written when a new run appears; then
+  wind against tide on those nodes from the waves and the held currents (fields/wind-against-tide.json,
+  wat.build_nodes), written when either input is newer; then
   v1/piscataqua-region/forecast-hrrr.json: the HRRR cycles of the last few hours not yet held, read at every
   station (``hrrr_forecast``), in the Sound's page format (forecast.page_file), for the outlook and the next 48
   hours. No archive and no verification: those are the Sound's.
@@ -36,7 +38,7 @@ import pandas as pd
 
 from insitukit.erddap import NERACOOS_URL, Erddap
 
-from . import advisories, asos, fields, hrrr_grid, meters, outages, piscataqua, rivers, shore, tides as tide_predictions, wave_grids
+from . import advisories, asos, fields, hrrr_grid, meters, outages, piscataqua, rivers, shore, tides as tide_predictions, wat, wave_grids
 from .build import Store, decode_frame, encode_frame, iso, now_utc
 
 log = logging.getLogger(__name__)
@@ -440,7 +442,9 @@ def publish_wind(store: Store) -> list[str]:
     """The HRRR 10 m wind over the box (with a margin for the map's wider views), then the buoys' HRRR stand-in."""
     reg = load()
     x0, y0, x1, y1 = reg["waterway"]["bbox"]
-    box = (x0 - 0.15, y0 - 0.1, x1 + 0.15, y1 + 0.1)
+    # Wider to the east (to 70.25 W): a wide window's home view reaches past 70.4 W, and the open Gulf adds few cells
+    # (NECOFS waves 3,692 to 3,751 nodes, 522 to 531 KB, 2026-12-03).
+    box = (x0 - 0.15, y0 - 0.1, x1 + 0.3, y1 + 0.1)
     failed: list[str] = []
     try:
         hrrr_grid.publish(store, key(reg, "fields/hrrr-wind.json"), box, with_history=False)
@@ -459,10 +463,29 @@ def publish_wind(store: Store) -> list[str]:
     except Exception as exc:  # the held file stays; the page shows the hours it reaches
         outages.record(failed, "region necofs-waves", exc, log)
     try:
+        wind_against_tide(store, reg)
+    except Exception as exc:  # the held file stays
+        outages.record(failed, "region wind-against-tide", exc, log)
+    try:
         hrrr_forecast(store)
     except Exception as exc:  # the held file stays: its newest cycles reach 48 h
         outages.record(failed, "region forecast-hrrr", exc, log)
     return failed
+
+
+def wind_against_tide(store: Store, reg: dict, end: datetime | None = None) -> None:
+    """Wind against tide on NECOFS's wave nodes (wat.build_nodes), from the held waves and currents files; written
+    only when either is newer than the ones the held file was built from."""
+    waves = store.read_json(key(reg, "fields/necofs-waves.json"))
+    mesh = store.read_json(key(reg, "fields/currents-mesh.json"))
+    currents = fields.read_currents(store, key(reg, "fields/currents"))
+    if not (waves and mesh and currents):
+        log.info("region wind against tide: waves, mesh or currents not held yet")
+        return
+    rel = key(reg, "fields/wind-against-tide.json")
+    doc = wat.build_nodes(store.read_json(rel), waves, currents, mesh, end or now_utc())
+    if doc is not None:
+        store.write_json(rel, doc, max_age=3600)
 
 
 # ---------------------------------------------------------------------------------------------

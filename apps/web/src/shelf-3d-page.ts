@@ -50,6 +50,7 @@ interface PaneOpts {
   place?: Record<string, unknown>;
   onReady?: (range: { t0: number; t1: number }) => void;
   onChange?: () => void;
+  onTrackEdit?: (points: [number, number][], final: boolean) => void;
 }
 
 interface BoxDef {
@@ -213,8 +214,8 @@ function wireLeader(el: HTMLElement, i: number): void {
   for (const ev of ["pointerdown", "wheel", "keydown", "touchstart"]) el.addEventListener(ev, () => (leader = i), { capture: true, passive: true });
 }
 
-// ---- The seabed section under the views: a line through the box's center, down the survey's mean slope (a plane
-// fitted to the views' seabed grid), from edge to edge, sampled every SEC_STEP m. Each bed as the views draw it: the
+// ---- The seabed section under the views: by default a line through the box's center, down the survey's mean slope
+// (a plane fitted to the views' seabed grid), from edge to edge; either view can move it. Sampled every SEC_STEP m. Each bed as the views draw it: the
 // survey grid (bilinear), NECOFS's node depths inside each triangle, DOPPIO's as the model sees it (quadBed: the
 // cell's depth at its center, its neighbors' means at its corners); each model's drawn bands at rest from siglev.f32.
 const SEC_STEP = 100;
@@ -296,31 +297,43 @@ function demAt(d: Dem, e: number, n: number): number {
   const at = (a: number, b: number) => (d.z[b * d.nx + a] === d.nodata ? NaN : d.z[b * d.nx + a] * d.scale);
   return (1 - ty) * ((1 - tx) * at(i, j) + tx * at(i + 1, j)) + ty * ((1 - tx) * at(i, j + 1) + tx * at(i + 1, j + 1));
 }
-/** The triangle holding a point and its weights, or -1 (a scan: the boxes hold a few thousand triangles). */
-function locate(b: Bed, e: number, n: number, w: number[]): number {
-  const P = b.nodes, T = b.tri;
-  for (let k = 0; k < T.length / 3; k++) {
+/** The triangle holding a point and its weights, or -1: the hint (the last sample's) first, then a scan (the boxes
+ * hold a few thousand triangles). */
+function locate(b: Bed, e: number, n: number, w: number[], hint = -1): number {
+  const P = b.nodes, T = b.tri, nT = T.length / 3;
+  const inside = (k: number): boolean => {
     const a = 3 * T[3 * k], c = 3 * T[3 * k + 1], d = 3 * T[3 * k + 2];
     const ax = P[a], ay = P[a + 1];
     const bx = P[c] - ax, by = P[c + 1] - ay, cx = P[d] - ax, cy = P[d + 1] - ay;
     const px = e - ax, py = n - ay;
-    if (px < Math.min(0, bx, cx) || px > Math.max(0, bx, cx) || py < Math.min(0, by, cy) || py > Math.max(0, by, cy)) continue;
+    if (px < Math.min(0, bx, cx) || px > Math.max(0, bx, cx) || py < Math.min(0, by, cy) || py > Math.max(0, by, cy)) return false;
     const det = bx * cy - cx * by;
-    if (!det) continue;
+    if (!det) return false;
     const w1 = (px * cy - cx * py) / det, w2 = (bx * py - px * by) / det, w0 = 1 - w1 - w2;
-    if (w0 >= -1e-9 && w1 >= -1e-9 && w2 >= -1e-9) {
-      [w[0], w[1], w[2]] = [w0, w1, w2];
-      return k;
-    }
-  }
+    if (!(w0 >= -1e-9 && w1 >= -1e-9 && w2 >= -1e-9)) return false;
+    [w[0], w[1], w[2]] = [w0, w1, w2];
+    return true;
+  };
+  if (hint >= 0 && hint < nT && inside(hint)) return hint;
+  for (let k = 0; k < nT; k++) if (inside(k)) return k;
   return -1;
 }
 interface Line3 {
   sec: Section;
-  pts: [number, number][]; // its ends, east and north m
+  pts: [number, number][]; // its ends, east and north m, as the views have them
+  run: [number, number][]; // the same, in the plot's order: the shallower end first
   bearing: number;
+  custom: boolean; // moved from the default line
 }
-function buildLine(dem: Dem, nec: Bed, dop: Bed): Line3 {
+interface Beds {
+  dem: Dem;
+  nec: Bed;
+  dop: Bed;
+  dq: Quads;
+}
+type Ends = [number, number][];
+/** The default line: through the box's center (0, 0), down the survey's mean slope, from edge to edge, 1% inside. */
+function defaultEnds(dem: Dem): Ends {
   // The survey's mean slope: least squares z = a + b e + c n over the grid's water cells (every second one).
   let s1 = 0, se = 0, sn = 0, see = 0, snn = 0, sen = 0, sz = 0, sze = 0, szn = 0;
   for (let j = 0; j < dem.ny; j += 2) for (let i = 0; i < dem.nx; i += 2) {
@@ -336,18 +349,26 @@ function buildLine(dem: Dem, nec: Bed, dop: Bed): Line3 {
     const b = (Cze * Cnn - Czn * Cen) / det, c = (Czn * Cee - Cze * Cen) / det, len = Math.hypot(b, c);
     if (len > 1e-6) [ux, uy] = [-b / len, -c / len];
   }
-  // From edge to edge of the grid through its center (0, 0), 1% inside.
   const lim = (lo: number, hi: number, u: number) => (Math.abs(u) < 1e-9 ? Infinity : Math.min(Math.abs(lo / u), Math.abs(hi / u)));
   const t = 0.99 * Math.min(lim(dem.x0, dem.x1, ux), lim(dem.y0, dem.y1, uy));
-  const nS = Math.floor((2 * t) / SEC_STEP) + 1;
+  return [[-ux * t, -uy * t], [ux * t, uy * t]];
+}
+/** Each bed sampled every SEC_STEP m from the shallower end (by the survey) to the other, as the plot reads. */
+function sampleLine(b: Beds, pts: Ends, custom: boolean): Line3 {
+  const { dem, nec, dop, dq } = b;
+  const za = demAt(dem, pts[0][0], pts[0][1]), zb = demAt(dem, pts[1][0], pts[1][1]);
+  const run: Ends = zb > za ? [pts[1], pts[0]] : [pts[0], pts[1]]; // z up: the greater, the shallower
+  const [[e0, n0], [e1, n1]] = run, L = Math.hypot(e1 - e0, n1 - n0), ux = (e1 - e0) / L, uy = (n1 - n0) / L;
+  const nS = Math.floor(L / SEC_STEP) + 1;
   const sec: Section = { km: [], survey: [], necofs: [], doppio: [], sigma: [], sigmaD: [], bearing: 0, sources: dem.sources, at: [0, 0] };
   const w = [0, 0, 0];
-  const dq = quadBed(dop), dC = dop.n >> 2;
+  const dC = dop.n >> 2;
+  let k = -1, kd = -1;
   for (let q = 0; q < nS; q++) {
-    const s = -t + q * SEC_STEP, e = ux * s, n = uy * s;
-    sec.km.push((q * SEC_STEP) / 1000);
+    const s = q * SEC_STEP, e = e0 + ux * s, n = n0 + uy * s;
+    sec.km.push(s / 1000);
     sec.survey.push(demAt(dem, e, n));
-    const k = locate(nec, e, n, w);
+    k = locate(nec, e, n, w, k);
     let h = NaN;
     let sig: number[] | null = null;
     if (k >= 0) {
@@ -359,7 +380,7 @@ function buildLine(dem: Dem, nec: Bed, dop: Bed): Line3 {
     sec.necofs.push(-h);
     sec.sigma.push(sig);
     // DOPPIO: the triangle found names the cell (2c and 2c + 1); then the cell's four triangles about its center.
-    const kd = locate(dop, e, n, w);
+    kd = locate(dop, e, n, w, kd);
     const c = kd >= 0 ? kd >> 1 : -1, nd = [0, 1, 2, 3].map((j) => 4 * c + j);
     const qw = c >= 0 ? quadWeights(e, n, nd.map((i) => dop.nodes[3 * i]), nd.map((i) => dop.nodes[3 * i + 1])) : null;
     const mix = (corner: (i: number) => number, center: number) =>
@@ -369,7 +390,55 @@ function buildLine(dem: Dem, nec: Bed, dop: Bed): Line3 {
     sec.sigmaD!.push(qw && cs && ks ? Array.from({ length: dq.levels }, (_, l) => mix((i) => cs[l * dop.n + i], ks[l * dC + c])) : null);
   }
   sec.bearing = ((Math.atan2(ux, uy) * 180) / Math.PI + 360) % 360;
-  return { sec, pts: [[-ux * t, -uy * t], [ux * t, uy * t]], bearing: sec.bearing };
+  return { sec, pts: pts.map((p) => [p[0], p[1]]), run: run.map((p) => [p[0], p[1]]), bearing: sec.bearing, custom };
+}
+
+// ---- Moving the line: a drag on its ends or middle in either view (pane.js onTrackEdit) resamples the beds, moves
+// the line in the other view and redraws the plot, once a frame; on release the ends go in the link (?sec= east,
+// north of each end in km from the box's center). Reset line returns to the default.
+let beds: Beds | null = null;
+let defEnds: Ends | null = null;
+let editFrame = 0;
+let editEnds: { from: number; pts: Ends } | null = null;
+const SEC_PARAM = "sec";
+const isDefault = (pts: Ends) => !!defEnds && pts.every((p, i) => Math.hypot(p[0] - defEnds![i][0], p[1] - defEnds![i][1]) < 1);
+function setLine(pts: Ends, skip = -1): void {
+  if (!beds) return;
+  line = sampleLine(beds, pts, !isDefault(pts));
+  panes.forEach((p, i) => { if (i !== skip) p.setTrack(line!.pts); });
+  drawSection();
+}
+function writeLineUrl(): void {
+  const u = new URL(location.href);
+  if (line?.custom) u.searchParams.set(SEC_PARAM, line.pts.flat().map((v) => (v / 1000).toFixed(2)).join(","));
+  else u.searchParams.delete(SEC_PARAM);
+  history.replaceState(history.state, "", u.toString().replace(/%2C/g, ",")); // commas read better in a link
+}
+/** The ends from the link, inside the survey grid and at least 2 km apart, or null. */
+function readLineUrl(dem: Dem): Ends | null {
+  const v = (new URLSearchParams(location.search).get(SEC_PARAM) ?? "").split(",").map((x) => Number(x) * 1000);
+  if (v.length !== 4 || !v.every(Number.isFinite)) return null;
+  const ix = 0.01 * (dem.x1 - dem.x0), iy = 0.01 * (dem.y1 - dem.y0);
+  const cl = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
+  const pts: Ends = [[v[0], v[1]], [v[2], v[3]]].map(([e, n]) => [cl(e, dem.x0 + ix, dem.x1 - ix), cl(n, dem.y0 + iy, dem.y1 - iy)]);
+  return Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]) >= 2000 ? pts : null;
+}
+function trackEdited(from: number, pts: Ends, final: boolean): void {
+  editEnds = { from, pts };
+  if (final) {
+    cancelAnimationFrame(editFrame);
+    editFrame = 0;
+    setLine(pts, from);
+    editEnds = null;
+    writeLineUrl();
+    return;
+  }
+  if (editFrame) return;
+  editFrame = requestAnimationFrame(() => {
+    editFrame = 0;
+    if (editEnds) setLine(editEnds.pts, editEnds.from);
+    editEnds = null;
+  });
 }
 
 let line: Line3 | null = null;
@@ -391,12 +460,15 @@ function drawSection(): void {
   };
   const pick = (k: "necofs" | "doppio", label: string) => `<button type="button" class="tab" data-sec-compare="${k}" aria-pressed="${secCompare === k}">${label}</button>`;
   const name = secCompare === "necofs" ? "NECOFS" : "DOPPIO";
+  const km = sec.km[sec.km.length - 1].toFixed(sec.km[sec.km.length - 1] < 10 ? 1 : 0);
   body.innerHTML = `
-    <p class="sh-sec-where">${sec.km[sec.km.length - 1].toFixed(0)} km through the box's center, down the survey seabed's mean slope toward ${Math.round(line.bearing)}&deg;, from ${ll(line.pts[0])} to ${ll(line.pts[1])} (deeper water on the right)${exag > 1 ? `; depth stretched about ${exag}x` : ""}.</p>
+    <p class="sh-sec-where">${km} km ${line.custom ? "" : "through the box's center, down the survey seabed's mean slope "}toward ${Math.round(line.bearing)}&deg;, from ${ll(line.run[0])} to ${ll(line.run[1])}${line.custom ? "" : " (deeper water on the right)"}${exag > 1 ? `; depth stretched about ${exag}x` : ""}.
+      Drag the line's ends in either view to move the section, or its middle to slide it.</p>
     <div class="sh-sec-tools"><span class="sh-sec-tg" role="group" aria-label="Fill">Fill: ${pick("necofs", "NECOFS")}${pick("doppio", "DOPPIO")}</span>
       <label><input type="checkbox" data-sec-layers${secLayers ? " checked" : ""}/> NECOFS layers</label>
       <label><input type="checkbox" data-sec-dlayers${secDLayers ? " checked" : ""}/> DOPPIO layers</label>
-      <label><input type="checkbox" data-sec-show${secShow ? " checked" : ""}/> Line in the views</label></div>
+      <label><input type="checkbox" data-sec-show${secShow ? " checked" : ""}/> Line in the views</label>
+      ${line.custom ? `<button type="button" class="tab" data-sec-reset>Reset line</button>` : ""}</div>
     ${sectionSvg(sec, { compare: secCompare, layers: secLayers, dlayers: secDLayers, depth: 0, width, height })}
     <div class="sh-sec-key">
       <span><i class="sec-sw sec-sw-survey"></i>Survey seabed</span>
@@ -418,6 +490,11 @@ function drawSection(): void {
 function wireSection(): void {
   const body = $("s3-sec-body");
   body.addEventListener("click", (e) => {
+    if ((e.target as HTMLElement).closest("[data-sec-reset]")) {
+      if (defEnds) setLine(defEnds);
+      writeLineUrl();
+      return;
+    }
     const c = (e.target as HTMLElement).closest<HTMLElement>("[data-sec-compare]");
     if (!c) return;
     secCompare = c.dataset.secCompare as "necofs" | "doppio";
@@ -448,9 +525,9 @@ async function section(): Promise<void> {
   try {
     const base = `${TILES}3d/${BOX.key}/`;
     const [dem, nec, dop] = await Promise.all([loadDem(base), loadBed(`${base}necofs/`), loadBed(`${base}doppio/`)]);
-    line = buildLine(dem, nec, dop);
-    for (const p of panes) p.setTrack(line.pts);
-    drawSection();
+    beds = { dem, nec, dop, dq: quadBed(dop) };
+    defEnds = defaultEnds(dem);
+    setLine(readLineUrl(dem) ?? defEnds);
   } catch (e) {
     console.warn("section:", e);
     $("s3-sec-body").innerHTML = `<p class="sh-sec-where">The section could not load.</p>`;
@@ -497,6 +574,7 @@ function wireBox(): void {
   $("lede").textContent = BOX.lede;
   sel.addEventListener("change", () => {
     const u = new URL(location.href);
+    u.searchParams.delete(SEC_PARAM); // a line belongs to its box
     if (sel.value === BOXES[0].key) u.searchParams.delete("box");
     else u.searchParams.set("box", sel.value);
     location.assign(u.toString());
@@ -523,6 +601,7 @@ async function main(): Promise<void> {
       place: m.place,
       onReady: (r) => ready(i, r),
       onChange: () => synced(i),
+      onTrackEdit: (pts, final) => trackEdited(i, pts, final),
     });
     pane.setTheme(light());
     pane.setUnits("kt");

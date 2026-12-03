@@ -345,6 +345,8 @@ export function mountPane(el, opts = {}) {
     const buoyIn = opts.buoy && Array.isArray(opts.buoy.t) ? opts.buoy : null;
     const onReady = typeof opts.onReady === 'function' ? opts.onReady : null;
     const onChange = typeof opts.onChange === 'function' ? opts.onChange : null; // a control or the camera moved
+    // The section line's ends moved by a drag in the view: onTrackEdit([[e, n], [e, n]], final), final on release.
+    const onTrackEdit = typeof opts.onTrackEdit === 'function' ? opts.onTrackEdit : null;
     const showTitle = opts.title !== false;
     const showControls = opts.controls !== false;
     // Optional layers, off unless asked for: the survey seabed (dem.*), particle tracks (tracks.*) and a measured
@@ -664,7 +666,7 @@ export function mountPane(el, opts = {}) {
         else if (k === 'lines' || k === 'lineColor' || k === 'lineDepth') updateLines();
         else if (k === 'pen') { for (const o of [objs.lines, objs.linesOld]) if (o) penUniforms(o.material); }
         else if (k === 'meshOpacity') edgeOpacity();
-        else if (k === 'secLine') { if (objs.secLine) objs.secLine.visible = state.secLine; }
+        else if (k === 'secLine') { for (const o of [objs.secLine, objs.secEnds]) if (o) o.visible = state.secLine; }
         else if (k === 'buoy' || k === 'buoyDeep') updateBuoy();
         else if (k === 'showMeas' || k === 'showModel' || k === 'showDiff') applyTime();
         if (k === 'edges') { updateCurtain(); updateBeds(); } // the bed's mesh lines as well as the cells'
@@ -901,6 +903,7 @@ export function mountPane(el, opts = {}) {
         nav.saveHome(); // the gamepad's A button returns here
         if (pendingCam) { applyCam(pendingCam); pendingCam = null; }
         buildSecLine();
+        if (onTrackEdit) wireTrackDrag();
     }
 
     // ---- section line (setTrack): a line over the survey seabed, lifted TRACK_LIFT m, with the same line on the
@@ -917,6 +920,10 @@ export function mountPane(el, opts = {}) {
     }
     function buildSecLine() {
         if (objs.secLine) { world.remove(objs.secLine); objs.secLine.geometry.dispose(); objs.secLine.material.dispose(); objs.secLine = null; }
+        if (objs.secEnds) {
+            world.remove(objs.secEnds); objs.secEnds.geometry.dispose(); objs.secEnds.material.map.dispose(); objs.secEnds.material.dispose();
+            objs.secEnds = null;
+        }
         if (!secLine || !world || !dem || secLine.length < 2) { needsRender = true; return; }
         // Densified to about 150 m, the DEM's spacing, so the bed line follows the relief.
         const pts = [];
@@ -939,7 +946,126 @@ export function mountPane(el, opts = {}) {
         objs.secLine.renderOrder = 10;
         objs.secLine.visible = state.secLine;
         world.add(objs.secLine);
+        // Grab handles at the surface line's ends, when the page lets the line be dragged.
+        if (onTrackEdit && secLine.length === 2) {
+            const eg = new THREE.BufferGeometry();
+            eg.setAttribute('position', new THREE.BufferAttribute(new Float32Array([a[0], TRACK_LIFT, -a[1], z[0], TRACK_LIFT, -z[1]]), 3));
+            objs.secEnds = new THREE.Points(eg, new THREE.PointsMaterial({
+                size: 15, sizeAttenuation: false, map: endTexture(), transparent: true, alphaTest: 0.2, depthTest: false,
+            }));
+            objs.secEnds.renderOrder = 11;
+            objs.secEnds.visible = state.secLine;
+            world.add(objs.secEnds);
+        }
         needsRender = true;
+    }
+    function endTexture() {
+        const c = document.createElement('canvas');
+        c.width = c.height = 64;
+        const g = c.getContext('2d');
+        g.beginPath(); g.arc(32, 32, 26, 0, 2 * Math.PI);
+        g.fillStyle = state.light ? '#1c2a48' : '#f4f1e8'; g.fill();
+        g.lineWidth = 8; g.strokeStyle = state.light ? '#ffffff' : '#1c2a48'; g.stroke();
+        const t = new THREE.CanvasTexture(c);
+        if (THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace;
+        return t;
+    }
+
+    // ---- dragging the section line (opts.onTrackEdit): an end, or the middle to slide the line parallel to itself,
+    // over the plane of its surface line, inside the survey grid. The press never reaches the camera's controls, so
+    // a drag on the line doesn't orbit the view; a press anywhere else does as before.
+    const TRACK_MIN = 2000; // m, the shortest line
+    let drag = null;
+    function trackEnds() {
+        return [secLine[0], secLine[secLine.length - 1]];
+    }
+    /** The ends on screen (client px), null where behind the camera. */
+    function trackScreen() {
+        const r = renderer.domElement.getBoundingClientRect(), v = new THREE.Vector3();
+        return trackEnds().map(([e, n]) => {
+            v.set(e, TRACK_LIFT, -n);
+            world.localToWorld(v).project(camera);
+            return v.z > 1 ? null : [r.left + ((v.x + 1) / 2) * r.width, r.top + ((1 - v.y) / 2) * r.height];
+        });
+    }
+    /** 0 or 1 for an end under the pointer, 2 for the line between them, else null. */
+    function trackHit(ev) {
+        if (!onTrackEdit || !secLine || secLine.length !== 2 || !state.secLine || !objs.secEnds || !camera) return null;
+        const [p, q] = trackScreen(), R = ev.pointerType === 'touch' ? 24 : 12;
+        const d = (s) => (s ? Math.hypot(ev.clientX - s[0], ev.clientY - s[1]) : Infinity);
+        const dp = d(p), dq = d(q);
+        if (Math.min(dp, dq) <= R) return dp <= dq ? 0 : 1;
+        if (!p || !q) return null;
+        const ux = q[0] - p[0], uy = q[1] - p[1], L2 = ux * ux + uy * uy;
+        const t = L2 ? ((ev.clientX - p[0]) * ux + (ev.clientY - p[1]) * uy) / L2 : -1;
+        return t > 0 && t < 1 && Math.hypot(ev.clientX - (p[0] + t * ux), ev.clientY - (p[1] + t * uy)) <= 0.75 * R ? 2 : null;
+    }
+    /** The point under the pointer on the surface line's plane, [east, north] m, or null above the horizon. */
+    function trackGround(ev) {
+        const r = renderer.domElement.getBoundingClientRect();
+        const ndc = new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, 1 - ((ev.clientY - r.top) / r.height) * 2);
+        const rc = new THREE.Raycaster();
+        rc.setFromCamera(ndc, camera);
+        const y = world.localToWorld(new THREE.Vector3(0, TRACK_LIFT, 0)).y;
+        const hit = rc.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -y), new THREE.Vector3());
+        if (!hit) return null;
+        world.worldToLocal(hit);
+        return [hit.x, -hit.z];
+    }
+    function wireTrackDrag() {
+        const cv = renderer.domElement;
+        const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+        root.addEventListener('pointerdown', (ev) => {
+            if (ev.target !== cv) return;
+            if (drag) { ev.stopPropagation(); ev.preventDefault(); return; } // a second finger: no pinch mid-drag
+            if (ev.button > 0) return;
+            const h = trackHit(ev), g = h === null ? null : trackGround(ev);
+            if (!g) return;
+            ev.stopPropagation(); ev.preventDefault();
+            const ends = trackEnds().map((q) => q.slice());
+            drag = { h, id: ev.pointerId, g, ends, off: h < 2 ? [ends[h][0] - g[0], ends[h][1] - g[1]] : [0, 0], moved: false };
+            cv.setPointerCapture(ev.pointerId);
+            cv.style.cursor = 'grabbing';
+        }, { capture: true });
+        root.addEventListener('pointermove', (ev) => {
+            if (!drag) {
+                if (ev.pointerType === 'mouse' && ev.target === cv && !ev.buttons) cv.style.cursor = trackHit(ev) === null ? '' : 'grab';
+                return;
+            }
+            if (ev.pointerId !== drag.id) return;
+            ev.stopPropagation();
+            const g = trackGround(ev);
+            if (!g || !dem) return;
+            const m = dem.meta, ix = 0.01 * (m.x1 - m.x0), iy = 0.01 * (m.y1 - m.y0);
+            const x0 = m.x0 + ix, x1 = m.x1 - ix, y0 = m.y0 + iy, y1 = m.y1 - iy;
+            let [a, b] = drag.ends;
+            if (drag.h === 2) {
+                const de = clamp(g[0] - drag.g[0], x0 - Math.min(a[0], b[0]), x1 - Math.max(a[0], b[0]));
+                const dn = clamp(g[1] - drag.g[1], y0 - Math.min(a[1], b[1]), y1 - Math.max(a[1], b[1]));
+                [a, b] = [[a[0] + de, a[1] + dn], [b[0] + de, b[1] + dn]];
+            } else {
+                const p = [clamp(g[0] + drag.off[0], x0, x1), clamp(g[1] + drag.off[1], y0, y1)], o = drag.h === 0 ? b : a;
+                if (Math.hypot(p[0] - o[0], p[1] - o[1]) < TRACK_MIN) return;
+                if (drag.h === 0) a = p; else b = p;
+            }
+            secLine = [a, b];
+            drag.moved = true;
+            buildSecLine();
+            onTrackEdit([a.slice(), b.slice()], false);
+        }, { capture: true });
+        const end = (ev) => {
+            if (!drag || ev.pointerId !== drag.id) return;
+            ev.stopPropagation();
+            const moved = drag.moved;
+            drag = null;
+            cv.style.cursor = '';
+            if (cv.hasPointerCapture(ev.pointerId)) cv.releasePointerCapture(ev.pointerId);
+            if (moved) onTrackEdit(trackEnds().map((q) => q.slice()), true);
+        };
+        root.addEventListener('pointerup', end, { capture: true });
+        root.addEventListener('pointercancel', end, { capture: true });
+        // A double-click on the line is not the camera's pivot pick.
+        root.addEventListener('dblclick', (ev) => { if (ev.target === cv && trackHit(ev) !== null) ev.stopPropagation(); }, { capture: true });
     }
 
     function resetView() {
@@ -2054,7 +2180,7 @@ export function mountPane(el, opts = {}) {
         objs.hemi.intensity = state.light ? 1.9 : 1.4;
         objs.sun.intensity = state.light ? 1.3 : 1.6;
         if (HAS.dem) demColours();
-        if (objs.secLine) objs.secLine.material.color.set(state.light ? 0x1c2a48 : 0xf4f1e8);
+        if (objs.secLine) buildSecLine(); // the line's color and its handles'
         nbedColours();
         objs.nbedEdges.material.color.setRGB(...th.edge);
         objs.nbedEdges.material.opacity = edgeAlpha(th);

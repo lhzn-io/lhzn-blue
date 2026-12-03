@@ -17,7 +17,7 @@ body.wp { overflow-x: hidden; }
 .wp-lede { margin: 4px 0 0; max-width: 62ch; font: 400 15px/1.5 var(--sans); color: var(--dim); }
 .wp-fresh { margin: 0; font: 300 10.5px/1.6 var(--mono); color: var(--dim); }
 .wp-fresh .warn { color: var(--delayed); }
-.wp-back { margin: 0; font: 600 10px/1.2 var(--sans); letter-spacing: 0.2em; text-transform: uppercase; }
+.wp-back { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 0; font: 600 10px/1.2 var(--sans); letter-spacing: 0.2em; text-transform: uppercase; }
 .wp-back a { color: var(--accent); text-decoration: none; }
 .wp-back a:hover { color: var(--accent-hi); }
 

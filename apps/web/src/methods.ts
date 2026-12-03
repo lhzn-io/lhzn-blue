@@ -123,7 +123,7 @@ export const METHODS: Record<string, Method> = {
       "here, run every 6 hours) is read the same way, from NOAA's open data [[noaa2026gfsaws]], at its four nearest water " +
       "cells, every 3 hours to 168 hours ahead, " +
       "and linearly between; its typical miss is measured at the four buoys at its own lead times (6 to 168 hours) since " +
-      "January 2024: about 3.4 kt at 6 hours, rising to 5.0 kt at 168 (the Forecast verification page " +
+      "January 2024: about 3.4 kt at 6 hours, rising to 5.0 kt at 168 (the Forecast scores page " +
       "sets it beside HRRR's).",
     caveats:
       "Uncorrected model output: HRRR to 48 hours, then GFS, never blended. Not a substitute for the National Weather " +
@@ -202,7 +202,7 @@ export const METHODS: Record<string, Method> = {
       "(SWAN on a 1.8 km grid, run by NWS New York at 00 and 12 UTC) at the water cell nearest the buoy, at most 0.4 km away.",
     sources: "NOAA HRRR; NWS Nearshore Wave Prediction System (NOAA NOMADS). Every NWPS run is archived as published.",
     caveats:
-      "HRRR's typical error at each lead is measured against the buoys' own records (the Forecast verification page). " +
+      "HRRR's typical error at each lead is measured against the buoys' own records (the Forecast scores page). " +
       "NWPS is forced by the forecasters' wind grids rather than by observations and has not been verified against the " +
       "buoys' wave records, which are unavailable while their wave sensors are out.",
   },

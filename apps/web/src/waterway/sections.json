@@ -1,0 +1,49 @@
+{
+  "//": "Each waterway's pages, in nav order: [id, label, path, title]. vite.config.ts's waterwayNav fills <!--wnav:<waterway>:<id>--> in a page's HTML with these links, the page's own marked current.",
+  "long-island-sound": [
+    [
+      "conditions",
+      "Conditions",
+      "/long-island-sound/",
+      "Buoys, shore stations, rivers and the map"
+    ],
+    [
+      "tides",
+      "Tides",
+      "/long-island-sound/tides/",
+      "Water levels against the tide predictions"
+    ],
+    [
+      "models",
+      "Models",
+      "/long-island-sound/models/",
+      "Wind and wave models compared, each on its own grid"
+    ],
+    [
+      "3d",
+      "3D",
+      "/long-island-sound/currents-3d/",
+      "NECOFS currents in 3D"
+    ],
+    [
+      "forecasts",
+      "Forecasts",
+      "/long-island-sound/forecasts/",
+      "The models behind the forecasts, and their scores"
+    ]
+  ],
+  "northeast-shelf": [
+    [
+      "models",
+      "Models",
+      "/northeast-shelf/ocean-models/",
+      "NECOFS and DOPPIO currents compared, each on its own grid"
+    ],
+    [
+      "3d",
+      "3D",
+      "/northeast-shelf/ocean-models/3d/",
+      "NECOFS and DOPPIO on the shelf break in 3D"
+    ]
+  ]
+}

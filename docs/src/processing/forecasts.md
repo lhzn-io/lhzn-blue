@@ -16,7 +16,7 @@ forecast to 7 days in its own color. A step where the models meet is a model dif
 ## Typical error
 
 The forecast band is the model's mean absolute error against the four buoys, by lead time, since January 2024. About
-6 in 10 forecast hours fall within it. [Forecast verification](https://longhorizon.blue/long-island-sound/forecast/)
+6 in 10 forecast hours fall within it. [Forecast scores](https://longhorizon.blue/long-island-sound/forecasts/scores/)
 gives scores by lead time and wind speed.
 
 ## Past hours

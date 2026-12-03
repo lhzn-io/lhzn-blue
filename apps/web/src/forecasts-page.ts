@@ -1,5 +1,5 @@
 /**
- * "About the forecasts" (/long-island-sound/forecasts/): the models behind the site's forecasts, what each gives, how
+ * "Forecasts" (/long-island-sound/forecasts/): the models behind the site's forecasts, what each gives, how
  * finely each sees the water and how each has scored. The table and prose are in the page; this script draws:
  *
  * - Their grids: one small panel per model over the same patch of the eastern Sound (BOX, around The Race), finest
@@ -7,7 +7,7 @@
  *   canvas, no basemap: the cells are the subject. Data: v1/fields/currents-mesh.json (NECOFS), nwps-waves.json (its
  *   mesh only) and model-grids.json (the five wind models), the files the Sound's map and "Wind models compared" read.
  * - How they score: the wind models' mean absolute speed error by lead, 1 to 48 hours, one sparkline each on one shared
- *   scale, from the verification files behind "Forecast verification".
+ *   scale, from the verification files behind "Forecast scores".
  */
 import "./site.css";
 import "./away-links";

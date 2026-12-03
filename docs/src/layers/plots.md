@@ -183,7 +183,7 @@ Sources
 : NOAA HRRR; NWS Nearshore Wave Prediction System (NOAA NOMADS). Every NWPS run is archived as published.
 
 Caveats
-: HRRR's typical error at each lead is measured against the buoys' own records (the Forecast verification page). NWPS is forced by the forecasters' wind grids rather than by observations and has not been verified against the buoys' wave records, which are unavailable while their wave sensors are out.
+: HRRR's typical error at each lead is measured against the buoys' own records (the Forecast scores page). NWPS is forced by the forecasters' wind grids rather than by observations and has not been verified against the buoys' wave records, which are unavailable while their wave sensors are out.
 
 (method-advisory)=
 ### NWS marine advisories

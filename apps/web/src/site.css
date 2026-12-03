@@ -1427,3 +1427,21 @@ main.map-only .overview .map { min-height: 0; height: max(420px, calc(100svh - 2
 .pin-id { position: absolute; left: 100%; top: 50%; margin: -5px 0 0 5px; white-space: nowrap; }
 .glyph-key { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; font-size: inherit; }
 .glyph-key svg { vertical-align: -1px; }
+
+/* A waterway's pages, the same nav on each (vite.config.ts waterwayNav): the masthead links' look, the current page in
+   ink with a solid underline. */
+.wnav-link {
+  padding: 6px 0; font: 700 9.5px/1.2 var(--sans); letter-spacing: 0.2em; text-transform: uppercase; color: var(--accent);
+  text-decoration: underline; text-decoration-color: var(--accent-line); text-underline-offset: 3px;
+}
+.wnav-link:hover { color: var(--accent-hi); }
+.wnav-link[aria-current="page"] { color: var(--ink); text-decoration-color: currentColor; }
+
+/* The way up, on every page below a waterway's own: the eyebrow as a breadcrumb, longhorizon.blue first and the page's
+   parent last, each a link (underlined, so it reads as one; the brand line under the title leaves the site). */
+nav.crumbs { display: flex; flex-wrap: wrap; align-items: baseline; margin: 0; }
+.crumbs a { white-space: nowrap; color: var(--accent); text-decoration: underline; text-decoration-color: var(--accent-line); text-underline-offset: 4px; }
+.crumbs a:hover { color: var(--accent-hi); }
+.crumb-sep { margin: 0 0.35em 0 0.1em; color: var(--accent-line); }
+.mast-crumbs { font: 600 11px/1.2 var(--sans); letter-spacing: 0.24em; text-transform: uppercase; color: var(--accent); }
+.mast-crumbs .crumb-sep { margin-left: 0; }

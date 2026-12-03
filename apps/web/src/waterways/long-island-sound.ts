@@ -11,7 +11,7 @@ export const LONG_ISLAND_SOUND: StationDataWaterway = {
   called: "the Sound",
   operator: "LISICOS",
   oxygenAuthority: "Long Island Sound Partnership",
-  forecastPage: "/long-island-sound/forecast/",
+  forecastPage: "/long-island-sound/forecasts/scores/",
   zones: ["ANZ335", "ANZ331", "ANZ332"],
   zonesUrl: "/nws-zones-lis.json",
   advisories: { office: "New York" },

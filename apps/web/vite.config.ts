@@ -3,8 +3,28 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { defineConfig, loadEnv, type Plugin } from "vite";
 import plotPages from "./src/waterway/plot-pages.json";
+import sections from "./src/waterway/sections.json";
 
 const REPO = resolve(import.meta.dirname, "../..");
+
+/** Each waterway page's nav, the same on all of them: <!--wnav:<waterway>:<id>--> in the page's HTML becomes the
+ * waterway's pages as links (src/waterway/sections.json), the page's own marked current. Static HTML, so the links are
+ * there for readers without JavaScript and for crawlers. */
+function waterwayNav(): Plugin {
+  const table = sections as unknown as Record<string, [string, string, string, string][]>;
+  return {
+    name: "waterway-nav",
+    transformIndexHtml(html) {
+      return html.replace(/<!--wnav:([a-z0-9-]+):([a-z0-9-]+)-->/g, (_, w: string, here: string) => {
+        const list = table[w];
+        if (!list?.some(([id]) => id === here)) throw new Error(`waterway nav: no section ${w}:${here}`);
+        return list
+          .map(([id, label, path, title]) => `<a class="wnav-link" href="${path}" title="${title}"${id === here ? ' aria-current="page"' : ""}>${label}</a>`)
+          .join("\n        ");
+      });
+    },
+  };
+}
 
 // In development, serve /data/v1/* from the jobs' local output (`lhzn-blue-jobs ... --out out`).
 // In production the Worker proxies /data/v1/* from the public data bucket.
@@ -97,7 +117,7 @@ function devStyles(): Plugin {
 // (comma-separated) in a git-ignored .env.local.
 export default defineConfig(({ mode }) => ({
   base: "/",
-  plugins: [devStyles(), localData(["/long-island-sound/", "/piscataqua-region/", ...(loadEnv(mode, import.meta.dirname, "").LHZN_STATION_PAGES ?? "").split(",").map((s) => s.trim()).filter(Boolean)])],
+  plugins: [devStyles(), waterwayNav(), localData(["/long-island-sound/", "/piscataqua-region/", ...(loadEnv(mode, import.meta.dirname, "").LHZN_STATION_PAGES ?? "").split(",").map((s) => s.trim()).filter(Boolean)])],
   server: { fs: { allow: [REPO] } },
   build: {
     target: "es2022",
@@ -112,7 +132,7 @@ export default defineConfig(({ mode }) => ({
         "comfort-index": resolve(import.meta.dirname, "about/comfort-index/index.html"),
         "northeast-shelf/ocean-models": resolve(import.meta.dirname, "northeast-shelf/ocean-models/index.html"),
         "northeast-shelf/ocean-models/3d": resolve(import.meta.dirname, "northeast-shelf/ocean-models/3d/index.html"), // unlisted: noindex, no link yet
-        forecast: resolve(import.meta.dirname, "long-island-sound/forecast/index.html"),
+        "forecasts/scores": resolve(import.meta.dirname, "long-island-sound/forecasts/scores/index.html"),
         forecasts: resolve(import.meta.dirname, "long-island-sound/forecasts/index.html"),
         tides: resolve(import.meta.dirname, "long-island-sound/tides/index.html"),
         models: resolve(import.meta.dirname, "long-island-sound/models/index.html"),

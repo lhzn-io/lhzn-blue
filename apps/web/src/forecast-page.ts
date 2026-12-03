@@ -1,5 +1,5 @@
 /**
- * "Forecast verification" (/long-island-sound/forecast/): wind forecasts (NOAA's HRRR and GFS, and ECCC's HRDPS) at the
+ * "Forecast scores" (/long-island-sound/forecasts/scores/): wind forecasts (NOAA's HRRR and GFS, and ECCC's HRDPS) at the
  * four Long Island Sound buoys, compared with what the buoys measured.
  *
  * Each model in MODELS has a verification file (the archive's statistics since January 2024) and a runs file (every

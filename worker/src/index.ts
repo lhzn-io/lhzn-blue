@@ -181,8 +181,16 @@ const MOVED_PATH = /^\/(?:piscataqua|portsmouth-harbor)(\/currents)?(?:\/.*)?$/;
 const SHELF_PATH = /^\/northeast-shelf\/?$/;
 const SHELF_MODELS = "/northeast-shelf/ocean-models/";
 
+/** Pages that moved within a waterway: the old address (any case, with or without its trailing slash) to the new,
+ * permanently, the query along. "Forecast verification" became "Forecast scores" under Forecasts (2026-12). */
+const MOVED_PAGES: Record<string, string> = {
+  "/long-island-sound/forecast": "/long-island-sound/forecasts/scores/",
+};
+
 /** A page: a station's address serves its waterway's page; anything else, the static assets. */
 async function page(req: Request, env: Env, url: URL): Promise<Response> {
+  const to = MOVED_PAGES[url.pathname.toLowerCase().replace(/\/+$/, "")];
+  if (to) return Response.redirect(`${url.origin}${to}${url.search}`, 301);
   if (SHELF_PATH.test(url.pathname)) return Response.redirect(`${url.origin}${SHELF_MODELS}${url.search}`, 302);
   const moved = MOVED_PATH.exec(url.pathname.toLowerCase());
   if (moved) return Response.redirect(`${MOVED}${moved[1] ? "/currents/" : "/"}${url.search}`, 301);

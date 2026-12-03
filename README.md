@@ -46,7 +46,8 @@ flowchart LR
 | :--- | :--- |
 | `/` | landing |
 | `/long-island-sound/` | the waterway page |
-| `/long-island-sound/forecast/` | forecast verification |
+| `/long-island-sound/forecasts/` | the forecasts' models, grids and cadence |
+| `/long-island-sound/forecasts/scores/` | forecast scores against the buoys |
 | `/long-island-sound/models/` | wind models compared |
 | `/long-island-sound/tides/` | reading the tides |
 | `/about/`, `/references/`, `/terms/` | credits and limitations, the sources cited, terms of use |

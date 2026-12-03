@@ -1438,10 +1438,18 @@ main.map-only .overview .map { min-height: 0; height: max(420px, calc(100svh - 2
 .wnav-link[aria-current="page"] { color: var(--ink); text-decoration-color: currentColor; }
 
 /* The way up, on every page below a waterway's own: the eyebrow as a breadcrumb, longhorizon.blue first and the page's
-   parent last, each a link (underlined, so it reads as one; the brand line under the title leaves the site). */
-nav.crumbs { display: flex; flex-wrap: wrap; align-items: baseline; margin: 0; }
-.crumbs a { white-space: nowrap; color: var(--accent); text-decoration: underline; text-decoration-color: var(--accent-line); text-underline-offset: 4px; }
-.crumbs a:hover { color: var(--accent-hi); }
-.crumb-sep { margin: 0 0.35em 0 0.1em; color: var(--accent-line); }
-.mast-crumbs { font: 600 11px/1.2 var(--sans); letter-spacing: 0.24em; text-transform: uppercase; color: var(--accent); }
-.mast-crumbs .crumb-sep { margin-left: 0; }
+   parent last, each a link (underlined, so it reads as one; the brand line under the title leaves the site).
+   One type for all of them, smaller and tighter than the old single-word eyebrow, so three crumbs fit a line on a
+   laptop and wrap between crumbs (never inside one) on a phone, with room between the lines for the underlines. Each
+   link gives back its trailing letter space, so the slashes sit centered between crumbs. */
+nav.crumbs {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 0.6em; margin: 0; padding: 0;
+  font: 400 11px/1.5 var(--sans); letter-spacing: 0.22em; text-transform: uppercase; color: var(--accent);
+}
+.crumbs a {
+  margin-right: -0.22em; white-space: nowrap; color: var(--accent);
+  text-decoration: underline; text-decoration-color: var(--accent-line); text-decoration-thickness: 1px; text-underline-offset: 3px;
+}
+.crumbs a:hover { color: var(--accent-hi); text-decoration-color: currentColor; }
+.crumb-sep { color: var(--accent-line); }
+@media (max-width: 560px) { nav.crumbs { font-size: 10.5px; letter-spacing: 0.16em; } .crumbs a { margin-right: -0.16em; } }

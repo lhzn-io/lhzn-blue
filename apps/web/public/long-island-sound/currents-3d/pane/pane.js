@@ -12,7 +12,7 @@
 //   before then), so the page can offer a jump into the window. title: false drops the heading
 //   (the page's caption names the view); controls: false drops the Controls panel.
 //
-// Other places (the Northeast Shelf's boxes) pass `place.model`, `mast: false`, `curtains: {}`, `demDepth`, `bedRange`,
+// Other places (the Northeast Shelf's boxes) pass `place.model`, `mast: false`, `curtains: {}`, `demDepth`,
 // `bedDiff` and their own notes: see mountPane. Without them the pane is the Sound's, as before. `volume` adds Model cells
 // "Volume" (translucent prisms, the default there); data with w.bin and siglay.f32 add Streamlines traced in 3D.
 // `view` may name the opening view's center (cx, cy: east and north meters), look-at height (ty, scene units) and
@@ -119,7 +119,7 @@ const THEMES = {
         buttonInk: '#111111', edge: [1, 1, 1], edgeAlpha: 0.13, arrow: '#decf03', label: '#ffffff',
         sea: [[44, 56, 64], [70, 84, 92], [104, 116, 122]], // survey bed: deep, mid, shallow (L* about 23 to 48)
         land: [[46, 43, 38], [70, 66, 58]],                  // low, high
-        nbed: [[52, 55, 58], [150, 155, 159]],              // model bed gray, shallow to deep
+        nbed: [[52, 55, 58], [150, 155, 159]],              // the bed difference's gray midpoint (their mean)
         ramp: RAMP_DARK, tracer: TRACER_DARK, diverging: DIVERGING_DARK,
     },
     light: {
@@ -363,10 +363,8 @@ export function mountPane(el, opts = {}) {
     // mast: false: no meter at the origin (no profile, mast, Focus button or profile notes).
     const MAST = place.mast !== false;
     const HAS_CURTAINS = Object.keys(CURTAIN_SET).length > 0;
-    // The survey seabed's shading: linear to 25 m (the Sound), or on a log scale to `demDepth` m when given.
+    // Both seabeds' shading, darker with depth: linear to 25 m (the Sound), or on a log scale to `demDepth` m when given.
     const DEM_DEPTH = place.demDepth || 25, DEM_LOG = !!place.demDepth;
-    // The model bed's gray: lighter with log depth between these depths (m).
-    const [BED_LO, BED_HI] = place.bedRange || [5, 100];
     // bedDiff (m): with Seabed 'Both', the model bed colored by its depth minus the survey's under each element,
     // saturating at this many meters either way.
     const BED_DIFF = HAS.dem && place.bedDiff ? Number(place.bedDiff) : 0;
@@ -1030,6 +1028,13 @@ export function mountPane(el, opts = {}) {
         g.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
         dem.normalsFor = state.exag;
     }
+    // A seabed's color (sRGB 0 to 255) at a depth (m, positive down): the theme's sea stops, shallow to deep.
+    function seaTone(th, depth) {
+        const mix = (a, b, f) => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+        const d = Math.max(0, depth);
+        const f = DEM_LOG ? Math.min(1, Math.log1p(d) / Math.log1p(DEM_DEPTH)) : Math.min(1, d / DEM_DEPTH);
+        return f > 0.5 ? mix(th.sea[1], th.sea[0], (f - 0.5) * 2) : mix(th.sea[2], th.sea[1], f * 2);
+    }
     function demColours() {
         const th = THEMES[state.light ? 'light' : 'dark'];
         const col = objs.dem.geometry.getAttribute('color');
@@ -1037,11 +1042,7 @@ export function mountPane(el, opts = {}) {
         const mix = (a, b, f) => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
         for (let i = 0; i < z.length; i++) {
             const e = z[i] * sc;
-            let c;
-            if (e < 0) {
-                const f = DEM_LOG ? Math.min(1, Math.log1p(-e) / Math.log1p(DEM_DEPTH)) : Math.min(1, -e / DEM_DEPTH);
-                c = f > 0.5 ? mix(th.sea[1], th.sea[0], (f - 0.5) * 2) : mix(th.sea[2], th.sea[1], f * 2);
-            } else c = mix(th.land[0], th.land[1], Math.min(1, e / 20));
+            const c = e < 0 ? seaTone(th, -e) : mix(th.land[0], th.land[1], Math.min(1, e / 20));
             col.array[3 * i] = srgbToLinear(c[0] / 255);
             col.array[3 * i + 1] = srgbToLinear(c[1] / 255);
             col.array[3 * i + 2] = srgbToLinear(c[2] / 255);
@@ -1088,20 +1089,20 @@ export function mountPane(el, opts = {}) {
         objs.nbedEdges = new THREE.LineSegments(eg, track(new THREE.LineBasicMaterial({ transparent: true })));
         world.add(objs.nbed, objs.nbedEdges);
     }
-    // The model bed is shaded (flat, per facet) and plain gray, lighter with depth (log of depth, 5 to 100 m), so the
-    // deep channels (The Race) read rather than sink into shadow under the cells.
+    // The model bed is shaded (flat, per facet) and plain gray: the survey bed's tone at the facet's depth (seaTone), as
+    // a gray of the same luminance, so both beds darken with depth alike and differ only in hue.
     function nbedColours() {
         if (!objs.nbed) return;
         const F = mesh.bedF, nf = F.length / 9;
-        const [lo, hi] = THEMES[state.light ? 'light' : 'dark'].nbed;
+        const th = THEMES[state.light ? 'light' : 'dark'], [lo, hi] = th.nbed;
         const col = objs.nbed.geometry.getAttribute('color');
-        const k = Math.log(BED_HI / BED_LO);
         const diffOn = BED_DIFF && state.bed === 'both';
         const dz = diffOn ? demDepthAt() : null;
         for (let e = 0; e < nf; e++) {
             const d = (F[9 * e + 2] + F[9 * e + 5] + F[9 * e + 8]) / 3;
-            const f = Math.min(1, Math.max(0, Math.log(Math.max(d, BED_LO) / BED_LO) / k));
-            let c = [0, 1, 2].map((i) => srgbToLinear((lo[i] + (hi[i] - lo[i]) * f) / 255));
+            const [r, g, b] = seaTone(th, d).map((x) => srgbToLinear(x / 255));
+            const y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            let c = [y, y, y];
             if (diffOn) {
                 const s = dz(e);
                 if (Number.isFinite(s)) c = bedDiffColor(d - s, lo, hi).map((x) => srgbToLinear(x / 255));

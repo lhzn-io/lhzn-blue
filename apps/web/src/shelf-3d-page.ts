@@ -83,7 +83,7 @@ const BOXES: BoxDef[] = [
 ];
 const BOX = BOXES.find((b) => b.key === new URLSearchParams(location.search).get("box")) ?? BOXES[0];
 const SEABED =
-  "Survey: NOAA NCEI's Coastal Relief Model (3 arc-second), resampled to 150 m, shaded by depth. Model: the model's own seabed, shaded gray; NECOFS's is faceted between its nodes. DOPPIO's is drawn as the model sees it: ROMS gives each 7 km cell one depth at its center and, between centers, takes the means of the neighbors' depths, so its bed is continuous; each cell is four facets meeting at its center, with the surrounding cells' mean depth at each corner. Its layers and the cells drawn above follow the same corners. Both: the model's bed colored by its depth minus the survey's under each element, blue where the model is shallower and orange where it is deeper, full color at 200 m. Model depths are relative to each model's mean sea level, the survey's to its own datum (close to mean sea level offshore).";
+  "Survey: NOAA NCEI's Coastal Relief Model (3 arc-second), resampled to 150 m, shaded by depth. Model: the model's own seabed, in gray on the survey's depth shading; NECOFS's is faceted between its nodes. DOPPIO's is drawn as the model sees it: ROMS gives each 7 km cell one depth at its center and, between centers, takes the means of the neighbors' depths, so its bed is continuous; each cell is four facets meeting at its center, with the surrounding cells' mean depth at each corner. Its layers and the cells drawn above follow the same corners. Both: the model's bed colored by its depth minus the survey's under each element, blue where the model is shallower and orange where it is deeper, full color at 200 m. Model depths are relative to each model's mean sea level, the survey's to its own datum (close to mean sea level offshore).";
 const LINES =
   "Lines traced in 3D through the model's own cells at the record shown, with its vertical velocity w (NECOFS: FVCOM's ww; DOPPIO: ROMS's w at the layer centers), from seeds about 7 km apart at 15, 50 and 85% of the depth, 6 hours of travel each way. u, v and w are averaged to the cells' corners and interpolated linearly inside each triangle, as the 2D page's streamlines, and linearly in depth between the centers of the layers drawn. A line stays inside the water and stops where the horizontal flow drops below 1 cm/s or where it leaves the box. Colored by w, blue down and brown up, on a square-root scale to full color at 1 mm/s (or by speed); the marks move with the flow, 30 minutes of travel per second. Line pen sets the lines' opacity between marks (0.2 by default); Lines at keeps one seed depth. On the dark ground the lines add light, so they brighten where they bunch. A new record's lines fade in over half a second. They are the flow at one instant, not where the water goes over the following hours, and w changes faster than u and v. Depth is exaggerated with the view, so a line's slope on screen is that many times its true slope.";
 const COMMON = {
@@ -96,7 +96,6 @@ const COMMON = {
   exagMax: 40,
   view: BOX.view,
   demDepth: 3000,
-  bedRange: [50, 2500],
   bedDiff: 200,
   aboutBed: SEABED,
   boxNote: BOX.boxNote,

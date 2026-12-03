@@ -455,15 +455,17 @@ def publish_wind(store: Store) -> list[str]:
     except Exception as exc:
         outages.record(failed, "region hrrr-history", exc, log)
     rel = key(reg, "fields/necofs-waves.json")
+    fresh = None
     try:
         doc, summary = wave_grids.region_build(store.read_json(rel), box)
         log.info("region NECOFS waves: %s", summary)
         if doc is not None:
             store.write_json(rel, doc, max_age=3600)
+            fresh = doc
     except Exception as exc:  # the held file stays; the page shows the hours it reaches
         outages.record(failed, "region necofs-waves", exc, log)
-    try:
-        wind_against_tide(store, reg)
+    try:  # the doc just written, since a KV read right after the write can return the old one
+        wind_against_tide(store, reg, waves=fresh)
     except Exception as exc:  # the held file stays
         outages.record(failed, "region wind-against-tide", exc, log)
     try:
@@ -473,10 +475,11 @@ def publish_wind(store: Store) -> list[str]:
     return failed
 
 
-def wind_against_tide(store: Store, reg: dict, end: datetime | None = None) -> None:
-    """Wind against tide on NECOFS's wave nodes (wat.build_nodes), from the held waves and currents files; written
-    only when either is newer than the ones the held file was built from."""
-    waves = store.read_json(key(reg, "fields/necofs-waves.json"))
+def wind_against_tide(store: Store, reg: dict, end: datetime | None = None, waves: dict | None = None) -> None:
+    """Wind against tide on NECOFS's wave nodes (wat.build_nodes), from the waves doc given (the one publish_wind just
+    wrote) or else the held waves file, and the held currents; written only when either is newer than the ones the
+    held file was built from."""
+    waves = waves or store.read_json(key(reg, "fields/necofs-waves.json"))
     mesh = store.read_json(key(reg, "fields/currents-mesh.json"))
     currents = fields.read_currents(store, key(reg, "fields/currents"))
     if not (waves and mesh and currents):

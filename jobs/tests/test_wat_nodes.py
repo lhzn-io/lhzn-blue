@@ -84,3 +84,28 @@ def test_dual_rings_close_and_hold_their_node():
                 inside = not inside
         assert inside or node == corner  # a corner node lies on its own partial cell's edge
     assert wat.dual_rings(lon, lat, tri, [inner])[0] == rings[0]
+
+
+def test_wat_step_uses_the_waves_doc_it_is_given(monkeypatch):
+    """publish_wind hands over the waves doc it just wrote: a KV read right after the write can still return the old
+    file, as on 2026-12-03 when the first run built on the old node set."""
+    from lhzn_blue_jobs import region
+
+    mesh, cur = _currents(-1.0)
+    stale = _waves(run="2026-12-02T00Z")
+    stale["models"]["necofs"]["grid"]["n"] = 7  # an older node set, as a stale read would give
+
+    class Store:
+        written: dict = {}
+
+        def read_json(self, key):
+            return {"v1/r/fields/necofs-waves.json": stale, "v1/r/fields/currents-mesh.json": mesh}.get(key)
+
+        def write_json(self, key, doc, max_age=None):
+            self.written[key] = doc
+
+    monkeypatch.setattr(region.fields, "read_currents", lambda store, rel: cur)
+    store = Store()
+    region.wind_against_tide(store, {"waterway": {"prefix": "v1/r/"}}, END, waves=_waves())
+    doc = store.written["v1/r/fields/wind-against-tide.json"]
+    assert doc["grid"] == {"type": "nodes", "n": NX * NY} and doc["inputs"]["waves_run"] == "2026-12-03T00Z"

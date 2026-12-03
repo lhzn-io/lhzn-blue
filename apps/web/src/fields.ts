@@ -2096,7 +2096,9 @@ function comfortLevels(src: PointSources, t: number, boat: Boat): { g: ComfortGr
   const wind = speedsAt(src.wind!, t);
   if (!wind) return { g, lv };
   const waves = speedsAt(src.waves!, t);
-  const wat = src.wat ? watLevelsAt(src.wat, t) : null;
+  // A nodes file built on another node set (an older waves file) would put levels on the wrong nodes: leave it out.
+  const wat = src.wat && !(src.wat.grid.type === "nodes" && src.wat.grid.n !== src.waves!.mesh.nx)
+    ? watLevelsAt(src.wat, t) : null;
   const cur = BOATS[boat].current && src.currents && g.elem ? currentKtAt(src.currents.currents, t) : null;
   const land = src.waves!.mesh.land;
   // Air at each forecast station at t, once (kayaks: the 120 rule).

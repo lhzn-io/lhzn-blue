@@ -28,3 +28,9 @@
   #controls { grid-template-columns: auto minmax(0, 1fr); }
   .s3-box { grid-column: 1 / -1; }
 }
+
+/* The section's call to cut a line, and the plan view under the views on a phone. */
+.s3-sec .s3-cut { background: var(--accent); color: var(--button-ink); }
+.s3-inset { display: none; margin: 0 0 10px; }
+.s3-inset canvas { display: block; width: 100%; height: clamp(220px, 72vw, 320px); touch-action: none; border: 1px solid var(--rule); border-radius: 3px; background: var(--panel); }
+@media (max-width: 699px) { .s3-inset { display: block; } }

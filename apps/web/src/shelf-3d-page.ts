@@ -40,6 +40,8 @@ interface Pane {
   setState(s: PaneState): void;
   resetView(): void;
   setTrack(points: [number, number][] | null): void;
+  drawTrack(on: boolean): void;
+  getView(): number[] | null;
   dispose(): void;
 }
 interface PaneOpts {
@@ -214,8 +216,8 @@ function wireLeader(el: HTMLElement, i: number): void {
   for (const ev of ["pointerdown", "wheel", "keydown", "touchstart"]) el.addEventListener(ev, () => (leader = i), { capture: true, passive: true });
 }
 
-// ---- The seabed section under the views: by default a line through the box's center, down the survey's mean slope
-// (a plane fitted to the views' seabed grid), from edge to edge; either view can move it. Sampled every SEC_STEP m. Each bed as the views draw it: the
+// ---- The seabed section under the views: a line the reader draws, or the default through the box's center down the
+// survey's mean slope (a plane fitted to the views' seabed grid), from edge to edge. Sampled every SEC_STEP m. Each bed as the views draw it: the
 // survey grid (bilinear), NECOFS's node depths inside each triangle, DOPPIO's as the model sees it (quadBed: the
 // cell's depth at its center, its neighbors' means at its corners); each model's drawn bands at rest from siglev.f32.
 const SEC_STEP = 100;
@@ -393,24 +395,57 @@ function sampleLine(b: Beds, pts: Ends, custom: boolean): Line3 {
   return { sec, pts: pts.map((p) => [p[0], p[1]]), run: run.map((p) => [p[0], p[1]]), bearing: sec.bearing, custom };
 }
 
-// ---- Moving the line: a drag on its ends or middle in either view (pane.js onTrackEdit) resamples the beds, moves
-// the line in the other view and redraws the plot, once a frame; on release the ends go in the link (?sec= east,
-// north of each end in km from the box's center). Reset line returns to the default.
+// ---- The section is the reader's to cut. It opens hidden, with a button: Cut a section puts both views in draw mode
+// (pane.js drawTrack: the next drag on the survey grid draws the line instead of turning the camera); on a phone a
+// drag across the plan view under the views draws it too, without the button. "Use the downslope line" gives the
+// default. Once drawn, a drag on the line's ends or middle (either view, or the plan view) moves it: the beds are
+// resampled, the line moved in the other views and the plot redrawn, once a frame. The beds load on the first cut.
+// The ends go in the link on release (?sec= east, north of each end in km from the box's center), so a link opens
+// on its section. Close hides it again.
+type SecMode = "hidden" | "drawing" | "shown";
+let secMode: SecMode = "hidden";
+let demG: Dem | null = null;
 let beds: Beds | null = null;
+let bedsP: Promise<Beds | null> | null = null;
 let defEnds: Ends | null = null;
+let curEnds: Ends | null = null;
 let editFrame = 0;
 let editEnds: { from: number; pts: Ends } | null = null;
 const SEC_PARAM = "sec";
+const TRACK_MIN = 2000; // m, the shortest line, as in pane.js
+const phone = () => matchMedia("(max-width: 699px)").matches;
 const isDefault = (pts: Ends) => !!defEnds && pts.every((p, i) => Math.hypot(p[0] - defEnds![i][0], p[1] - defEnds![i][1]) < 1);
+function loadBeds(): Promise<Beds | null> {
+  if (!bedsP) {
+    const base = `${TILES}3d/${BOX.key}/`;
+    bedsP = Promise.all([loadBed(`${base}necofs/`), loadBed(`${base}doppio/`)])
+      .then(([nec, dop]) => {
+        beds = { dem: demG!, nec, dop, dq: quadBed(dop) };
+        if (curEnds && secMode !== "hidden") setLine(curEnds);
+        return beds;
+      })
+      .catch((e) => {
+        console.warn("section beds:", e);
+        $("s3-sec-top").innerHTML = `<p class="sh-sec-where">The models' beds could not load.</p>`;
+        return null;
+      });
+  }
+  return bedsP;
+}
 function setLine(pts: Ends, skip = -1): void {
-  if (!beds) return;
-  line = sampleLine(beds, pts, !isDefault(pts));
-  panes.forEach((p, i) => { if (i !== skip) p.setTrack(line!.pts); });
-  drawSection();
+  curEnds = pts.map((p) => [p[0], p[1]]);
+  panes.forEach((p, i) => { if (i !== skip) p.setTrack(curEnds); });
+  if (beds) {
+    line = sampleLine(beds, curEnds, !isDefault(curEnds));
+    drawSection();
+  } else {
+    $("s3-sec-top").innerHTML = `<p class="sh-sec-where">Loading the models' beds along the line.</p>`;
+  }
+  renderInset();
 }
 function writeLineUrl(): void {
   const u = new URL(location.href);
-  if (line?.custom) u.searchParams.set(SEC_PARAM, line.pts.flat().map((v) => (v / 1000).toFixed(2)).join(","));
+  if (secMode === "shown" && curEnds) u.searchParams.set(SEC_PARAM, curEnds.flat().map((v) => (v / 1000).toFixed(2)).join(","));
   else u.searchParams.delete(SEC_PARAM);
   history.replaceState(history.state, "", u.toString().replace(/%2C/g, ",")); // commas read better in a link
 }
@@ -421,15 +456,51 @@ function readLineUrl(dem: Dem): Ends | null {
   const ix = 0.01 * (dem.x1 - dem.x0), iy = 0.01 * (dem.y1 - dem.y0);
   const cl = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
   const pts: Ends = [[v[0], v[1]], [v[2], v[3]]].map(([e, n]) => [cl(e, dem.x0 + ix, dem.x1 - ix), cl(n, dem.y0 + iy, dem.y1 - iy)]);
-  return Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]) >= 2000 ? pts : null;
+  return Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]) >= TRACK_MIN ? pts : null;
+}
+function promptSection(): void {
+  secMode = "hidden";
+  line = null;
+  curEnds = null;
+  for (const p of panes) { p.drawTrack(false); p.setTrack(null); }
+  $("s3-sec-top").innerHTML = `
+    <p class="sh-sec-where">Cut a seabed section: draw a line across ${phone() ? "the map above or " : ""}either view, and the survey's and
+      both models' beds along it are plotted here.</p>
+    <div class="sh-sec-tools"><button type="button" class="tab s3-cut" data-sec-cut>Cut a section</button>
+      <button type="button" class="tab" data-sec-default>Use the downslope line</button></div>`;
+  $("s3-sec-out").innerHTML = "";
+  writeLineUrl();
+  renderInset();
+}
+function startDraw(): void {
+  secMode = "drawing";
+  void loadBeds();
+  for (const p of panes) p.drawTrack(true);
+  if (!curEnds) {
+    $("s3-sec-top").innerHTML = `
+      <p class="sh-sec-where">Drag across ${phone() ? "the map above or " : ""}either view, from one end of the section to the other.</p>
+      <div class="sh-sec-tools"><button type="button" class="tab" data-sec-close>Cancel</button>
+        <button type="button" class="tab" data-sec-default>Use the downslope line</button></div>`;
+  }
+  renderInset();
+}
+function showLine(pts: Ends): void {
+  secMode = "shown";
+  for (const p of panes) p.drawTrack(false);
+  void loadBeds();
+  setLine(pts);
+  writeLineUrl();
 }
 function trackEdited(from: number, pts: Ends, final: boolean): void {
+  if (secMode === "hidden") startDraw();
   editEnds = { from, pts };
   if (final) {
     cancelAnimationFrame(editFrame);
     editFrame = 0;
-    setLine(pts, from);
     editEnds = null;
+    secMode = "shown";
+    for (const p of panes) p.drawTrack(false);
+    setLine(pts, from);
     writeLineUrl();
     return;
   }
@@ -440,6 +511,223 @@ function trackEdited(from: number, pts: Ends, final: boolean): void {
     editEnds = null;
   });
 }
+/** A drag's new ends: an end moved (h 0 or 1) or both slid (h 2), inside the grid (1% in), at least TRACK_MIN long. */
+function movedEnds(d: Dem, h: number, start: Ends, g0: [number, number], g: [number, number], off: [number, number]): Ends | null {
+  const ix = 0.01 * (d.x1 - d.x0), iy = 0.01 * (d.y1 - d.y0);
+  const x0 = d.x0 + ix, x1 = d.x1 - ix, y0 = d.y0 + iy, y1 = d.y1 - iy;
+  const cl = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+  const [a, b] = start;
+  if (h === 2) {
+    const de = cl(g[0] - g0[0], x0 - Math.min(a[0], b[0]), x1 - Math.max(a[0], b[0]));
+    const dn = cl(g[1] - g0[1], y0 - Math.min(a[1], b[1]), y1 - Math.max(a[1], b[1]));
+    return [[a[0] + de, a[1] + dn], [b[0] + de, b[1] + dn]];
+  }
+  const p: [number, number] = [cl(g[0] + off[0], x0, x1), cl(g[1] + off[1], y0, y1)], o = h === 0 ? b : a;
+  if (Math.hypot(p[0] - o[0], p[1] - o[1]) < TRACK_MIN) return null;
+  return h === 0 ? [p, b] : [a, p];
+}
+
+// ---- The plan view (phones, under 700 px): the survey grid from above, north up, shaded by depth and lit from the
+// northwest, with its 100, 200, 500, 1,000 and 2,000 m contours; the line with 44 px handles (22 px hit radius) and
+// a dot at its middle to slide it; a wedge where the leading view's camera looks from; a 10 km bar. Only the plan
+// view takes touch (touch-action none); the page scrolls elsewhere.
+const INSET_LEVELS = [100, 200, 500, 1000, 2000];
+let insetImg: HTMLCanvasElement | null = null;
+let insetIso: { level: number; seg: Float32Array }[] | null = null;
+let insetFrameReq = 0;
+const cssVar = (k: string) => getComputedStyle(document.documentElement).getPropertyValue(k).trim() || "#888";
+function insetCanvas(): HTMLCanvasElement | null {
+  const c = document.getElementById("s3-inset") as HTMLCanvasElement | null;
+  return c && c.offsetParent !== null ? c : null;
+}
+function insetFrame(d: Dem, W: number, H: number) {
+  const pad = 10, s = Math.min((W - 2 * pad) / (d.x1 - d.x0), (H - 2 * pad) / (d.y1 - d.y0));
+  const ox = (W - s * (d.x1 - d.x0)) / 2, oy = (H - s * (d.y1 - d.y0)) / 2;
+  return {
+    s, ox, oy,
+    px: (e: number, n: number): [number, number] => [ox + (e - d.x0) * s, oy + (d.y1 - n) * s],
+    en: (x: number, y: number): [number, number] => [d.x0 + (x - ox) / s, d.y1 - (y - oy) / s],
+  };
+}
+function insetImage(d: Dem): HTMLCanvasElement {
+  const c = document.createElement("canvas");
+  c.width = d.nx;
+  c.height = d.ny;
+  const g = c.getContext("2d")!, im = g.createImageData(d.nx, d.ny);
+  const L = light();
+  const shallow = L ? [205, 222, 230] : [58, 92, 106], deep = L ? [52, 82, 120] : [8, 16, 28], land = L ? [228, 222, 204] : [74, 70, 60];
+  const at = (i: number, j: number) => { const v = d.z[j * d.nx + i]; return v === d.nodata ? NaN : v * d.scale; };
+  let zmax = 1;
+  for (let k = 0; k < d.z.length; k++) if (d.z[k] !== d.nodata) zmax = Math.max(zmax, -d.z[k] * d.scale);
+  const dx = (d.x1 - d.x0) / (d.nx - 1), dy = (d.y1 - d.y0) / (d.ny - 1), E = 4;
+  const lx = -0.5, ly = 0.5, lz = 0.707; // light from the northwest, 45 degrees up
+  for (let j = 0; j < d.ny; j++) for (let i = 0; i < d.nx; i++) {
+    const z = at(i, j), o = 4 * ((d.ny - 1 - j) * d.nx + i);
+    if (!Number.isFinite(z)) { im.data[o + 3] = 0; continue; }
+    const zx = (at(Math.min(d.nx - 1, i + 1), j) - at(Math.max(0, i - 1), j)) / (2 * dx), zy = (at(i, Math.min(d.ny - 1, j + 1)) - at(i, Math.max(0, j - 1))) / (2 * dy);
+    const nx = -E * (zx || 0), ny = -E * (zy || 0), len = Math.hypot(nx, ny, 1);
+    const shade = Math.min(1.3, Math.max(0.55, 1 + 0.9 * ((nx * lx + ny * ly + lz) / len - lz)));
+    const f = z >= 0 ? -1 : Math.sqrt(Math.min(1, -z / zmax));
+    for (let k = 0; k < 3; k++) {
+      const base = f < 0 ? land[k] : shallow[k] + (deep[k] - shallow[k]) * f;
+      im.data[o + k] = Math.min(255, base * shade);
+    }
+    im.data[o + 3] = 255;
+  }
+  g.putImageData(im, 0, 0);
+  return c;
+}
+/** Marching squares on every second grid node: segments [e, n, e, n, ...] for each depth in INSET_LEVELS. */
+function insetContours(d: Dem): { level: number; seg: Float32Array }[] {
+  const S = 2, nx = Math.floor((d.nx - 1) / S), ny = Math.floor((d.ny - 1) / S);
+  const dx = (d.x1 - d.x0) / (d.nx - 1), dy = (d.y1 - d.y0) / (d.ny - 1);
+  const depth = (i: number, j: number) => { const v = d.z[j * S * d.nx + i * S]; return v === d.nodata ? NaN : -v * d.scale; };
+  return INSET_LEVELS.map((level) => {
+    const out: number[] = [];
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      const c = [depth(i, j), depth(i + 1, j), depth(i + 1, j + 1), depth(i, j + 1)];
+      if (!c.every(Number.isFinite)) continue;
+      const xy = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]];
+      const pts: number[] = [];
+      for (let k = 0; k < 4; k++) {
+        const a = c[k], b = c[(k + 1) % 4];
+        if ((a < level) === (b < level)) continue;
+        const t = (level - a) / (b - a), p = xy[k], q = xy[(k + 1) % 4];
+        pts.push(d.x0 + (p[0] + t * (q[0] - p[0])) * S * dx, d.y0 + (p[1] + t * (q[1] - p[1])) * S * dy);
+      }
+      if (pts.length >= 4) out.push(...pts.slice(0, 4));
+      if (pts.length === 8) out.push(...pts.slice(4, 8));
+    }
+    return { level, seg: new Float32Array(out) };
+  });
+}
+function insetSoon(): void {
+  if (insetFrameReq || !insetCanvas()) return;
+  insetFrameReq = requestAnimationFrame(() => { insetFrameReq = 0; renderInset(); });
+}
+function renderInset(): void {
+  const cv = insetCanvas(), d = demG;
+  if (!cv || !d) return;
+  const dpr = Math.min(2, window.devicePixelRatio || 1), W = cv.clientWidth, H = cv.clientHeight;
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  const g = cv.getContext("2d")!;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, W, H);
+  const f = insetFrame(d, W, H), ink = cssVar("--ink"), bg = cssVar("--bg"), accent = cssVar("--accent");
+  if (!insetImg) insetImg = insetImage(d);
+  if (!insetIso) insetIso = insetContours(d);
+  g.imageSmoothingEnabled = true;
+  g.drawImage(insetImg, f.ox, f.oy, f.s * (d.x1 - d.x0), f.s * (d.y1 - d.y0));
+  // Contours; 200 m (about the shelf break) a little heavier.
+  g.strokeStyle = ink;
+  for (const { level, seg } of insetIso) {
+    g.globalAlpha = level === 200 ? 0.7 : 0.35;
+    g.lineWidth = level === 200 ? 1.1 : 0.6;
+    g.beginPath();
+    for (let k = 0; k < seg.length; k += 4) {
+      const [ax, ay] = f.px(seg[k], seg[k + 1]), [bx, by] = f.px(seg[k + 2], seg[k + 3]);
+      g.moveTo(ax, ay);
+      g.lineTo(bx, by);
+    }
+    g.stroke();
+  }
+  g.globalAlpha = 1;
+  // North and a 10 km bar.
+  g.fillStyle = ink;
+  g.font = "600 11px system-ui, sans-serif";
+  g.textAlign = "center";
+  g.fillText("N", f.ox + 12, f.oy + 16);
+  g.beginPath(); g.moveTo(f.ox + 12, f.oy + 20); g.lineTo(f.ox + 8, f.oy + 30); g.lineTo(f.ox + 16, f.oy + 30); g.closePath(); g.fill();
+  const bx0 = f.ox + 8, by0 = f.oy + f.s * (d.y1 - d.y0) - 10, bl = 10000 * f.s;
+  g.lineWidth = 2;
+  g.beginPath(); g.moveTo(bx0, by0); g.lineTo(bx0 + bl, by0); g.stroke();
+  g.font = "10px system-ui, sans-serif";
+  g.textAlign = "left";
+  g.fillText("10 km", bx0, by0 - 5);
+  // Where the leading view's camera looks from: a wedge toward the eye from its target, opening toward the target.
+  const v = panes[leader]?.getView();
+  if (v) {
+    const ex = v[0], en = -v[2], tx = v[3], tn = -v[5], dl = Math.hypot(tx - ex, tn - en);
+    if (dl > 1) {
+      const ux = (tx - ex) / dl, un = (tn - en) / dl, R = 0.42 * Math.min(d.x1 - d.x0, d.y1 - d.y0);
+      const [px, py] = f.px(tx - ux * R, tn - un * R), a = Math.atan2(-un, ux), r = 26;
+      g.fillStyle = accent;
+      g.globalAlpha = 0.85;
+      g.beginPath(); g.moveTo(px, py);
+      g.arc(px, py, r, a - 0.35, a + 0.35);
+      g.closePath(); g.fill();
+      g.globalAlpha = 1;
+    }
+  }
+  if (curEnds) {
+    const [p, q] = curEnds.map(([e, n]) => f.px(e, n));
+    g.strokeStyle = bg; g.lineWidth = 5;
+    g.beginPath(); g.moveTo(p[0], p[1]); g.lineTo(q[0], q[1]); g.stroke();
+    g.strokeStyle = ink; g.lineWidth = 2.2;
+    g.beginPath(); g.moveTo(p[0], p[1]); g.lineTo(q[0], q[1]); g.stroke();
+    for (const [x, y, r] of [[p[0], p[1], 9], [q[0], q[1], 9], [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2, 5]]) {
+      g.beginPath(); g.arc(x, y, r, 0, 2 * Math.PI);
+      g.fillStyle = ink; g.fill();
+      g.strokeStyle = bg; g.lineWidth = 2.5; g.stroke();
+    }
+  } else {
+    const msg = "Drag across the map to cut a section";
+    g.font = "600 12px system-ui, sans-serif";
+    g.textAlign = "center";
+    const w = g.measureText(msg).width + 20;
+    g.fillStyle = bg; g.globalAlpha = 0.85;
+    g.fillRect(W / 2 - w / 2, H / 2 - 14, w, 26);
+    g.globalAlpha = 1; g.fillStyle = ink;
+    g.fillText(msg, W / 2, H / 2 + 4);
+  }
+}
+function wireInset(): void {
+  const cv = document.getElementById("s3-inset") as HTMLCanvasElement | null;
+  if (!cv) return;
+  let drag: { id: number; h: number; g0: [number, number]; start: Ends; off: [number, number]; last: Ends | null } | null = null;
+  const where = (ev: PointerEvent) => {
+    const r = cv.getBoundingClientRect(), f = insetFrame(demG!, r.width, r.height), x = ev.clientX - r.left, y = ev.clientY - r.top;
+    return { f, x, y, g: f.en(x, y) };
+  };
+  cv.addEventListener("pointerdown", (ev) => {
+    const d = demG;
+    if (!d || drag || ev.button > 0) return;
+    const { f, x, y, g } = where(ev);
+    if (g[0] < d.x0 || g[0] > d.x1 || g[1] < d.y0 || g[1] > d.y1) return;
+    let h = -1;
+    if (curEnds && secMode === "shown") {
+      const [p, q] = curEnds.map(([e, n]) => f.px(e, n));
+      const dp = Math.hypot(x - p[0], y - p[1]), dq = Math.hypot(x - q[0], y - q[1]);
+      if (Math.min(dp, dq) <= 22) h = dp <= dq ? 0 : 1;
+      else {
+        const ux = q[0] - p[0], uy = q[1] - p[1], L2 = ux * ux + uy * uy, t = L2 ? ((x - p[0]) * ux + (y - p[1]) * uy) / L2 : -1;
+        if (t > 0 && t < 1 && Math.hypot(x - (p[0] + t * ux), y - (p[1] + t * uy)) <= 16) h = 2;
+      }
+      if (h < 0) return; // a press off the line leaves it be
+      drag = { id: ev.pointerId, h, g0: g, start: curEnds.map((e) => [e[0], e[1]]), off: h < 2 ? [curEnds[h][0] - g[0], curEnds[h][1] - g[1]] : [0, 0], last: null };
+    } else {
+      if (secMode === "hidden") startDraw();
+      drag = { id: ev.pointerId, h: 1, g0: g, start: [g, [g[0], g[1]]], off: [0, 0], last: null };
+    }
+    ev.preventDefault();
+    cv.setPointerCapture(ev.pointerId);
+  });
+  cv.addEventListener("pointermove", (ev) => {
+    if (!drag || ev.pointerId !== drag.id || !demG) return;
+    const next = movedEnds(demG, drag.h, drag.start, drag.g0, where(ev).g, drag.off);
+    if (!next) return;
+    drag.last = next;
+    trackEdited(-1, next, false);
+  });
+  const end = (ev: PointerEvent) => {
+    if (!drag || ev.pointerId !== drag.id) return;
+    const last = drag.last;
+    drag = null;
+    if (last) trackEdited(-1, last, true);
+  };
+  cv.addEventListener("pointerup", end);
+  cv.addEventListener("pointercancel", end);
+}
 
 let line: Line3 | null = null;
 let secCompare: "necofs" | "doppio" = "necofs";
@@ -447,7 +735,7 @@ let secLayers = true;
 let secDLayers = false;
 let secShow = true;
 function drawSection(): void {
-  if (!line) return;
+  if (!line || secMode === "hidden") return;
   const body = $("s3-sec-body");
   const { sec } = line;
   const width = Math.max(300, Math.round(body.clientWidth));
@@ -461,14 +749,16 @@ function drawSection(): void {
   const pick = (k: "necofs" | "doppio", label: string) => `<button type="button" class="tab" data-sec-compare="${k}" aria-pressed="${secCompare === k}">${label}</button>`;
   const name = secCompare === "necofs" ? "NECOFS" : "DOPPIO";
   const km = sec.km[sec.km.length - 1].toFixed(sec.km[sec.km.length - 1] < 10 ? 1 : 0);
-  body.innerHTML = `
+  $("s3-sec-top").innerHTML = `
     <p class="sh-sec-where">${km} km ${line.custom ? "" : "through the box's center, down the survey seabed's mean slope "}toward ${Math.round(line.bearing)}&deg;, from ${ll(line.run[0])} to ${ll(line.run[1])}${line.custom ? "" : " (deeper water on the right)"}${exag > 1 ? `; depth stretched about ${exag}x` : ""}.
-      Drag the line's ends in either view to move the section, or its middle to slide it.</p>
+      Drag the line's ends in either view${phone() ? " or on the map" : ""} to move the section, or its middle to slide it.</p>
     <div class="sh-sec-tools"><span class="sh-sec-tg" role="group" aria-label="Fill">Fill: ${pick("necofs", "NECOFS")}${pick("doppio", "DOPPIO")}</span>
       <label><input type="checkbox" data-sec-layers${secLayers ? " checked" : ""}/> NECOFS layers</label>
       <label><input type="checkbox" data-sec-dlayers${secDLayers ? " checked" : ""}/> DOPPIO layers</label>
       <label><input type="checkbox" data-sec-show${secShow ? " checked" : ""}/> Line in the views</label>
-      ${line.custom ? `<button type="button" class="tab" data-sec-reset>Reset line</button>` : ""}</div>
+      ${line.custom ? `<button type="button" class="tab" data-sec-default>Downslope line</button>` : ""}
+      <button type="button" class="tab" data-sec-close>Close</button></div>`;
+  $("s3-sec-out").innerHTML = `
     ${sectionSvg(sec, { compare: secCompare, layers: secLayers, dlayers: secDLayers, depth: 0, width, height })}
     <div class="sh-sec-key">
       <span><i class="sec-sw sec-sw-survey"></i>Survey seabed</span>
@@ -490,11 +780,10 @@ function drawSection(): void {
 function wireSection(): void {
   const body = $("s3-sec-body");
   body.addEventListener("click", (e) => {
-    if ((e.target as HTMLElement).closest("[data-sec-reset]")) {
-      if (defEnds) setLine(defEnds);
-      writeLineUrl();
-      return;
-    }
+    const t = e.target as HTMLElement;
+    if (t.closest("[data-sec-cut]")) return startDraw();
+    if (t.closest("[data-sec-default]")) return defEnds ? showLine(defEnds) : undefined;
+    if (t.closest("[data-sec-close]")) return promptSection();
     const c = (e.target as HTMLElement).closest<HTMLElement>("[data-sec-compare]");
     if (!c) return;
     secCompare = c.dataset.secCompare as "necofs" | "doppio";
@@ -516,24 +805,25 @@ function wireSection(): void {
     const now = Math.round(body.clientWidth);
     if (now !== w) {
       w = now;
-      requestAnimationFrame(drawSection);
+      requestAnimationFrame(() => { drawSection(); renderInset(); });
     }
   }).observe(body);
 }
 async function section(): Promise<void> {
   wireSection();
+  wireInset();
   try {
-    const base = `${TILES}3d/${BOX.key}/`;
-    const [dem, nec, dop] = await Promise.all([loadDem(base), loadBed(`${base}necofs/`), loadBed(`${base}doppio/`)]);
-    beds = { dem, nec, dop, dq: quadBed(dop) };
-    defEnds = defaultEnds(dem);
-    setLine(readLineUrl(dem) ?? defEnds);
+    demG = await loadDem(`${TILES}3d/${BOX.key}/`); // the panes' own request, from the cache
   } catch (e) {
     console.warn("section:", e);
-    $("s3-sec-body").innerHTML = `<p class="sh-sec-where">The section could not load.</p>`;
+    $("s3-sec-top").innerHTML = `<p class="sh-sec-where">The section could not load.</p>`;
+    return;
   }
+  defEnds = defaultEnds(demG);
+  const linked = readLineUrl(demG);
+  if (linked) showLine(linked);
+  else promptSection();
 }
-
 function wireTheme(redraw: () => void): void {
   const btn = $("theme-toggle");
   const MOON = `<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M13.5 10.2A6 6 0 0 1 5.8 2.5a6 6 0 1 0 7.7 7.7z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>`;
@@ -583,7 +873,11 @@ function wireBox(): void {
 
 async function main(): Promise<void> {
   wireBox();
-  wireTheme(() => panes.forEach((p) => p.setTheme(light())));
+  wireTheme(() => {
+    panes.forEach((p) => p.setTheme(light()));
+    insetImg = null;
+    renderInset();
+  });
   $("controls").hidden = true; // until a pane knows its hours
   let mod: { mountPane: (el: HTMLElement, o: PaneOpts) => Pane };
   try {
@@ -600,7 +894,7 @@ async function main(): Promise<void> {
       title: false,
       place: m.place,
       onReady: (r) => ready(i, r),
-      onChange: () => synced(i),
+      onChange: () => { synced(i); insetSoon(); },
       onTrackEdit: (pts, final) => trackEdited(i, pts, final),
     });
     pane.setTheme(light());
@@ -613,6 +907,7 @@ async function main(): Promise<void> {
     w.__s3Panes = panes;
     w.__s3Time = () => ({ T, T0, N });
     w.__s3Line = () => line;
+    w.__s3Mode = () => secMode;
   }
 }
 

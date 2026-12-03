@@ -976,6 +976,7 @@ export function mountPane(el, opts = {}) {
     // a drag on the line doesn't orbit the view; a press anywhere else does as before.
     const TRACK_MIN = 2000; // m, the shortest line
     let drag = null;
+    let drawMode = false; // drawTrack(true): the next drag draws a new line from the press to the release
     function trackEnds() {
         return [secLine[0], secLine[secLine.length - 1]];
     }
@@ -1019,6 +1020,14 @@ export function mountPane(el, opts = {}) {
             if (ev.target !== cv) return;
             if (drag) { ev.stopPropagation(); ev.preventDefault(); return; } // a second finger: no pinch mid-drag
             if (ev.button > 0) return;
+            if (drawMode && dem) {
+                const g = trackGround(ev), m = dem.meta;
+                if (!g || g[0] < m.x0 || g[0] > m.x1 || g[1] < m.y0 || g[1] > m.y1) return; // off the grid: the camera's
+                ev.stopPropagation(); ev.preventDefault();
+                drag = { h: 1, id: ev.pointerId, g, ends: [g, g.slice()], off: [0, 0], moved: false };
+                cv.setPointerCapture(ev.pointerId);
+                return;
+            }
             const h = trackHit(ev), g = h === null ? null : trackGround(ev);
             if (!g) return;
             ev.stopPropagation(); ev.preventDefault();
@@ -1029,7 +1038,7 @@ export function mountPane(el, opts = {}) {
         }, { capture: true });
         root.addEventListener('pointermove', (ev) => {
             if (!drag) {
-                if (ev.pointerType === 'mouse' && ev.target === cv && !ev.buttons) cv.style.cursor = trackHit(ev) === null ? '' : 'grab';
+                if (ev.pointerType === 'mouse' && ev.target === cv && !ev.buttons) cv.style.cursor = drawMode ? 'crosshair' : trackHit(ev) === null ? '' : 'grab';
                 return;
             }
             if (ev.pointerId !== drag.id) return;
@@ -1058,7 +1067,7 @@ export function mountPane(el, opts = {}) {
             ev.stopPropagation();
             const moved = drag.moved;
             drag = null;
-            cv.style.cursor = '';
+            cv.style.cursor = drawMode ? 'crosshair' : '';
             if (cv.hasPointerCapture(ev.pointerId)) cv.releasePointerCapture(ev.pointerId);
             if (moved) onTrackEdit(trackEnds().map((q) => q.slice()), true);
         };
@@ -2290,6 +2299,17 @@ export function mountPane(el, opts = {}) {
             if (state.disposed || !camera) return;
             resetView();
             camMoved = false;
+        },
+        /** With true, the next drag on the survey grid draws a new line (onTrackEdit) instead of turning the camera;
+         * a drag off the grid still turns it. The page ends the mode. */
+        drawTrack(on) {
+            if (state.disposed) return;
+            drawMode = !!on && !!onTrackEdit;
+            if (renderer) renderer.domElement.style.cursor = drawMode ? 'crosshair' : '';
+        },
+        /** The camera's eye and target, [x, y, z, x, y, z] in scene meters (x east, z south), moved or not. */
+        getView() {
+            return camera && nav ? [...nav.getPosition().toArray(), ...nav.getTarget().toArray()] : null;
         },
         /** A line to draw over the survey seabed: [[east, north], ...] in meters, or null. */
         setTrack(points) {

@@ -4,9 +4,10 @@
  * GFS (0.25 degree). The Waves view (?view=waves) shows significant wave height for the next 72 hours the same way on
  * two: NWPS (1.8 km cells) and NECOFS (its mesh nodes, each drawn as its median dual cell). Each
  * panel is a small MapLibre map: the model's cells as a translucent fill under the basemap's labels, thin cell
- * outlines and an arrow per cell (thinned by MapLibre's symbol collision, the coarse lattice first); in the Waves view,
- * lines along the wave crests in place of the arrows, traced through each model's own cells as on the Sound's map
- * (streamlets.ts, after Ware, Kelley and Pilar 2014). One slider (and
+ * outlines, and lines traced through each model's own cells as on the Sound's map (streamlets.ts, after Ware, Kelley
+ * and Pilar 2014): streamlines with marks moving at the wind's speed, or in the Waves view lines along the wave crests.
+ * "dir=arrows" in the link draws an arrow per cell in place of the wind's lines (thinned by MapLibre's symbol
+ * collision, the coarse lattice first). One slider (and
  * a play button) steps all five through the same 3-hourly frames; pan or zoom one map and the others follow.
  *
  * Data: v1/fields/model-grids.json, written by the jobs' model_grids module (a grid per model, frames of int8 u/v);
@@ -38,6 +39,19 @@ const VIEW_MODE: "wind" | "waves" = new URLSearchParams(location.search).get("vi
 const WAVES = VIEW_MODE === "waves";
 /** Raw ("raw=1"): the crests and their glyphs read each cell's own value, with no interpolation between cells. */
 let RAW = new URLSearchParams(location.search).get("raw") === "1";
+/** Wind: streamlines through each model's own cells (the default), or an arrow per cell ("dir=arrows"). */
+let ARROWS = new URLSearchParams(location.search).get("dir") === "arrows";
+/** The wind lines' marks move, as on the Sound's map, unless the link says "anim=0" or the reader asks for reduced
+ * motion. */
+const ANIMATE = ((): boolean => {
+  const a = new URLSearchParams(location.search).get("anim");
+  if (a === "0" || a === "1") return a === "1";
+  try {
+    return !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  } catch {
+    return false;
+  }
+})();
 /** Waves: the cells shaded by wave period (default), on the Sound map's green period scale, or by significant height
  * ("wshade=height"). NWPS gives the peak period and NECOFS the mean period. */
 let SHADE: "height" | "period" = new URLSearchParams(location.search).get("wshade") === "height" ? "height" : "period";
@@ -221,8 +235,8 @@ interface Panel {
   box: HTMLElement;
   cap: HTMLElement;
   map: maplibregl.Map | null;
-  flow: CrestMesh | null; // waves: the model's cells as triangles for the crest lines
-  crest: Streamlets | null;
+  flow: CrestMesh | null; // the model's cells as triangles for its lines
+  crest: Streamlets | null; // its lines: wind streamlines or wave crests
 }
 const panels: Panel[] = [];
 let MG: ModelGrids | null = null;
@@ -274,8 +288,9 @@ function waveFeatures(p: Panel, f: Frame): { cells: FeatureCollection; arrows: F
   return { cells: { type: "FeatureCollection", features: cells }, arrows: { type: "FeatureCollection", features: arrows } };
 }
 
-/** Waves: the model's cells as triangles for the crest lines, and how each triangle reads its values: NWPS cells (land
- * left out) each as two triangles; NECOFS's own triangles, each the mean of its three nodes. */
+/** The model's cells as triangles for its lines, and how each triangle reads its values: a grid's cells (NWPS's land
+ * left out) each as two triangles; ICON's triangles, corners shared where they meet; NECOFS's own triangles, each the
+ * mean of its three nodes. */
 interface CrestMesh {
   mesh: FlowMesh;
   cell: Int32Array | null; // grid: the cell under each triangle
@@ -292,7 +307,35 @@ function crestMesh(g: Grid): CrestMesh | null {
     for (let k = 0; k + 2 < g.tri.length; k += 3) triangles.push([g.tri[k], g.tri[k + 1], g.tri[k + 2]]);
     return { mesh: { nodes, triangles }, cell: null, tri: g.tri };
   }
-  return null;
+  // ICON: each triangle its own cell, its corners merged with its neighbors' so a line passes from one to the next.
+  const nodes: [number, number][] = [];
+  const at = new Map<string, number>();
+  const node = (x: number, y: number): number => {
+    const key = `${x},${y}`;
+    let k = at.get(key);
+    if (k == null) {
+      k = nodes.length;
+      nodes.push([x, y]);
+      at.set(key, k);
+    }
+    return k;
+  };
+  const triangles: [number, number, number][] = [];
+  for (let i = 0; i < g.n; i++) {
+    const t = g.tri.slice(i * 6, i * 6 + 6);
+    triangles.push([node(t[0], t[1]), node(t[2], t[3]), node(t[4], t[5])]);
+  }
+  return { mesh: { nodes, triangles }, cell: Int32Array.from({ length: g.n }, (_, i) => i), tri: null };
+}
+
+/** Wind: each triangle's u and v (m/s) at the current frame, its cell's own. */
+function windLines(p: Panel): { u: Float32Array; v: Float32Array } | null {
+  const f = MG && p.flow ? p.frames.get(MG.times[frame]) : undefined;
+  const cell = p.flow?.cell;
+  if (!f || !cell || !MG || !f.u || !f.v) return null;
+  const u = decode(f.u, MG.encoding.step!);
+  const v = decode(f.v, MG.encoding.step!);
+  return { u: Float32Array.from(cell, (c) => u[c]), v: Float32Array.from(cell, (c) => v[c]) };
 }
 
 /** The crest field at the current frame, per triangle: significant height along the direction the waves travel. */
@@ -326,7 +369,7 @@ function crestField(p: Panel): { u: Float32Array; v: Float32Array } | null {
 
 function setCrests(p: Panel): void {
   if (!p.crest) return;
-  const c = crestField(p);
+  const c = WAVES ? crestField(p) : windLines(p);
   p.crest.setField(c?.u ?? null, c?.v ?? null);
 }
 
@@ -406,16 +449,31 @@ function addLayers(p: Panel): void {
     },
     before,
   );
-  if (WAVES && p.flow) {
-    // Crests in place of the arrows, in the theme's ink (rebuilt after a theme switch, which reloads the style).
-    p.crest?.destroy();
-    const light = theme() === "light";
-    p.crest = new Streamlets(map, p.flow.mesh, { mode: "crest", floor: 0.05, glyph: 3.28084 });
+  drawLines(p);
+}
+
+/** The panel's lines in place of its arrows (rebuilt after a theme switch, which reloads the style): wave crests in the
+ * theme's ink; wind streamlines as on the Sound's map, light with a dark rim (dark on the dark theme), so wind never
+ * reads as the currents' ink. With "dir=arrows" the wind keeps its arrows. */
+function drawLines(p: Panel): void {
+  const map = p.map;
+  p.crest?.destroy();
+  p.crest = null;
+  if (!map || !map.getLayer("arrows")) return;
+  const lines = !!p.flow && (WAVES || !ARROWS);
+  map.setLayoutProperty("arrows", "visibility", lines ? "none" : "visible");
+  if (!lines) return;
+  const light = theme() === "light";
+  if (WAVES) {
+    p.crest = new Streamlets(map, p.flow!.mesh, { mode: "crest", floor: 0.05, glyph: 3.28084 });
     p.crest.setStyle(light ? "#1c2a48" : "#f4f1e8", light ? "#fbf8f1" : "#10182a", 0.5);
-    p.crest.setRaw(RAW);
-    setCrests(p);
-    map.setLayoutProperty("arrows", "visibility", "none");
+  } else {
+    p.crest = new Streamlets(map, p.flow!.mesh, { floor: 0.5, crossS: 2 }); // m/s, the Sound map's settings
+    p.crest.setStyle(light ? "#ffffff" : "#0b1424", light ? "#1c2a48" : "#f4f1e8", 0.55);
+    p.crest.setAnimate(ANIMATE);
   }
+  p.crest.setRaw(RAW);
+  setCrests(p);
 }
 
 function webglOk(): boolean {
@@ -544,8 +602,35 @@ function legend(): void {
     return;
   }
   const steps = [0, 5, 10, 15, 20, 25, 30, 35];
+  const pick = (k: "lines" | "arrows") =>
+    `<button type="button" data-wdir="${k}" aria-pressed="${(k === "arrows") === ARROWS}" title="${k === "lines" ? "Streamlines traced through each model's own cells" : "An arrow per cell, where the wind blows toward"}">${k}</button>`;
   $("key").innerHTML =
-    `<span>wind at 10 m, kt:</span>` + steps.map((v) => `<span><i class="sq" style="background:${windColour(v)}"></i>${v === 35 ? "35+" : v}</span>`).join("");
+    `<span class="field-range" role="group" aria-label="Direction">${pick("lines")}${pick("arrows")}</span>` +
+    `<span>wind at 10 m, kt:</span>` +
+    steps.map((v) => `<span><i class="sq" style="background:${windColour(v)}"></i>${v === 35 ? "35+" : v}</span>`).join("");
+  for (const b of $("key").querySelectorAll<HTMLButtonElement>("[data-wdir]"))
+    b.addEventListener("click", () => {
+      const arrows = b.dataset.wdir === "arrows";
+      if (arrows === ARROWS) return;
+      ARROWS = arrows;
+      const u = new URL(location.href);
+      if (ARROWS) u.searchParams.set("dir", "arrows");
+      else u.searchParams.delete("dir");
+      history.replaceState(null, "", u);
+      legend();
+      footText();
+      for (const p of panels) drawLines(p);
+    });
+  if (rawButton) $("key").append(rawButton);
+}
+
+/** The note under the maps: how the direction is drawn. */
+function footText(): void {
+  $("foot").textContent = WAVES
+    ? "Crests traced through each model's cells; NECOFS nodes drawn over their dual cells. Period: NWPS peak, NECOFS mean. NWPS runs without currents."
+    : ARROWS
+      ? "Arrows point where the wind blows toward."
+      : "Lines traced through each model's own cells, the marks moving with the wind; raw: each line turns only at its cells' edges.";
 }
 
 function wireTheme(redraw: () => void): void {
@@ -632,9 +717,8 @@ function viewText(): void {
   for (const el of document.querySelectorAll<HTMLElement>("[data-only]")) el.hidden = el.dataset.only !== VIEW_MODE;
   if (WAVES) {
     $("lede").textContent = "NWPS 1.8 km · NECOFS mesh nodes: each on its own grid, the next 72 hours over Long Island Sound.";
-    $("foot").textContent =
-      "Crests traced through each model's cells; NECOFS nodes drawn over their dual cells. Period: NWPS peak, NECOFS mean. NWPS runs without currents.";
   }
+  footText();
   readout(null);
 }
 
@@ -675,13 +759,15 @@ async function main(): Promise<void> {
       setFrame(Number(slider.value));
     });
     $("play").addEventListener("click", () => setPlaying($("play").getAttribute("aria-pressed") !== "true"));
-    if (WAVES) {
+    {
       // The no-smoothing switch (off by default), carried in the link as "raw=1".
       const raw = document.createElement("button");
       raw.type = "button";
       raw.id = "raw";
       raw.textContent = "raw";
-      raw.title = "No smoothing or interpolation: the crests and glyphs read each model cell's own value";
+      raw.title = WAVES
+        ? "No smoothing or interpolation: the crests and glyphs read each model cell's own value"
+        : "No interpolation: each line reads its own cell's value and turns only at the cell's edges";
       raw.setAttribute("aria-pressed", String(RAW));
       raw.addEventListener("click", () => {
         RAW = !RAW;
@@ -713,7 +799,7 @@ async function main(): Promise<void> {
     box.dataset.label = label;
     f.append(cap, box);
     host.append(f);
-    const p: Panel = { model: m, mesh: m ? mesh(m.grid) : null, frames: new Map((m?.frames ?? []).map((x) => [x.valid_time, x])), box, cap, map: null, flow: WAVES && m ? crestMesh(m.grid) : null, crest: null };
+    const p: Panel = { model: m, mesh: m ? mesh(m.grid) : null, frames: new Map((m?.frames ?? []).map((x) => [x.valid_time, x])), box, cap, map: null, flow: m ? crestMesh(m.grid) : null, crest: null };
     panels.push(p);
     cap.innerHTML = `<span class="cap-label">${label}</span><span class="cap-sub">${gridLabel}</span>`;
     if (!gl) {

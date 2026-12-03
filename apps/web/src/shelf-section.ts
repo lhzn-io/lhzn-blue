@@ -10,7 +10,10 @@
  * - NECOFS: the model's depth at its nodes, interpolated linearly inside the triangle holding each sample (the jobs'
  *   shelf_pane.geometry_blob, the mesh the maps draw). Its sigma levels on request, from the depth (GOM7's depend on the
  *   node's depth alone; the file's table holds them within about 0.2 m).
- * - DOPPIO: each 7 km cell's one depth, so its bed is a staircase.
+ * - DOPPIO: its bed as the model sees it, continuous: each 7 km cell's depth at its center, the mean of the
+ *   surrounding cells' depths at its corners (ROMS's psi points), linear in the four triangles between them
+ *   (quadWeights). Its s-levels on request, from that depth (ROMS's depend on the depth alone; the jobs'
+ *   shelf_pane.levels_file, geom/doppio-levels.json).
  * - The fill between a model's bed and the survey: blue where the model's bed is shallower, orange where deeper.
  * - Under the plot, per model: the median and 5 to 95% of model depth minus survey depth over the samples in water.
  *
@@ -44,6 +47,7 @@ const BOXES = [
   { key: "pioneer", bbox: [-71.4, 39.7, -70.2, 40.6] },
 ]; // as jobs shelf_pane.BOXES
 const NODATA = -32768;
+const D_EVERY = 4; // DOPPIO's levels drawn: every fourth
 const W0 = 640; // the dialog's plot, px
 const H0 = 300;
 const PAD = { l: 50, r: 12, t: 22, b: 34 };
@@ -190,9 +194,48 @@ function loadGeometry(tiles: string): Promise<Geometry> {
 
 interface Doppio {
   lonlat: Float32Array;
-  tri: Uint32Array; // two per cell
-  h: Float32Array; // per triangle
+  tri: Uint32Array; // two per cell, cell c's are 2c and 2c + 1
+  elems: ArrayLike<number>; // four corners per cell, in ring order
+  cellH: Float32Array; // per cell, at its center
+  cornerH: Float32Array; // per corner node: the mean of its water cells' depths
   bins: Bins;
+}
+
+/**
+ * A point's weights in a cell drawn as four triangles about its center: its corners (ring order), then the center.
+ * Null outside the cell. Works in any planar coordinates (east and north, or lon and lat over a 7 km cell).
+ */
+export function quadWeights(px: number, py: number, xs: ArrayLike<number>, ys: ArrayLike<number>): number[] | null {
+  const cx = (xs[0] + xs[1] + xs[2] + xs[3]) / 4, cy = (ys[0] + ys[1] + ys[2] + ys[3]) / 4;
+  for (let j = 0; j < 4; j++) {
+    const a = j, b = (j + 1) & 3;
+    const d = (ys[a] - ys[b]) * (cx - xs[b]) + (xs[b] - xs[a]) * (cy - ys[b]);
+    if (!d) continue;
+    const wC = ((ys[a] - ys[b]) * (px - xs[b]) + (xs[b] - xs[a]) * (py - ys[b])) / d;
+    const wA = ((ys[b] - cy) * (px - xs[b]) + (cx - xs[b]) * (py - ys[b])) / d;
+    const wB = 1 - wC - wA;
+    if (wC >= -1e-6 && wA >= -1e-6 && wB >= -1e-6) {
+      const w = [0, 0, 0, 0, wC];
+      w[a] = wA;
+      w[b] = wB;
+      return w;
+    }
+  }
+  return null;
+}
+/** Per corner node, the mean of a per-cell value over the cells that use it (ROMS's psi points from its rho points). */
+export function cornerMeans(nNodes: number, cells: number, corner: (c: number, j: number) => number, val: (c: number) => number): Float32Array {
+  const sum = new Float64Array(nNodes), cnt = new Float64Array(nNodes);
+  for (let c = 0; c < cells; c++) {
+    const v = val(c);
+    if (!Number.isFinite(v)) continue;
+    for (let j = 0; j < 4; j++) {
+      const i = corner(c, j);
+      sum[i] += v;
+      cnt[i]++;
+    }
+  }
+  return Float32Array.from(sum, (s, i) => (cnt[i] ? s / cnt[i] : NaN));
 }
 function loadDoppio(ctx: SectionContext): Promise<Doppio | null> {
   return once("doppio", async () => {
@@ -201,19 +244,34 @@ function loadDoppio(ctx: SectionContext): Promise<Doppio | null> {
     if (!got || !hq || got.c.verts !== 4) return null;
     const { c } = got;
     const tri = new Uint32Array(c.m * 6);
-    const h = new Float32Array(c.m * 2);
+    const cellH = new Float32Array(c.m);
     for (let i = 0; i < c.m; i++) {
       const e = (t: number) => c.elems[4 * i + t];
       tri.set([e(0), e(1), e(2), e(0), e(2), e(3)], 6 * i);
       const q = hq.q[i];
-      h[2 * i] = h[2 * i + 1] = q === 65535 ? NaN : hq.offset + q * hq.scale;
+      cellH[i] = q === 65535 ? NaN : hq.offset + q * hq.scale;
     }
-    return { lonlat: c.nodes, tri, h, bins: binTriangles(c.nodes, tri, c.m * 2, 0.1) };
+    const cornerH = cornerMeans(c.nodes.length / 2, c.m, (k, j) => c.elems[4 * k + j], (k) => cellH[k]);
+    return { lonlat: c.nodes, tri, elems: c.elems, cellH, cornerH, bins: binTriangles(c.nodes, tri, c.m * 2, 0.1) };
   });
 }
 
-/** Sigma levels (surface first) at a node depth, interpolated in the file's table. */
-function sigmaAt(g: Geometry, h: number): number[] | null {
+interface Levels {
+  depths: number[];
+  levels: number[][]; // per depth: the levels, surface first
+}
+function loadDoppioLevels(tiles: string): Promise<Levels | null> {
+  return once("dlev", async () => {
+    const r = await fetch(`${tiles}geom/doppio-levels.json`);
+    if (!r.ok) return null;
+    const j = await r.json();
+    const sb = j.sigma_by_depth;
+    return sb ? { depths: sb.depths_m, levels: sb.levels } : null;
+  });
+}
+
+/** Levels (surface first) at a depth, interpolated in a file's table. */
+function sigmaAt(g: Levels, h: number): number[] | null {
   const d = g.depths;
   if (!d.length || !Number.isFinite(h)) return null;
   if (h <= d[0]) return g.levels[0];
@@ -230,7 +288,7 @@ export interface Section {
   necofs: number[]; // model bed elevation (-h)
   doppio: number[];
   sigma: (number[] | null)[];
-  sigmaD?: (number[] | null)[]; // DOPPIO's drawn levels, where the caller has them (the 3D page)
+  sigmaD?: (number[] | null)[]; // DOPPIO's levels where the caller has them: every fourth of its 40 and the bed
   bearing: number;
   sources: string[];
   at: [number, number];
@@ -239,11 +297,12 @@ export interface Section {
 /** The line through a point, across the depth contours, and the three beds along it. */
 async function build(ctx: SectionContext, lon: number, lat: number): Promise<Section> {
   const box = BOXES.find((b) => lon >= b.bbox[0] && lon <= b.bbox[2] && lat >= b.bbox[1] && lat <= b.bbox[3]);
-  const [coarse, fine, geo, dop] = await Promise.all([
+  const [coarse, fine, geo, dop, dlev] = await Promise.all([
     loadGrid(ctx.tiles, "relief/shelf-1km"),
     box ? loadGrid(ctx.tiles, `relief/${box.key}-90m`).catch(() => null) : Promise.resolve(null),
     loadGeometry(ctx.tiles),
     loadDoppio(ctx).catch(() => null),
+    loadDoppioLevels(ctx.tiles).catch(() => null),
   ]);
   const mx = EARTH_M * Math.cos((lat * Math.PI) / 180) * (Math.PI / 180); // m per degree east
   const my = EARTH_M * (Math.PI / 180);
@@ -258,7 +317,7 @@ async function build(ctx: SectionContext, lon: number, lat: number): Promise<Sec
   else [ux, uy] = [ux / len, uy / len];
   const bearing = (((Math.atan2(ux, uy) * 180) / Math.PI) + 360) % 360;
   const n = Math.round((LINE_KM * 1000) / STEP_M) + 1;
-  const out: Section = { km: [], survey: [], necofs: [], doppio: [], sigma: [], bearing, sources: [], at: [lon, lat] };
+  const out: Section = { km: [], survey: [], necofs: [], doppio: [], sigma: [], sigmaD: dlev ? [] : undefined, bearing, sources: [], at: [lon, lat] };
   const w = [0, 0, 0];
   let usedFine = false;
   for (let i = 0; i < n; i++) {
@@ -280,9 +339,15 @@ async function build(ctx: SectionContext, lon: number, lat: number): Promise<Sec
     let hD = NaN;
     if (dop) {
       const kd = locate(dop.bins, dop.lonlat, dop.tri, plon, plat, w);
-      if (kd >= 0) hD = dop.h[kd];
+      if (kd >= 0) {
+        const c = kd >> 1, nd = [0, 1, 2, 3].map((j) => dop.elems[4 * c + j]);
+        const q = quadWeights(plon, plat, nd.map((i) => dop.lonlat[2 * i]), nd.map((i) => dop.lonlat[2 * i + 1]));
+        if (q) hD = q[0] * dop.cornerH[nd[0]] + q[1] * dop.cornerH[nd[1]] + q[2] * dop.cornerH[nd[2]] + q[3] * dop.cornerH[nd[3]] + q[4] * dop.cellH[c];
+      }
     }
     out.doppio.push(-hD);
+    // Every fourth level and the bed, as the 3D views draw them: all 40 crowd the top 100 m over the slope.
+    if (dlev) out.sigmaD!.push(sigmaAt(dlev, hD)?.filter((_, k, a) => k % D_EVERY === 0 || k === a.length - 1) ?? null);
   }
   out.sources = usedFine && fine ? [...new Set([...fine.sources, ...coarse.sources])] : coarse.sources;
   return out;
@@ -410,22 +475,25 @@ const fmtLon = (v: number) => `${Math.abs(v).toFixed(2)}&deg; ${v >= 0 ? "E" : "
 let shown: { sec: Section; ctx: SectionContext } | null = null;
 let compare: "necofs" | "doppio" = "necofs";
 let layers = true;
+let dlayers = false;
 
 function render(): void {
   if (!shown) return;
   const { sec, ctx } = shown;
   const body = document.getElementById("sh-sec-body")!;
   const exag = plotExag(sec, ctx.depth);
+  const hasD = !!sec.sigmaD?.some((x) => x);
   const pick = (k: "necofs" | "doppio", label: string) => `<button type="button" class="tab" data-sec-compare="${k}" aria-pressed="${compare === k}">${label}</button>`;
   body.innerHTML = `
     <p class="sh-sec-where">${LINE_KM} km across the depth contours through ${fmtLat(sec.at[1])}, ${fmtLon(sec.at[0])}, toward ${Math.round(sec.bearing)}&deg; (deeper water on the right)${exag > 1 ? `; depth stretched about ${exag}x` : ""}.</p>
     <div class="sh-sec-tools"><span class="sh-sec-tg" role="group" aria-label="Fill">Fill: ${pick("necofs", "NECOFS")}${pick("doppio", "DOPPIO")}</span>
-      <label><input type="checkbox" data-sec-layers${layers ? " checked" : ""}/> NECOFS layers</label></div>
-    ${sectionSvg(sec, { compare, layers, depth: ctx.depth })}
+      <label><input type="checkbox" data-sec-layers${layers ? " checked" : ""}/> NECOFS layers</label>
+      ${hasD ? `<label><input type="checkbox" data-sec-dlayers${dlayers ? " checked" : ""}/> DOPPIO layers</label>` : ""}</div>
+    ${sectionSvg(sec, { compare, layers, dlayers: hasD && dlayers, depth: ctx.depth })}
     <div class="sh-sec-key">
       <span><i class="sec-sw sec-sw-survey"></i>Survey seabed</span>
       <span><i class="sec-sw sec-sw-necofs"></i>NECOFS bed</span>
-      <span><i class="sec-sw sec-sw-doppio"></i>DOPPIO bed</span>
+      <span><i class="sec-sw sec-sw-doppio"></i>DOPPIO bed</span>${hasD && dlayers ? `<span><i class="sec-sw sec-sw-dlevels"></i>DOPPIO layers</span>` : ""}
       <span><i class="sec-sw sec-sw-shallow"></i>${compare === "necofs" ? "NECOFS" : "DOPPIO"} shallower</span>
       <span><i class="sec-sw sec-sw-deep"></i>${compare === "necofs" ? "NECOFS" : "DOPPIO"} deeper</span>
     </div>
@@ -434,7 +502,7 @@ function render(): void {
       <dt>DOPPIO minus survey</dt><dd>${summary(sec.doppio, sec.survey)}</dd>
     </dl>
     <p class="sh-sec-note">Depths positive down. NECOFS (UMass Dartmouth; NECOFS/UMASSD): its depth at the mesh's nodes, interpolated in each
-      triangle${layers ? "; gray lines, its 45 sigma layers at rest" : ""}. DOPPIO (Rutgers): one depth per 7 km cell. Survey: ${sec.sources.join("; ")}.
+      triangle${layers ? "; gray lines, its 45 sigma layers at rest" : ""}. DOPPIO (Rutgers): its depth at each 7 km cell's center, with the means of the neighbors' at the corners between (as ROMS's grid interpolates)${hasD && dlayers ? "; dashed lines, every fourth of its 40 s-levels at rest" : ""}. Survey: ${sec.sources.join("; ")}.
       Model depths are relative to each model's mean sea level, the survey's to its own datum. Not for navigation.</p>`;
 }
 
@@ -455,10 +523,11 @@ export async function openSection(ctx: SectionContext, lon: number, lat: number)
       }
     });
     dlg.addEventListener("change", (e) => {
-      if ((e.target as HTMLElement).matches("[data-sec-layers]")) {
-        layers = (e.target as HTMLInputElement).checked;
-        render();
-      }
+      const t = e.target as HTMLInputElement;
+      if (t.matches("[data-sec-layers]")) layers = t.checked;
+      else if (t.matches("[data-sec-dlayers]")) dlayers = t.checked;
+      else return;
+      render();
     });
   }
   shown = null;

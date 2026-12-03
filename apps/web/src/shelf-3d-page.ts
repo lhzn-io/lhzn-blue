@@ -19,7 +19,7 @@ import "./models-page.css";
 import "./lis-3d-page.css";
 import "./shelf-3d-page.css";
 import { setPlayButton, timeTrack } from "@lhzn-io/timecharts/time-axis";
-import { plotExag, sectionSvg, summary, type Section } from "./shelf-section";
+import { cornerMeans, plotExag, quadWeights, sectionSvg, summary, type Section } from "./shelf-section";
 
 const PANE_BASE = "/long-island-sound/currents-3d/pane/";
 const TILES = import.meta.env.DEV ? "/tiles/shelf/v1/" : "https://tiles.lhzn.blue/shelf/v1/";
@@ -83,7 +83,7 @@ const BOXES: BoxDef[] = [
 ];
 const BOX = BOXES.find((b) => b.key === new URLSearchParams(location.search).get("box")) ?? BOXES[0];
 const SEABED =
-  "Survey: NOAA NCEI's Coastal Relief Model (3 arc-second), resampled to 150 m, shaded by depth. Model: the model's own seabed, shaded gray; NECOFS's is faceted between its nodes, DOPPIO's one flat depth per 7 km cell, so its steps show. Both: the model's bed colored by its depth minus the survey's under each element, blue where the model is shallower and orange where it is deeper, full color at 200 m. Model depths are relative to each model's mean sea level, the survey's to its own datum (close to mean sea level offshore).";
+  "Survey: NOAA NCEI's Coastal Relief Model (3 arc-second), resampled to 150 m, shaded by depth. Model: the model's own seabed, shaded gray; NECOFS's is faceted between its nodes. DOPPIO's is drawn as the model sees it: ROMS gives each 7 km cell one depth at its center and, between centers, takes the means of the neighbors' depths, so its bed is continuous; each cell is four facets meeting at its center, with the surrounding cells' mean depth at each corner. Its layers and the cells drawn above follow the same corners. Both: the model's bed colored by its depth minus the survey's under each element, blue where the model is shallower and orange where it is deeper, full color at 200 m. Model depths are relative to each model's mean sea level, the survey's to its own datum (close to mean sea level offshore).";
 const LINES =
   "Lines traced in 3D through the model's own cells at the record shown, with its vertical velocity w (NECOFS: FVCOM's ww; DOPPIO: ROMS's w at the layer centers), from seeds about 7 km apart at 15, 50 and 85% of the depth, 6 hours of travel each way. u, v and w are averaged to the cells' corners and interpolated linearly inside each triangle, as the 2D page's streamlines, and linearly in depth between the centers of the layers drawn. A line stays inside the water and stops where the horizontal flow drops below 1 cm/s or where it leaves the box. Colored by w, blue down and brown up, on a square-root scale to full color at 1 mm/s (or by speed); the marks move with the flow, 30 minutes of travel per second. Line pen sets the lines' opacity between marks (0.2 by default); Lines at keeps one seed depth. On the dark ground the lines add light, so they brighten where they bunch. A new record's lines fade in over half a second. They are the flow at one instant, not where the water goes over the following hours, and w changes faster than u and v. Depth is exaggerated with the view, so a line's slope on screen is that many times its true slope.";
 const COMMON = {
@@ -216,8 +216,8 @@ function wireLeader(el: HTMLElement, i: number): void {
 
 // ---- The seabed section under the views: a line through the box's center, down the survey's mean slope (a plane
 // fitted to the views' seabed grid), from edge to edge, sampled every SEC_STEP m. Each bed as the views draw it: the
-// survey grid (bilinear), NECOFS's node depths inside each triangle, DOPPIO's one depth per cell; each model's drawn
-// bands at rest from its siglev.f32.
+// survey grid (bilinear), NECOFS's node depths inside each triangle, DOPPIO's as the model sees it (quadBed: the
+// cell's depth at its center, its neighbors' means at its corners); each model's drawn bands at rest from siglev.f32.
 const SEC_STEP = 100;
 const EARTH_M = 6371000;
 interface Dem {
@@ -251,6 +251,44 @@ async function loadBed(base: string): Promise<Bed> {
   const m = await fetch(`${base}mesh.json`).then((r) => r.json());
   const [nodes, tri, sig] = await Promise.all([getBuf(base + m.files.nodes), getBuf(base + m.files.tri), m.files.siglev ? getBuf(base + m.files.siglev) : null]);
   return { nodes: new Float32Array(nodes), tri: new Uint16Array(tri), sig: sig ? new Float32Array(sig) : null, n: m.nodes };
+}
+/**
+ * DOPPIO's bed and levels as the model sees them (pane.js does the same for the views): its file gives each cell's
+ * four corners (nodes 4c to 4c + 3) the cell's own depth and levels; here each corner takes the mean over the water
+ * cells that meet there (ROMS's psi points), the cell's own values staying at its center.
+ */
+interface Quads {
+  cellH: Float32Array;
+  cornerH: Float32Array;
+  cellSig: Float32Array | null; // per level and cell
+  cornerSig: Float32Array | null; // per level and node
+  levels: number;
+}
+function quadBed(b: Bed): Quads {
+  const C = b.n >> 2;
+  const grp = new Int32Array(b.n), at = new Map<string, number>();
+  for (let i = 0; i < b.n; i++) {
+    const k = `${Math.round(b.nodes[3 * i])},${Math.round(b.nodes[3 * i + 1])}`;
+    let g = at.get(k);
+    if (g === undefined) at.set(k, (g = at.size));
+    grp[i] = g;
+  }
+  // Means over the cells at each place, then back to every node there.
+  const G = at.size, toNode = (m: Float32Array) => Float32Array.from(grp, (g) => m[g]);
+  const cellH = Float32Array.from({ length: C }, (_, c) => b.nodes[3 * 4 * c + 2]);
+  const cornerH = toNode(cornerMeans(G, C, (c, j) => grp[4 * c + j], (c) => cellH[c]));
+  const L = b.sig ? b.sig.length / b.n : 0;
+  let cellSig: Float32Array | null = null, cornerSig: Float32Array | null = null;
+  if (b.sig && L) {
+    const sig = b.sig, cs = new Float32Array(L * C), ns = new Float32Array(L * b.n);
+    for (let k = 0; k < L; k++) {
+      for (let c = 0; c < C; c++) cs[k * C + c] = sig[k * b.n + 4 * c];
+      ns.set(toNode(cornerMeans(G, C, (c, j) => grp[4 * c + j], (c) => cs[k * C + c])), k * b.n);
+    }
+    cellSig = cs;
+    cornerSig = ns;
+  }
+  return { cellH, cornerH, cellSig, cornerSig, levels: L };
 }
 function demAt(d: Dem, e: number, n: number): number {
   const x = ((e - d.x0) / (d.x1 - d.x0)) * (d.nx - 1), y = ((n - d.y0) / (d.y1 - d.y0)) * (d.ny - 1);
@@ -305,6 +343,7 @@ function buildLine(dem: Dem, nec: Bed, dop: Bed): Line3 {
   const nS = Math.floor((2 * t) / SEC_STEP) + 1;
   const sec: Section = { km: [], survey: [], necofs: [], doppio: [], sigma: [], sigmaD: [], bearing: 0, sources: dem.sources, at: [0, 0] };
   const w = [0, 0, 0];
+  const dq = quadBed(dop), dC = dop.n >> 2;
   for (let q = 0; q < nS; q++) {
     const s = -t + q * SEC_STEP, e = ux * s, n = uy * s;
     sec.km.push((q * SEC_STEP) / 1000);
@@ -320,11 +359,15 @@ function buildLine(dem: Dem, nec: Bed, dop: Bed): Line3 {
     }
     sec.necofs.push(-h);
     sec.sigma.push(sig);
+    // DOPPIO: the triangle found names the cell (2c and 2c + 1); then the cell's four triangles about its center.
     const kd = locate(dop, e, n, w);
-    const vd = kd >= 0 ? [0, 1, 2].map((j) => dop.tri[3 * kd + j]) : null;
-    sec.doppio.push(vd ? -vd.reduce((a, nd, j) => a + w[j] * dop.nodes[3 * nd + 2], 0) : NaN);
-    const sd = dop.sig;
-    sec.sigmaD!.push(vd && sd ? Array.from({ length: sd.length / dop.n }, (_, l) => vd.reduce((a, nd, j) => a + w[j] * sd[l * dop.n + nd], 0)) : null);
+    const c = kd >= 0 ? kd >> 1 : -1, nd = [0, 1, 2, 3].map((j) => 4 * c + j);
+    const qw = c >= 0 ? quadWeights(e, n, nd.map((i) => dop.nodes[3 * i]), nd.map((i) => dop.nodes[3 * i + 1])) : null;
+    const mix = (corner: (i: number) => number, center: number) =>
+      qw![0] * corner(nd[0]) + qw![1] * corner(nd[1]) + qw![2] * corner(nd[2]) + qw![3] * corner(nd[3]) + qw![4] * center;
+    sec.doppio.push(qw ? -mix((i) => dq.cornerH[i], dq.cellH[c]) : NaN);
+    const { cornerSig: cs, cellSig: ks } = dq;
+    sec.sigmaD!.push(qw && cs && ks ? Array.from({ length: dq.levels }, (_, l) => mix((i) => cs[l * dop.n + i], ks[l * dC + c])) : null);
   }
   sec.bearing = ((Math.atan2(ux, uy) * 180) / Math.PI + 360) % 360;
   return { sec, pts: [[-ux * t, -uy * t], [ux * t, uy * t]], bearing: sec.bearing };
@@ -369,7 +412,7 @@ function drawSection(): void {
     </dl>
     <p class="sh-sec-note">Each bed as the views above draw it. Depths positive down. NECOFS (NECOFS/UMASSD): its depth at the
       mesh's nodes, interpolated in each triangle${secLayers ? "; gray lines, the bands the views draw (every fourth of its 45 sigma layers) at rest" : ""}.
-      DOPPIO (Rutgers): one depth per 7 km cell${secDLayers ? "; dashed lines, the bands the views draw (every fourth of its 40 s-levels) at rest, one set per cell" : ""}. Survey: ${sec.sources.join("; ")}, on the views' 150 m grid. In the views,
+      DOPPIO (Rutgers): its depth at each 7 km cell's center, with the means of the neighbors' at the corners between, as ROMS's grid interpolates${secDLayers ? "; dashed lines, the bands the views draw (every fourth of its 40 s-levels) at rest" : ""}. Survey: ${sec.sources.join("; ")}, on the views' 150 m grid. In the views,
       the line follows the survey seabed, with the same line on the surface. Model depths are relative to each model's
       mean sea level, the survey's to its own datum. Not for navigation.</p>`;
 }

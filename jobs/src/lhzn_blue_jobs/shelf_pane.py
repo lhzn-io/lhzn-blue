@@ -329,6 +329,22 @@ def sigma_by_depth(h: np.ndarray, siglev: np.ndarray, bins: int = SIGMA_BINS) ->
     return depths, table, err
 
 
+DOPPIO_LEVELS_REL = f"{shelf.BASE}/geom/doppio-levels.json"
+
+
+def levels_file(h: np.ndarray, siglev: np.ndarray, source: str) -> dict:
+    """A model's s-levels at rest as a function of depth, for the 2D page's sections (DOPPIO: ROMS's levels depend
+    on the cell's depth alone). h: per cell (m); siglev: (levels, cells), surface first."""
+    h = np.asarray(h, dtype=np.float64)
+    sig = np.asarray(siglev, dtype=np.float64)
+    ok = np.isfinite(h) & (h > 0) & np.isfinite(sig).all(axis=0)
+    depths, table, err = sigma_by_depth(h[ok], sig[:, ok])
+    return {"schema": SCHEMA, "source": source, "levels_n": int(sig.shape[0]),
+            "sigma_by_depth": {"depths_m": [round(float(d), 2) for d in depths],
+                               "levels": [[round(float(x), 5) for x in row] for row in table.T],  # per depth, surface first
+                               "max_error_m": round(err, 2)}}
+
+
 def geometry_blob(nodes: np.ndarray, tri: np.ndarray, h: np.ndarray, siglev: np.ndarray | None) -> tuple[bytes, str]:
     """gzip of ``LHZG``, a uint32 header length, a JSON header {nodes, elements, h_scale, sigma_by_depth}, then node lon,
     lat float32 pairs, depth uint16 (dm, positive down; 65535 none), triangles uint32. Returns it and its mesh hash."""

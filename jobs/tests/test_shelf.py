@@ -87,13 +87,16 @@ def _fake_reads(monkeypatch, fail_doppio=False):
     times2 = pd.date_range("2026-11-17 00:00", periods=5, freq="2h")
     hourly = pd.date_range("2026-11-17 00:00", periods=24, freq="h")
 
-    def doppio_read(end, deadline, start=None, hours=None, every=2):
+    def doppio_read(end, deadline, start=None, hours=None, every=2, geom=None):
         if fail_doppio:
             raise RuntimeError("server refused")
         n = int(wet.sum())
         times = hourly if every == 1 else times2
         steps = times.size
         h = 40.0 + 2000.0 * (lon + 70)  # deepening eastward: 40 m to about 1,000 m
+        if geom is not None:  # stretched toward the surface, more so in deeper water
+            s = np.linspace(0, -1, 41)[:, None, None]
+            geom["siglev"] = -((-s) ** (1 + h[None] / 1000))
         scal = {"temp": np.full((steps, n), 12.0), "salt": np.full((steps, n), 32.5)}
         return lon, lat, wet, times, np.full((steps, n), 0.2), np.full((steps, n), -0.1), "https://example/doppio", h, scal
 
@@ -163,6 +166,10 @@ def test_publish_writes_runs_and_index(tmp_path, monkeypatch):
     np.testing.assert_allclose(wide["u"], 0.2, atol=0.011)  # the two halves (0.4 and 0) averaged by area
     assert tiles.decode(ts.get(f"shelf/v1/{dop['wide']}"))["verts"] == 4
     assert ts.get("shelf/v1/geom/necofs-h.bin") is not None  # the sections' mesh, from the same read
+    lev = json.loads(ts.get("shelf/v1/geom/doppio-levels.json"))  # DOPPIO's levels by depth, from its read
+    sb = lev["sigma_by_depth"]
+    assert lev["levels_n"] == 41 and len(sb["levels"]) == len(sb["depths_m"])
+    assert all(row[0] == 0 and row[-1] == -1 for row in sb["levels"]) and sb["max_error_m"] < 5
 
 
 def test_failed_model_keeps_previous_entry_and_grid(tmp_path, monkeypatch):

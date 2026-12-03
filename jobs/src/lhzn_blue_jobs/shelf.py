@@ -248,9 +248,11 @@ def _prov(fn, *args, **kwargs) -> list[dict]:
         return []
 
 
-def doppio_read(end: datetime | None, deadline: float, start: pd.Timestamp | None = None, hours: int | None = None, every: int = STEP_HOURS):
+def doppio_read(end: datetime | None, deadline: float, start: pd.Timestamp | None = None, hours: int | None = None, every: int = STEP_HOURS, geom: dict | None = None):
     """DOPPIO's whole grid: centers, water mask, and the surface forecast at the water cells (steps, cells). The
-    window is the run's (from `end`) unless `start` and `hours` are given; steps every `every` hours."""
+    window is the run's (from `end`) unless `start` and `hours` are given; steps every `every` hours.
+    `geom`, if given, receives the cells' s-levels at rest (``siglev``: levels, then the grid's shape), for the
+    sections' levels file."""
     from forcingkit.fetchers import doppio as fk
 
     if start is None:
@@ -280,6 +282,8 @@ def doppio_read(end: datetime | None, deadline: float, start: pd.Timestamp | Non
     times, u, v = times[keep], u[keep], v[keep]
     h = ds["h"].values.astype(np.float64) if "h" in ds else np.full(lon.shape, np.nan)
     scal["h"] = h[wet]  # the model's own depth per water cell (m), a static field of the value files
+    if geom is not None and "siglev" in ds:
+        geom["siglev"] = np.asarray(ds["siglev"].values)
     return lon, lat, wet, times, u, v, ds.attrs.get("url"), h, scal
 
 
@@ -958,7 +962,8 @@ def publish(store: Store, end: datetime | None = None, ts: tiles.TileStore | Non
 
     grid = None
     try:
-        lon, lat, wet, times, u, v, url, h, scal = doppio_read(end, deadline)
+        dgeom: dict = {}
+        lon, lat, wet, times, u, v, url, h, scal = doppio_read(end, deadline, geom=dgeom)
         grid = (lon, lat, wet)
         put("doppio.bin", _doppio_files(lon, lat, wet, u, v))
         put("doppio-ts.bin", tiles.encode_values(scal))
@@ -967,6 +972,13 @@ def publish(store: Store, end: datetime | None = None, ts: tiles.TileStore | Non
         except Exception as exc:
             outages.record(failed, "shelf isobaths doppio", exc, log)
         ts.put(f"{BASE}/doppio-grid.npz", _grid_npz(lon, lat, wet), 86400)
+        try:  # the 2D page's sections: DOPPIO's s-levels by depth, when they change
+            from . import shelf_pane
+
+            if "siglev" in dgeom and _put_if_changed(ts, shelf_pane.DOPPIO_LEVELS_REL, shelf_pane.levels_file(h[wet], dgeom["siglev"][:, wet], DOPPIO_SOURCE)):
+                log.info("shelf doppio: levels for sections written")
+        except Exception as exc:
+            outages.record(failed, "shelf doppio levels", exc, log)
         models["doppio"] = {**_header(DOPPIO_SOURCE, url, times, run, _prov(doppio_prov, times, url)), "wide": f"runs/{run}/doppio.bin", "cells": int(wet.sum()), "ts": {"wide": f"runs/{run}/doppio-ts.bin"}}
         log.info("shelf doppio: %d cells, %d steps", wet.sum(), times.size)
     except Exception as exc:

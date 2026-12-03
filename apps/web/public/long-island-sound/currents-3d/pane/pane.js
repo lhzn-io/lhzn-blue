@@ -730,16 +730,47 @@ export function mountPane(el, opts = {}) {
         const N = meshJ.nodes, E = meshJ.elements, L = meshJ.layers, T = meshJ.times.length;
         const ex = new Float32Array(N), ny = new Float32Array(N), h = new Float32Array(N);
         for (let i = 0; i < N; i++) { ex[i] = nd[3 * i]; ny[i] = nd[3 * i + 1]; h[i] = nd[3 * i + 2]; }
-        let siglev;
+        let siglev, sigArr = null;
         if (meshJ.sigma_uniform) {
             const s = meshJ.siglev;
             siglev = (k) => s[k];
         } else {
             const s = new Float32Array(sigB);
+            sigArr = s;
             siglev = (k, i) => s[k * N + i];
         }
+        // quads (DOPPIO, ROMS): the file gives each cell's corners its own depth h at the cell's center (rho point).
+        // The model's bed is continuous: between centers ROMS takes means of the neighbors' depths, and the corners
+        // here are its psi points (the means of the four surrounding centers). So each corner takes the mean depth of
+        // the water cells around it (and the mean of their s-levels), and the bed is drawn through the centers too
+        // (bedFacets): four triangles per cell, the center at the cell's own depth.
+        let hCell = null;
+        if (QUADS) {
+            const C = N >> 2;
+            hCell = new Float32Array(C);
+            for (let c = 0; c < C; c++) hCell[c] = h[4 * c];
+            const at = new Map(), grp = new Int32Array(N);
+            for (let i = 0; i < N; i++) {
+                const k = `${Math.round(ex[i])},${Math.round(ny[i])}`;
+                let g = at.get(k);
+                if (g === undefined) { g = at.size; at.set(k, g); }
+                grp[i] = g;
+            }
+            const G = at.size, cnt = new Float32Array(G), sh = new Float64Array(G);
+            const Lv = sigArr ? sigArr.length / N : 0, ss = new Float64Array(G * Lv);
+            for (let i = 0; i < N; i++) {
+                const g = grp[i];
+                cnt[g]++; sh[g] += h[i];
+                for (let k = 0; k < Lv; k++) ss[g * Lv + k] += sigArr[k * N + i];
+            }
+            for (let i = 0; i < N; i++) {
+                const g = grp[i];
+                h[i] = sh[g] / cnt[g];
+                for (let k = 0; k < Lv; k++) sigArr[k * N + i] = ss[g * Lv + k] / cnt[g];
+            }
+        }
         mesh = {
-            N, E, L, T, ex, ny, h, siglev, uniform: meshJ.sigma_uniform, levels: meshJ.siglev,
+            N, E, L, T, ex, ny, h, hCell, siglev, uniform: meshJ.sigma_uniform, levels: meshJ.siglev,
             tri: new Uint16Array(triB), zeta: fields.zeta, u: fields.u, v: fields.v,
             times: meshJ.times, stats: meshJ.stats,
             // Layer-centre sigma for the profile (uniform here; otherwise the mid-level of node 0's column).
@@ -1018,16 +1049,35 @@ export function mountPane(el, opts = {}) {
     }
 
     // ---- NECOFS bed (static, faceted) ----
-    function buildNecofsBed() {
-        const { E, tri, ex, ny, h } = mesh;
-        const pos = new Float32Array(E * 9);
-        for (let e = 0; e < E; e++) for (let j = 0; j < 3; j++) {
-            const i = tri[3 * e + j];
-            pos.set([ex[i], -h[i], -ny[i]], e * 9 + j * 3);
+    // The bed's facets as [east, north, depth] x 3: the elements, or for quads four triangles per cell about its center.
+    function bedFacets() {
+        const { E, N, tri, ex, ny, h, hCell } = mesh;
+        if (!QUADS) {
+            const f = new Float32Array(E * 9);
+            for (let e = 0; e < E; e++) for (let j = 0; j < 3; j++) {
+                const i = tri[3 * e + j];
+                f.set([ex[i], ny[i], h[i]], e * 9 + j * 3);
+            }
+            return f;
         }
+        const C = N >> 2, f = new Float32Array(C * 4 * 9);
+        for (let c = 0; c < C; c++) {
+            const b = 4 * c, cx = (ex[b] + ex[b + 1] + ex[b + 2] + ex[b + 3]) / 4, cy = (ny[b] + ny[b + 1] + ny[b + 2] + ny[b + 3]) / 4;
+            for (let j = 0; j < 4; j++) {
+                const a = b + j, d = b + ((j + 1) & 3);
+                f.set([cx, cy, hCell[c], ex[a], ny[a], h[a], ex[d], ny[d], h[d]], (4 * c + j) * 9);
+            }
+        }
+        return f;
+    }
+    function buildNecofsBed() {
+        const { ex, ny, h } = mesh;
+        const F = (mesh.bedF = bedFacets()), nf = F.length / 9;
+        const pos = new Float32Array(nf * 9);
+        for (let q = 0; q < nf * 3; q++) pos.set([F[3 * q], -F[3 * q + 2], -F[3 * q + 1]], 3 * q);
         const g = track(new THREE.BufferGeometry());
         g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-        g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(E * 9), 3));
+        g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(nf * 9), 3));
         const mat = track(new THREE.MeshLambertMaterial({ flatShading: true, side: THREE.DoubleSide, vertexColors: true }));
         objs.nbed = new THREE.Mesh(g, mat);
         const ep = new Float32Array(mesh.edges.length * 3);
@@ -1041,14 +1091,14 @@ export function mountPane(el, opts = {}) {
     // deep channels (The Race) read rather than sink into shadow under the cells.
     function nbedColours() {
         if (!objs.nbed) return;
-        const { E, tri, h } = mesh;
+        const F = mesh.bedF, nf = F.length / 9;
         const [lo, hi] = THEMES[state.light ? 'light' : 'dark'].nbed;
         const col = objs.nbed.geometry.getAttribute('color');
         const k = Math.log(BED_HI / BED_LO);
         const diffOn = BED_DIFF && state.bed === 'both';
         const dz = diffOn ? demDepthAt() : null;
-        for (let e = 0; e < E; e++) {
-            const d = (h[tri[3 * e]] + h[tri[3 * e + 1]] + h[tri[3 * e + 2]]) / 3;
+        for (let e = 0; e < nf; e++) {
+            const d = (F[9 * e + 2] + F[9 * e + 5] + F[9 * e + 8]) / 3;
             const f = Math.min(1, Math.max(0, Math.log(Math.max(d, BED_LO) / BED_LO) / k));
             let c = [0, 1, 2].map((i) => srgbToLinear((lo[i] + (hi[i] - lo[i]) * f) / 255));
             if (diffOn) {
@@ -1060,14 +1110,13 @@ export function mountPane(el, opts = {}) {
         col.needsUpdate = true;
     }
 
-    // The survey's depth (m, positive down) under each model element's centroid, bilinear in the DEM grid.
+    // The survey's depth (m, positive down) under each bed facet's centroid, bilinear in the DEM grid.
     function demDepthAt() {
-        const m = dem.meta, { tri, ex, ny } = mesh;
+        const m = dem.meta, F = mesh.bedF;
         const fx = (m.nx - 1) / (m.x1 - m.x0), fy = (m.ny - 1) / (m.y1 - m.y0);
         const at = (i, j) => { const v = dem.z[j * m.nx + i]; return v === -32768 ? NaN : v * m.scale; };
         return (e) => {
-            const a = tri[3 * e], b = tri[3 * e + 1], c = tri[3 * e + 2];
-            const x = ((ex[a] + ex[b] + ex[c]) / 3 - m.x0) * fx, y = ((ny[a] + ny[b] + ny[c]) / 3 - m.y0) * fy;
+            const x = ((F[9 * e] + F[9 * e + 3] + F[9 * e + 6]) / 3 - m.x0) * fx, y = ((F[9 * e + 1] + F[9 * e + 4] + F[9 * e + 7]) / 3 - m.y0) * fy;
             if (x < 0 || y < 0 || x > m.nx - 1 || y > m.ny - 1) return NaN;
             const i = Math.min(m.nx - 2, Math.floor(x)), j = Math.min(m.ny - 2, Math.floor(y)), tx = x - i, ty = y - j;
             const z = (1 - ty) * ((1 - tx) * at(i, j) + tx * at(i + 1, j)) + ty * ((1 - tx) * at(i, j + 1) + tx * at(i + 1, j + 1));

@@ -85,7 +85,7 @@ const BOX = BOXES.find((b) => b.key === new URLSearchParams(location.search).get
 const SEABED =
   "Survey: NOAA NCEI's Coastal Relief Model (3 arc-second), resampled to 150 m, shaded by depth. Model: the model's own seabed, shaded gray; NECOFS's is faceted between its nodes, DOPPIO's one flat depth per 7 km cell, so its steps show. Both: the model's bed colored by its depth minus the survey's under each element, blue where the model is shallower and orange where it is deeper, full color at 200 m. Model depths are relative to each model's mean sea level, the survey's to its own datum (close to mean sea level offshore).";
 const LINES =
-  "Lines traced in 3D through the model's own cells at the record shown, with its vertical velocity w (NECOFS: FVCOM's ww; DOPPIO: ROMS's w at the layer centers), from seeds about 7 km apart at 15, 50 and 85% of the depth, 6 hours of travel each way. u, v and w are averaged to the cells' corners and interpolated linearly inside each triangle, as the 2D page's streamlines, and linearly in depth between the centers of the layers drawn. A line stays inside the water and stops where the horizontal flow drops below 1 cm/s or where it leaves the box. Colored by w, blue down and brown up, on a square-root scale to full color at 1 mm/s (or by speed); the marks move with the flow, 30 minutes of travel per second. They are the flow at one instant, not where the water goes over the following hours, and w changes faster than u and v. Depth is exaggerated with the view, so a line's slope on screen is that many times its true slope.";
+  "Lines traced in 3D through the model's own cells at the record shown, with its vertical velocity w (NECOFS: FVCOM's ww; DOPPIO: ROMS's w at the layer centers), from seeds about 7 km apart at 15, 50 and 85% of the depth, 6 hours of travel each way. u, v and w are averaged to the cells' corners and interpolated linearly inside each triangle, as the 2D page's streamlines, and linearly in depth between the centers of the layers drawn. A line stays inside the water and stops where the horizontal flow drops below 1 cm/s or where it leaves the box. Colored by w, blue down and brown up, on a square-root scale to full color at 1 mm/s (or by speed); the marks move with the flow, 30 minutes of travel per second. Line pen sets the lines' opacity between marks (0.2 by default); Lines at keeps one seed depth. On the dark ground the lines add light, so they brighten where they bunch. A new record's lines fade in over half a second. They are the flow at one instant, not where the water goes over the following hours, and w changes faster than u and v. Depth is exaggerated with the view, so a line's slope on screen is that many times its true slope.";
 const COMMON = {
   volume: true,
   allLayers: false,
@@ -187,7 +187,7 @@ function ready(i: number, r: { t0: number; t1: number }): void {
 // on it) is applied to the other. Only that pane leads: the other reports its own camera a frame later, from the
 // view it was given, and passing that back would pull the leader to where it was a frame before (a drag that
 // stutters). Reset in the leader (no camera in its state) resets the other too.
-const SYNC_KEYS = ["cells", "bed", "edges", "exag", "lines", "lineColor"];
+const SYNC_KEYS = ["cells", "bed", "edges", "meshOpacity", "exag", "lines", "lineColor", "lineDepth", "pen", "secLine"];
 let leader = 0;
 let lastSync = "";
 function synced(from: number): void {
@@ -195,6 +195,12 @@ function synced(from: number): void {
   const s = panes[from]?.getState();
   const other = panes[1 - from];
   if (!s || !other) return;
+  // The section line's toggle in a view's panel and the one under the section are one choice.
+  if (typeof s.secLine === "boolean" && s.secLine !== secShow) {
+    secShow = s.secLine;
+    const cb = document.querySelector<HTMLInputElement>("[data-sec-show]");
+    if (cb) cb.checked = secShow;
+  }
   const pick: PaneState = {};
   for (const k of SYNC_KEYS) if (s[k] !== undefined) pick[k] = s[k];
   if (s.cam) pick.cam = s.cam;
@@ -210,7 +216,7 @@ function wireLeader(el: HTMLElement, i: number): void {
 
 // ---- The seabed section under the views: a line through the box's center, down the survey's mean slope (a plane
 // fitted to the views' seabed grid), from edge to edge, sampled every SEC_STEP m. Each bed as the views draw it: the
-// survey grid (bilinear), NECOFS's node depths inside each triangle, DOPPIO's one depth per cell; NECOFS's drawn
+// survey grid (bilinear), NECOFS's node depths inside each triangle, DOPPIO's one depth per cell; each model's drawn
 // bands at rest from its siglev.f32.
 const SEC_STEP = 100;
 const EARTH_M = 6371000;
@@ -297,7 +303,7 @@ function buildLine(dem: Dem, nec: Bed, dop: Bed): Line3 {
   const lim = (lo: number, hi: number, u: number) => (Math.abs(u) < 1e-9 ? Infinity : Math.min(Math.abs(lo / u), Math.abs(hi / u)));
   const t = 0.99 * Math.min(lim(dem.x0, dem.x1, ux), lim(dem.y0, dem.y1, uy));
   const nS = Math.floor((2 * t) / SEC_STEP) + 1;
-  const sec: Section = { km: [], survey: [], necofs: [], doppio: [], sigma: [], bearing: 0, sources: dem.sources, at: [0, 0] };
+  const sec: Section = { km: [], survey: [], necofs: [], doppio: [], sigma: [], sigmaD: [], bearing: 0, sources: dem.sources, at: [0, 0] };
   const w = [0, 0, 0];
   for (let q = 0; q < nS; q++) {
     const s = -t + q * SEC_STEP, e = ux * s, n = uy * s;
@@ -315,7 +321,10 @@ function buildLine(dem: Dem, nec: Bed, dop: Bed): Line3 {
     sec.necofs.push(-h);
     sec.sigma.push(sig);
     const kd = locate(dop, e, n, w);
-    sec.doppio.push(kd >= 0 ? -[0, 1, 2].reduce((a, j) => a + w[j] * dop.nodes[3 * dop.tri[3 * kd + j] + 2], 0) : NaN);
+    const vd = kd >= 0 ? [0, 1, 2].map((j) => dop.tri[3 * kd + j]) : null;
+    sec.doppio.push(vd ? -vd.reduce((a, nd, j) => a + w[j] * dop.nodes[3 * nd + 2], 0) : NaN);
+    const sd = dop.sig;
+    sec.sigmaD!.push(vd && sd ? Array.from({ length: sd.length / dop.n }, (_, l) => vd.reduce((a, nd, j) => a + w[j] * sd[l * dop.n + nd], 0)) : null);
   }
   sec.bearing = ((Math.atan2(ux, uy) * 180) / Math.PI + 360) % 360;
   return { sec, pts: [[-ux * t, -uy * t], [ux * t, uy * t]], bearing: sec.bearing };
@@ -324,6 +333,7 @@ function buildLine(dem: Dem, nec: Bed, dop: Bed): Line3 {
 let line: Line3 | null = null;
 let secCompare: "necofs" | "doppio" = "necofs";
 let secLayers = true;
+let secDLayers = false;
 let secShow = true;
 function drawSection(): void {
   if (!line) return;
@@ -343,12 +353,13 @@ function drawSection(): void {
     <p class="sh-sec-where">${sec.km[sec.km.length - 1].toFixed(0)} km through the box's center, down the survey seabed's mean slope toward ${Math.round(line.bearing)}&deg;, from ${ll(line.pts[0])} to ${ll(line.pts[1])} (deeper water on the right)${exag > 1 ? `; depth stretched about ${exag}x` : ""}.</p>
     <div class="sh-sec-tools"><span class="sh-sec-tg" role="group" aria-label="Fill">Fill: ${pick("necofs", "NECOFS")}${pick("doppio", "DOPPIO")}</span>
       <label><input type="checkbox" data-sec-layers${secLayers ? " checked" : ""}/> NECOFS layers</label>
+      <label><input type="checkbox" data-sec-dlayers${secDLayers ? " checked" : ""}/> DOPPIO layers</label>
       <label><input type="checkbox" data-sec-show${secShow ? " checked" : ""}/> Line in the views</label></div>
-    ${sectionSvg(sec, { compare: secCompare, layers: secLayers, depth: 0, width, height })}
+    ${sectionSvg(sec, { compare: secCompare, layers: secLayers, dlayers: secDLayers, depth: 0, width, height })}
     <div class="sh-sec-key">
       <span><i class="sec-sw sec-sw-survey"></i>Survey seabed</span>
       <span><i class="sec-sw sec-sw-necofs"></i>NECOFS bed</span>
-      <span><i class="sec-sw sec-sw-doppio"></i>DOPPIO bed</span>
+      <span><i class="sec-sw sec-sw-doppio"></i>DOPPIO bed</span>${secDLayers ? `<span><i class="sec-sw sec-sw-dlevels"></i>DOPPIO layers</span>` : ""}
       <span><i class="sec-sw sec-sw-shallow"></i>${name} shallower</span>
       <span><i class="sec-sw sec-sw-deep"></i>${name} deeper</span>
     </div>
@@ -358,7 +369,7 @@ function drawSection(): void {
     </dl>
     <p class="sh-sec-note">Each bed as the views above draw it. Depths positive down. NECOFS (NECOFS/UMASSD): its depth at the
       mesh's nodes, interpolated in each triangle${secLayers ? "; gray lines, the bands the views draw (every fourth of its 45 sigma layers) at rest" : ""}.
-      DOPPIO (Rutgers): one depth per 7 km cell. Survey: ${sec.sources.join("; ")}, on the views' 150 m grid. In the views,
+      DOPPIO (Rutgers): one depth per 7 km cell${secDLayers ? "; dashed lines, the bands the views draw (every fourth of its 40 s-levels) at rest, one set per cell" : ""}. Survey: ${sec.sources.join("; ")}, on the views' 150 m grid. In the views,
       the line follows the survey seabed, with the same line on the surface. Model depths are relative to each model's
       mean sea level, the survey's to its own datum. Not for navigation.</p>`;
 }
@@ -373,9 +384,11 @@ function wireSection(): void {
   body.addEventListener("change", (e) => {
     const t = e.target as HTMLInputElement;
     if (t.matches("[data-sec-layers]")) secLayers = t.checked;
+    else if (t.matches("[data-sec-dlayers]")) secDLayers = t.checked;
     else if (t.matches("[data-sec-show]")) {
       secShow = t.checked;
-      for (const p of panes) p.setTrack(secShow && line ? line.pts : null);
+      for (const p of panes) p.setState({ secLine: secShow });
+      return;
     } else return;
     drawSection();
   });
@@ -394,7 +407,7 @@ async function section(): Promise<void> {
     const base = `${TILES}3d/${BOX.key}/`;
     const [dem, nec, dop] = await Promise.all([loadDem(base), loadBed(`${base}necofs/`), loadBed(`${base}doppio/`)]);
     line = buildLine(dem, nec, dop);
-    for (const p of panes) p.setTrack(secShow ? line.pts : null);
+    for (const p of panes) p.setTrack(line.pts);
     drawSection();
   } catch (e) {
     console.warn("section:", e);

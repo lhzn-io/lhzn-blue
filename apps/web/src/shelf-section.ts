@@ -230,6 +230,7 @@ export interface Section {
   necofs: number[]; // model bed elevation (-h)
   doppio: number[];
   sigma: (number[] | null)[];
+  sigmaD?: (number[] | null)[]; // DOPPIO's drawn levels, where the caller has them (the 3D page)
   bearing: number;
   sources: string[];
   at: [number, number];
@@ -311,6 +312,7 @@ function niceStep(span: number, target: number): number {
 export interface PlotOpts {
   compare: "necofs" | "doppio";
   layers: boolean;
+  dlayers?: boolean; // DOPPIO's levels, where sec.sigmaD has them
   depth: number; // the dashed line's depth (m); 0 for none
   width?: number; // the viewBox, px; the dialog's 640 by 300 by default
   height?: number;
@@ -371,6 +373,13 @@ export function sectionSvg(sec: Section, o: PlotOpts): string {
     const nLev = sec.sigma.find((s) => s)?.length ?? 0;
     for (let k = 1; k < nLev - 1; k++) levels += path(sec.necofs.map((z, i) => (sec.sigma[i] ? (sec.sigma[i]![k] * -z) : NaN)));
   }
+  // DOPPIO's, one set per 7 km cell, so they step with its bed.
+  let dlevels = "";
+  const sd = sec.sigmaD;
+  if (o.dlayers && sd) {
+    const nLev = sd.find((s) => s)?.length ?? 0;
+    for (let k = 1; k < nLev - 1; k++) dlevels += path(sec.doppio.map((z, i) => (sd[i] ? sd[i]![k] * -z : NaN)));
+  }
   // Axes.
   const zs = niceStep(zTop - zBot, 5);
   let ticks = "";
@@ -385,7 +394,7 @@ export function sectionSvg(sec: Section, o: PlotOpts): string {
     ${ticks}${sea}
     <path class="sec-ground" d="${ground}"/>
     <path class="sec-shallow" d="${shallow}"/><path class="sec-deep" d="${deep}"/>
-    <path class="sec-levels" d="${levels}"/>
+    <path class="sec-levels" d="${levels}"/><path class="sec-dlevels" d="${dlevels}"/>
     <path class="sec-survey" d="${path(sec.survey)}"/>
     <path class="sec-necofs" d="${path(sec.necofs)}"/>
     <path class="sec-doppio" d="${path(sec.doppio)}"/>

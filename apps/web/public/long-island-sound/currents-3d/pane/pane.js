@@ -56,7 +56,10 @@ const SL_FLOOR = 0.01;                 // m/s: a line stops in slacker horizonta
 const SL_W_FULL = 0.001;               // m/s: the up and down colors' full strength, on a signed square-root scale
 const SL_ANIM = 1800;                  // model seconds per second of animation
 const SL_MARK = 7200;                  // s of travel between marks along a line
-const SL_BASE = 0.3;                   // a line's opacity between marks
+const SL_PEN = 0.2;                    // a line's opacity between marks (the panel's Line pen); a mark's head adds SL_HEAD
+const SL_HEAD = 0.6;
+const SL_FADE_MS = 500;                // a new record's lines fade in over the old ones' fading out
+const MESH_OPACITY = 0.2;              // the panel's Mesh opacity at the theme's own edge alpha (THEMES edgeAlpha)
 // A measured profile (drawn only when the page passes one): the profiler's first cell depth and cell size (m), the cells
 // worth drawing, and the seabed beneath it (m MSL). Placeholders until the Sound has a measured profile.
 const BUOY_CELL_TOP = 0.35, BUOY_CELL_SIZE = 1.0, BUOY_GOOD_CELLS = 10, BUOY_BED = -10.1;
@@ -373,6 +376,7 @@ export function mountPane(el, opts = {}) {
     const state = {
         t: null, light: false, exag: EXAG, disposed: false, ready: false,
         cells: VOLUME ? 'volume' : 'surface', layer: 1, lines: true, lineColor: 'w', cellOpacity: 0.65, curtain: false, curtainAz: Object.keys(CURTAIN_SET)[0], edges: true,
+        pen: SL_PEN, lineDepth: 'all', meshOpacity: MESH_OPACITY, secLine: true,
         bed: HAS.dem ? 'dem' : 'necofs', tracers: HAS.tracks, trailH: 3, buoy: MAST, buoyDeep: false,
         showMeas: HAS.meas, showModel: true, showDiff: false, opacityTouched: false,
         profiles: HAS.meas ? 'both' : 'model', curtainMode: 'off', // the panel's two combined choices (onControl maps them onto the flags above)
@@ -409,9 +413,16 @@ export function mountPane(el, opts = {}) {
             ${HAS.dem ? '<option value="both">Both</option>' : ''}<option value="none">None</option></select></div>
           <div class="pqp-row pqp-checks"><label${HAS.tracks ? '' : ' hidden'}><input type="checkbox" data-k="tracers"${HAS.tracks ? ' checked' : ''}>Tracers</label>
             <label data-sl hidden><input type="checkbox" data-k="lines" checked>Streamlines</label>
-            <label><input type="checkbox" data-k="edges" checked>Mesh</label></div>
+            <label><input type="checkbox" data-k="edges" checked>Mesh</label>
+            <label data-trk hidden><input type="checkbox" data-k="secLine" checked>Section line</label></div>
           <div class="pqp-row" data-sl hidden><span>Line color</span><select data-k="lineColor">
             <option value="w">Up or down</option><option value="speed">Speed</option></select></div>
+          <div class="pqp-row" data-sl hidden><span>Lines at</span><select data-k="lineDepth">
+            <option value="all">All depths</option><option value="0">15% of depth</option><option value="1">50% of depth</option><option value="2">85% of depth</option></select></div>
+          <div class="pqp-row" data-sl hidden><span>Line pen</span>
+            <input type="range" data-k="pen" min="0.05" max="0.6" step="0.05" value="${SL_PEN}" aria-label="Streamline opacity"></div>
+          <div class="pqp-row"><span>Mesh opacity</span>
+            <input type="range" data-k="meshOpacity" min="0.05" max="1" step="0.05" value="${MESH_OPACITY}" aria-label="Mesh opacity"></div>
           <div class="pqp-row"><span>Vertical <b data-v="exag">${EXAG}</b>x</span>
             <input type="range" data-k="exag" min="1" max="${EXAG_MAX}" step="1" value="${EXAG}" aria-label="Vertical exaggeration"></div>
           <div class="pqp-row pqp-acts">${MAST ? '<button class="pqp-btn" data-act="focus">Focus meter</button>' : ''}
@@ -598,7 +609,7 @@ export function mountPane(el, opts = {}) {
         });
     });
     // The panel's choices and the camera, for a shared link (getState / setState).
-    const PANEL_KEYS = ['profiles', 'cells', 'curtainMode', 'bed', 'tracers', 'edges', 'exag', 'lines', 'lineColor'];
+    const PANEL_KEYS = ['profiles', 'cells', 'curtainMode', 'bed', 'tracers', 'edges', 'exag', 'lines', 'lineColor', 'lineDepth', 'pen', 'meshOpacity', 'secLine'];
     let pendingCam = null; // a camera asked for before the scene exists
     let camMoved = false; // the camera is in a link only once moved from the default (orbit, Focus buoy, a link)
     function applyCam(c) {
@@ -652,7 +663,10 @@ export function mountPane(el, opts = {}) {
         else if (k === 'curtain' || k === 'curtainAz') { if (k === 'curtainAz') buildCurtainCrossings(); updateCurtain(); }
         else if (k === 'bed') updateBeds();
         else if (k === 'tracers' || k === 'trailH') updateTracks();
-        else if (k === 'lines' || k === 'lineColor') updateLines();
+        else if (k === 'lines' || k === 'lineColor' || k === 'lineDepth') updateLines();
+        else if (k === 'pen') { for (const o of [objs.lines, objs.linesOld]) if (o) penUniforms(o.material); }
+        else if (k === 'meshOpacity') edgeOpacity();
+        else if (k === 'secLine') { if (objs.secLine) objs.secLine.visible = state.secLine; }
         else if (k === 'buoy' || k === 'buoyDeep') updateBuoy();
         else if (k === 'showMeas' || k === 'showModel' || k === 'showDiff') applyTime();
         if (k === 'edges') updateCurtain();
@@ -894,6 +908,7 @@ export function mountPane(el, opts = {}) {
         g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
         objs.secLine = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: state.light ? 0x1c2a48 : 0xf4f1e8, depthTest: false, transparent: true, opacity: 0.9 }));
         objs.secLine.renderOrder = 10;
+        objs.secLine.visible = state.secLine;
         world.add(objs.secLine);
         needsRender = true;
     }
@@ -927,7 +942,8 @@ export function mountPane(el, opts = {}) {
         const dt = lastFrame ? (now - lastFrame) / 1000 : 0;
         lastFrame = now;
         const moved = nav.update(dt);
-        if (objs.lines && !STILL) { objs.lines.material.uniforms.uTime.value = (now / 1000) * SL_ANIM; needsRender = true; }
+        if (!STILL) for (const o of [objs.lines, objs.linesOld]) if (o) { o.material.uniforms.uTime.value = (now / 1000) * SL_ANIM; needsRender = true; }
+        fadeLines(now);
         if (moved || needsRender) {
             renderer.render(scene, camera);
             needsRender = false;
@@ -1164,7 +1180,7 @@ export function mountPane(el, opts = {}) {
             eg.setAttribute('position', new THREE.BufferAttribute(ep, 3));
             const th = THEMES[state.light ? 'light' : 'dark'];
             objs.cellEdges = new THREE.LineSegments(eg, new THREE.LineBasicMaterial({
-                color: new THREE.Color(...th.edge), transparent: true, opacity: th.edgeAlpha, depthWrite: false,
+                color: new THREE.Color(...th.edge), transparent: true, opacity: edgeAlpha(th), depthWrite: false,
             }));
             objs.cellEdges.renderOrder = 3;
             world.add(objs.cellEdges);
@@ -1371,6 +1387,7 @@ export function mountPane(el, opts = {}) {
     function computeLines() {
         if (sl.rec !== nec.rec) lineFields(nec.rec);
         const b = mesh.box, o = new Float64Array(5), lines = [];
+        const depths = state.lineDepth === 'all' ? SL_DEPTHS : [SL_DEPTHS[Number(state.lineDepth)] ?? 0.5];
         let seed = 7;
         const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
         for (let gy = b.y0 + SL_SEED_M / 2; gy < b.y1; gy += SL_SEED_M) for (let gx = b.x0 + SL_SEED_M / 2; gx < b.x1; gx += SL_SEED_M) {
@@ -1378,7 +1395,7 @@ export function mountPane(el, opts = {}) {
             const e = sample(sx, sy, 0, -1, o);
             if (e < 0) continue;
             const surf = o[3], bed = o[4];
-            for (const f of SL_DEPTHS) {
+            for (const f of depths) {
                 const sz = surf - f * (surf - bed);
                 if (sample(sx, sy, sz, e, o) < 0) continue;
                 const back = [], fwd = [];
@@ -1395,18 +1412,45 @@ export function mountPane(el, opts = {}) {
     const LINE_VERT = `
       attribute vec3 aCol; attribute float aT; varying vec3 vCol; varying float vT;
       void main() { vCol = aCol; vT = aT; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
-    // A mark every SL_MARK of travel, moving downstream at the flow's own speed (times SL_ANIM): bright at its head,
-    // fading behind it to the line's base opacity.
+    // A mark every SL_MARK of travel, moving downstream at the flow's own speed (times SL_ANIM): the line's pen (base
+    // opacity) plus SL_HEAD at the mark's head, fading behind it. uFade crossfades one record's lines into the next's.
+    // On the dark ground the lines add light (where they bunch, they brighten); on the light ground they blend.
     const LINE_FRAG = `
-      uniform float uTime; uniform float uMark; uniform float uBase; varying vec3 vCol; varying float vT;
+      uniform float uTime; uniform float uMark; uniform float uBase; uniform float uHead; uniform float uFade;
+      varying vec3 vCol; varying float vT;
       void main() {
         float ph = fract((vT - uTime) / uMark);
-        gl_FragColor = vec4(vCol, uBase + (1.0 - uBase) * pow(ph, 8.0));
+        gl_FragColor = vec4(vCol, min(1.0, uBase + uHead * pow(ph, 6.0)) * uFade);
         #include <colorspace_fragment>
       }`;
+    function penUniforms(mat) {
+        mat.uniforms.uBase.value = STILL ? Math.min(1, state.pen + 0.5) : state.pen;
+        mat.uniforms.uHead.value = STILL ? 0 : SL_HEAD;
+        needsRender = true;
+    }
+    function dropLines(k) {
+        if (objs[k]) { world.remove(objs[k]); objs[k].geometry.dispose(); objs[k].material.dispose(); objs[k] = null; }
+    }
+    function fadeLines(now) {
+        // The newest lines fade in over SL_FADE_MS while the ones they replace fade out; then the old ones go.
+        const f = objs.lines ? objs.lines.userData : null;
+        if (!f || f.born == null) return;
+        if (f.born < 0) f.born = now;
+        const a = STILL ? 1 : Math.min(1, (now - f.born) / SL_FADE_MS);
+        objs.lines.material.uniforms.uFade.value = a;
+        if (objs.linesOld) objs.linesOld.material.uniforms.uFade.value = objs.linesOld.userData.from * (1 - a);
+        if (a >= 1) { dropLines('linesOld'); f.born = null; }
+        needsRender = true;
+    }
     function updateLines() {
-        if (objs.lines) { world.remove(objs.lines); objs.lines.geometry.dispose(); objs.lines.material.dispose(); objs.lines = null; }
-        if (!state.ready || !sl || !state.lines || nec.rec < 0) { needsRender = true; return; }
+        if (!state.ready || !sl || !state.lines || nec.rec < 0) { dropLines('lines'); dropLines('linesOld'); needsRender = true; return; }
+        if (objs.lines) {
+            const from = objs.lines.material.uniforms.uFade.value;
+            dropLines('linesOld');
+            objs.linesOld = objs.lines;
+            objs.linesOld.userData = { from };
+            objs.lines = null;
+        }
         const lines = computeLines();
         let nseg = 0;
         for (const L of lines) nseg += L.length / 6 - 1;
@@ -1431,12 +1475,14 @@ export function mountPane(el, opts = {}) {
         g.setAttribute('aT', new THREE.BufferAttribute(at, 1));
         const mat = new THREE.ShaderMaterial({
             vertexShader: LINE_VERT, fragmentShader: LINE_FRAG, transparent: true, depthWrite: false,
-            uniforms: { uTime: { value: 0 }, uMark: { value: SL_MARK }, uBase: { value: STILL ? 0.85 : SL_BASE } },
+            blending: state.light ? THREE.NormalBlending : THREE.AdditiveBlending,
+            uniforms: { uTime: { value: 0 }, uMark: { value: SL_MARK }, uBase: { value: 0 }, uHead: { value: 0 }, uFade: { value: objs.linesOld ? 0 : 1 } },
         });
+        penUniforms(mat);
         objs.lines = new THREE.LineSegments(g, mat);
         objs.lines.renderOrder = 5; // after the translucent cells
         world.add(objs.lines);
-        objs.lines.userData.count = lines.length;
+        objs.lines.userData = { count: lines.length, born: objs.linesOld ? -1 : null };
         needsRender = true;
     }
 
@@ -1502,7 +1548,7 @@ export function mountPane(el, opts = {}) {
             const eg = new THREE.BufferGeometry();
             eg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(ep), 3));
             objs.curtainEdges = new THREE.LineSegments(eg, new THREE.LineBasicMaterial({
-                color: new THREE.Color(...th.edge), transparent: true, opacity: th.edgeAlpha, depthWrite: false,
+                color: new THREE.Color(...th.edge), transparent: true, opacity: edgeAlpha(th), depthWrite: false,
             }));
             objs.curtainEdges.renderOrder = 3;
             world.add(objs.curtainEdges);
@@ -1592,7 +1638,7 @@ export function mountPane(el, opts = {}) {
             eg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(ep), 3));
             const th = THEMES[state.light ? 'light' : 'dark'];
             objs.curtainEdges = new THREE.LineSegments(eg, new THREE.LineBasicMaterial({
-                color: new THREE.Color(...th.edge), transparent: true, opacity: th.edgeAlpha, depthWrite: false,
+                color: new THREE.Color(...th.edge), transparent: true, opacity: edgeAlpha(th), depthWrite: false,
             }));
             objs.curtainEdges.renderOrder = 3;
             world.add(objs.curtainEdges);
@@ -1941,6 +1987,14 @@ export function mountPane(el, opts = {}) {
         needsRender = true;
     }
 
+    // ---- mesh opacity (the panel's Mesh opacity scales the theme's edge alpha; MESH_OPACITY is the theme's own) ----
+    function edgeAlpha(th) { return Math.min(1, (th.edgeAlpha * state.meshOpacity) / MESH_OPACITY); }
+    function edgeOpacity() {
+        const a = edgeAlpha(THEMES[state.light ? 'light' : 'dark']);
+        for (const k of ['cellEdges', 'curtainEdges', 'nbedEdges']) if (objs[k]) objs[k].material.opacity = a;
+        needsRender = true;
+    }
+
     // ---- theme ----
     function applyThemeScene() {
         const th = THEMES[state.light ? 'light' : 'dark'];
@@ -1952,7 +2006,7 @@ export function mountPane(el, opts = {}) {
         if (objs.secLine) objs.secLine.material.color.set(state.light ? 0x1c2a48 : 0xf4f1e8);
         nbedColours();
         objs.nbedEdges.material.color.setRGB(...th.edge);
-        objs.nbedEdges.material.opacity = th.edgeAlpha;
+        objs.nbedEdges.material.opacity = edgeAlpha(th);
         trackColours();
         for (const k of Object.keys(LABELS)) {
             const old = objs[k];
@@ -2064,6 +2118,7 @@ export function mountPane(el, opts = {}) {
         setTrack(points) {
             if (state.disposed) return;
             secLine = Array.isArray(points) ? points.map((q) => [Number(q[0]), Number(q[1])]).filter((q) => q.every(Number.isFinite)) : null;
+            root.querySelectorAll('[data-trk]').forEach((x) => { x.hidden = !secLine || secLine.length < 2; });
             if (world) buildSecLine();
         },
         timeRange() {

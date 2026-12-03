@@ -21,6 +21,7 @@
 .sh-sec-plot .sec-shallow { fill: var(--sec-shallow); }
 .sh-sec-plot .sec-deep { fill: var(--sec-deep); }
 .sh-sec-plot .sec-levels { fill: none; stroke: var(--sec-level); stroke-width: 0.6; }
+.sh-sec-plot .sec-dlevels { fill: none; stroke: var(--sec-doppio); stroke-opacity: 0.5; stroke-width: 0.6; stroke-dasharray: 3 2; }
 .sh-sec-plot .sec-survey { fill: none; stroke: var(--sec-survey); stroke-width: 1.4; stroke-linejoin: round; }
 .sh-sec-plot .sec-necofs { fill: none; stroke: var(--sec-necofs); stroke-width: 1.6; stroke-linejoin: round; }
 .sh-sec-plot .sec-doppio { fill: none; stroke: var(--sec-doppio); stroke-width: 1.6; }
@@ -31,6 +32,7 @@
 .sec-sw-survey { border-top: 2px solid var(--sec-survey); height: 0; }
 .sec-sw-necofs { border-top: 2px solid var(--sec-necofs); height: 0; }
 .sec-sw-doppio { border-top: 2px solid var(--sec-doppio); height: 0; }
+.sec-sw-dlevels { border-top: 1px dashed var(--sec-doppio); opacity: 0.7; height: 0; }
 .sec-sw-shallow { background: var(--sec-shallow); }
 .sec-sw-deep { background: var(--sec-deep); }
 .sh-sec-stats { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 10px 0 0; font-size: 13px; line-height: 1.45; }

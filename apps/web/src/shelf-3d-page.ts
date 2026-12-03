@@ -19,7 +19,8 @@ import "./models-page.css";
 import "./lis-3d-page.css";
 import "./shelf-3d-page.css";
 import { setPlayButton, timeTrack } from "@lhzn-io/timecharts/time-axis";
-import { cornerMeans, plotExag, quadWeights, sectionSvg, summary, type Section } from "./shelf-section";
+import { cornerMeans, plotExag, quadWeights, sampleAt, sectionSvg, summary, type DepthUnit, type Section } from "./shelf-section";
+import { WU, setUnit } from "./waterway/units";
 
 const PANE_BASE = "/long-island-sound/currents-3d/pane/";
 const TILES = import.meta.env.DEV ? "/tiles/shelf/v1/" : "https://tiles.lhzn.blue/shelf/v1/";
@@ -159,7 +160,11 @@ let timer = 0;
 function setPlaying(on: boolean): void {
   window.clearInterval(timer);
   setPlayButton($("play"), on);
-  if (on) timer = window.setInterval(() => setTime(T0 + ((Math.round(((T ?? T0) - T0) / STEP) + 1) % N) * STEP), PLAY_MS);
+  if (on) timer = window.setInterval(() => {
+    setTime(T0 + ((Math.round(((T ?? T0) - T0) / STEP) + 1) % N) * STEP);
+    timeChosen = true;
+    writeViewUrl();
+  }, PLAY_MS);
 }
 
 /** Once a pane knows its hours: the slider spans both models' (each pane holds its last record past its own end). */
@@ -177,6 +182,8 @@ function ready(i: number, r: { t0: number; t1: number }): void {
     slider.addEventListener("input", () => {
       setPlaying(false);
       setTime(T0 + Number(slider.value) * STEP);
+      timeChosen = true;
+      writeViewUrl();
     });
     $("play").addEventListener("click", () => setPlaying($("play").getAttribute("aria-pressed") !== "true"));
   } else track.redraw();
@@ -759,7 +766,7 @@ function drawSection(): void {
       ${line.custom ? `<button type="button" class="tab" data-sec-default>Downslope line</button>` : ""}
       <button type="button" class="tab" data-sec-close>Close</button></div>`;
   $("s3-sec-out").innerHTML = `
-    ${sectionSvg(sec, { compare: secCompare, layers: secLayers, dlayers: secDLayers, depth: 0, width, height })}
+    ${sectionSvg(sec, { compare: secCompare, layers: secLayers, dlayers: secDLayers, depth: 0, width, height, unit: depthUnit() })}
     <div class="sh-sec-key">
       <span><i class="sec-sw sec-sw-survey"></i>Survey seabed</span>
       <span><i class="sec-sw sec-sw-necofs"></i>NECOFS bed</span>
@@ -768,15 +775,83 @@ function drawSection(): void {
       <span><i class="sec-sw sec-sw-deep"></i>${name} deeper</span>
     </div>
     <dl class="sh-sec-stats">
-      <dt>NECOFS minus survey</dt><dd>${summary(sec.necofs, sec.survey, SEC_STEP / 1000)}</dd>
-      <dt>DOPPIO minus survey</dt><dd>${summary(sec.doppio, sec.survey, SEC_STEP / 1000)}</dd>
+      <dt>NECOFS minus survey</dt><dd>${summary(sec.necofs, sec.survey, SEC_STEP / 1000, depthUnit())}</dd>
+      <dt>DOPPIO minus survey</dt><dd>${summary(sec.doppio, sec.survey, SEC_STEP / 1000, depthUnit())}</dd>
     </dl>
     <p class="sh-sec-note">Each bed as the views above draw it. Depths positive down. NECOFS (NECOFS/UMASSD): its depth at the
       mesh's nodes, interpolated in each triangle${secLayers ? "; gray lines, the bands the views draw (every fourth of its 45 sigma layers) at rest" : ""}.
       DOPPIO (Rutgers): its depth at each 7 km cell's center, with the means of the neighbors' at the corners between, as ROMS's grid interpolates${secDLayers ? "; dashed lines, the bands the views draw (every fourth of its 40 s-levels) at rest" : ""}. Survey: ${sec.sources.join("; ")}, on the views' 150 m grid. In the views,
       the line follows the survey seabed, with the same line on the surface. Model depths are relative to each model's
       mean sea level, the survey's to its own datum. Not for navigation.</p>`;
+  wireSecHover(sec);
 }
+/** Depths in the reader's unit: feet with knots or mph, meters with m/s (as the site's waves). */
+const depthUnit = (): DepthUnit => (WU === "ms" ? { label: "m", factor: 1 } : { label: "ft", factor: 3.28084 });
+
+/** Hover (or touch) on the section's plot: a dashed line at the nearest sample and a readout of the three beds' depths
+ * there, with each model's depth less the survey's (shallower or deeper), in the reader's unit. */
+function wireSecHover(sec: Section): void {
+  const out = $("s3-sec-out");
+  const svg = out.querySelector<SVGSVGElement>(".sh-sec-plot");
+  if (!svg) return;
+  const vb = svg.viewBox.baseVal;
+  const tip = document.createElement("div");
+  tip.className = "s3-sec-tip";
+  tip.hidden = true;
+  out.appendChild(tip);
+  const cur = document.createElementNS("http://www.w3.org/2000/svg", "line");
+  cur.setAttribute("class", "sec-cursor");
+  cur.style.display = "none";
+  svg.appendChild(cur);
+  const hide = () => {
+    tip.hidden = true;
+    cur.style.display = "none";
+  };
+  const show = (ev: PointerEvent) => {
+    const r = svg.getBoundingClientRect();
+    const at = sampleAt(sec, ((ev.clientX - r.left) / r.width) * vb.width, vb.width, vb.height);
+    if (!at) return hide();
+    const u = depthUnit();
+    const fmt = (m: number) => `${Math.round(m * u.factor).toLocaleString("en-US")} ${u.label}`;
+    const s = sec.survey[at.i];
+    const wet = Number.isFinite(s) && s < 0;
+    const row = (name: string, z: number, model: boolean) => {
+      if (!Number.isFinite(z)) return `<tr><th>${name}</th><td>none</td><td></td></tr>`;
+      if (!model) return `<tr><th>${name}</th><td>${z < 0 ? fmt(-z) : "land"}</td><td></td></tr>`;
+      const diff = wet ? Math.round((s - z) * u.factor) : NaN; // model depth less the survey's, positive deeper
+      const rel = !Number.isFinite(diff) ? "" : diff === 0 ? "as the survey" : `${Math.abs(diff).toLocaleString("en-US")} ${u.label} ${diff < 0 ? "shallower" : "deeper"}`;
+      return `<tr><th>${name}</th><td>${fmt(-z)}</td><td>${rel}</td></tr>`;
+    };
+    tip.innerHTML = `<b>${sec.km[at.i].toFixed(1)} km</b><table>${row("Survey", s, false)}${row("NECOFS", sec.necofs[at.i], true)}${row("DOPPIO", sec.doppio[at.i], true)}</table>`;
+    tip.hidden = false;
+    const o = out.getBoundingClientRect();
+    const px = ev.clientX - o.left, py = ev.clientY - o.top;
+    tip.style.left = `${Math.max(0, px + 14 + tip.offsetWidth > o.width ? px - 14 - tip.offsetWidth : px + 14)}px`;
+    tip.style.top = `${Math.max(0, py - tip.offsetHeight - 10)}px`;
+    for (const [k, v] of [["x1", at.x], ["x2", at.x], ["y1", at.top], ["y2", at.bottom]] as const) cur.setAttribute(k, v.toFixed(1));
+    cur.style.display = "";
+  };
+  svg.addEventListener("pointermove", show);
+  svg.addEventListener("pointerdown", show);
+  svg.addEventListener("pointerleave", hide);
+}
+
+/** Units (kt, mph, m/s, one choice across the site, remembered in this browser): the views' current speeds and the
+ * section's depths. */
+function wireUnits(): void {
+  const buttons = document.querySelectorAll<HTMLButtonElement>(".s3-units [data-unit]");
+  const mark = () => buttons.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.unit === WU)));
+  mark();
+  buttons.forEach((b) =>
+    b.addEventListener("click", () => {
+      setUnit(b.dataset.unit);
+      mark();
+      for (const p of panes) p.setUnits(WU);
+      drawSection();
+    }),
+  );
+}
+
 function wireSection(): void {
   const body = $("s3-sec-body");
   body.addEventListener("click", (e) => {
@@ -865,14 +940,55 @@ function wireBox(): void {
   sel.addEventListener("change", () => {
     const u = new URL(location.href);
     u.searchParams.delete(SEC_PARAM); // a line belongs to its box
+    u.searchParams.delete(VIEW_PARAM); // and so does a camera
     if (sel.value === BOXES[0].key) u.searchParams.delete("box");
     else u.searchParams.set("box", sel.value);
     location.assign(u.toString());
   });
 }
 
+// ---- The view in the link, so an exact view can be shared: v, the panel's choices that differ from the opening ones
+// and the camera once moved (base64url JSON, as getState gives them); t, the hour once chosen (2026-12-03T17, UTC).
+// Read once at load; rewritten (replaceState) 400 ms after the last change. Both views share one state (synced).
+const VIEW_PARAM = "v";
+const TIME_PARAM = "t";
+let viewDefaults: PaneState | null = null;
+let viewTimer = 0;
+let timeChosen = false;
+function readViewUrl(): PaneState | null {
+  const raw = new URLSearchParams(location.search).get(VIEW_PARAM);
+  if (!raw) return null;
+  try {
+    const s = JSON.parse(atob(raw.replace(/-/g, "+").replace(/_/g, "/"))) as unknown;
+    return s && typeof s === "object" && !Array.isArray(s) ? (s as PaneState) : null;
+  } catch {
+    return null;
+  }
+}
+function readTimeUrl(): number | null {
+  const m = /^(\d{4}-\d{2}-\d{2})T(\d{2})$/.exec(new URLSearchParams(location.search).get(TIME_PARAM) ?? "");
+  const t = m ? Date.parse(`${m[1]}T${m[2]}:00:00Z`) / 1000 : NaN;
+  return Number.isFinite(t) ? t : null;
+}
+function writeViewUrl(): void {
+  window.clearTimeout(viewTimer);
+  viewTimer = window.setTimeout(() => {
+    const s = panes[leader]?.getState();
+    if (!s || !viewDefaults) return;
+    const diff: PaneState = {};
+    for (const [k, v] of Object.entries(s)) if (v !== undefined && (k === "cam" || v !== viewDefaults[k])) diff[k] = v;
+    const u = new URL(location.href);
+    if (Object.keys(diff).length) {
+      u.searchParams.set(VIEW_PARAM, btoa(JSON.stringify(diff)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""));
+    } else u.searchParams.delete(VIEW_PARAM);
+    if (timeChosen && T !== null) u.searchParams.set(TIME_PARAM, new Date(T * 1000).toISOString().slice(0, 13));
+    history.replaceState(history.state, "", u.toString().replace(/%2C/g, ","));
+  }, 400);
+}
+
 async function main(): Promise<void> {
   wireBox();
+  wireUnits();
   wireTheme(() => {
     panes.forEach((p) => p.setTheme(light()));
     insetImg = null;
@@ -894,13 +1010,26 @@ async function main(): Promise<void> {
       title: false,
       place: m.place,
       onReady: (r) => ready(i, r),
-      onChange: () => { synced(i); insetSoon(); },
+      onChange: () => { synced(i); insetSoon(); writeViewUrl(); },
       onTrackEdit: (pts, final) => trackEdited(i, pts, final),
     });
     pane.setTheme(light());
-    pane.setUnits("kt");
+    pane.setUnits(WU);
     panes.push(pane);
   });
+  // A shared view: the opening choices first (what the link leaves out), then the link's, in both views; the hour is
+  // used once the panes know their range (ready), if inside it.
+  viewDefaults = panes[0]?.getState() ?? null;
+  const shared = readViewUrl();
+  if (shared) {
+    for (const p of panes) p.setState(shared);
+    secShow = shared.secLine === undefined ? secShow : !!shared.secLine;
+  }
+  const t = readTimeUrl();
+  if (t !== null) {
+    T = t;
+    timeChosen = true;
+  }
   void section();
   if (import.meta.env.DEV) {
     const w = window as unknown as Record<string, unknown>;

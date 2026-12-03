@@ -24,10 +24,25 @@
   font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--rule); border-radius: 3px;
   padding: 2px 4px; margin-left: 4px;
 }
+.s3-pick { display: flex; align-items: center; gap: 14px; }
+.s3-units > span { padding-top: 0; }
 @media (max-width: 560px) {
   #controls { grid-template-columns: auto minmax(0, 1fr); }
-  .s3-box { grid-column: 1 / -1; }
+  .s3-pick { grid-column: 1 / -1; justify-content: space-between; }
 }
+
+/* The section's hover readout: each bed's depth at the nearest sample, and the models' differences from the survey. */
+#s3-sec-out { position: relative; }
+.sh-sec-plot .sec-cursor { stroke: var(--ink-soft); stroke-width: 0.8; stroke-dasharray: 2 2; pointer-events: none; }
+.s3-sec-tip {
+  position: absolute; z-index: 2; pointer-events: none; padding: 6px 9px; background: var(--bg); color: var(--ink);
+  border: 1px solid var(--rule); border-radius: 3px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+  font: 11px/1.45 var(--mono); white-space: nowrap;
+}
+.s3-sec-tip[hidden] { display: none; }
+.s3-sec-tip table { border-collapse: collapse; margin-top: 2px; }
+.s3-sec-tip th { padding: 0 10px 0 0; font-weight: 400; text-align: left; color: var(--dim); }
+.s3-sec-tip td { padding: 0 0 0 10px; text-align: right; }
 
 /* The section's call to cut a line, and the plan view under the views on a phone. */
 .s3-sec .s3-cut { background: var(--accent); color: var(--button-ink); }

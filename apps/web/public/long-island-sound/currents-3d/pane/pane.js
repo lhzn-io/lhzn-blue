@@ -270,7 +270,7 @@ const CSS = `
 .pqp-row label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .pqp-panel select, .pqp-panel input[type=range] { font: inherit; font-size: 11.5px; color: var(--pqp-ink);
   background: transparent; border: 1px solid var(--pqp-rule); border-radius: 3px; max-width: 118px; }
-.pqp-panel select option { color: #111; }
+.pqp-panel select option { color: var(--pqp-ink); background: var(--pqp-bg); }
 .pqp-panel input[type=range] { width: 100px; accent-color: var(--pqp-accent); border: none; }
 .pqp-panel input[type=checkbox] { accent-color: var(--pqp-accent); }
 .pqp-panel .pqp-btn { min-height: 26px; padding: 0 8px; }

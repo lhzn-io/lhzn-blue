@@ -358,14 +358,21 @@ function quantile(a: number[], q: number): number {
   const p = (s.length - 1) * q, i = Math.floor(p);
   return i + 1 < s.length ? s[i] + (s[i + 1] - s[i]) * (p - i) : s[i];
 }
-const signed = (v: number) => `${v > 0 ? "+" : v < 0 ? "-" : ""}${Math.abs(Math.round(v))}`;
+const signed = (v: number) => `${v > 0 ? "+" : v < 0 ? "-" : ""}${Math.abs(Math.round(v)).toLocaleString("en-US")}`;
+
+/** How depths are shown: meters by default; the 3D page offers feet with knots or mph, as waves go. */
+export interface DepthUnit {
+  label: string;
+  factor: number; // per meter
+}
+export const METERS: DepthUnit = { label: "m", factor: 1 };
 
 /** Model depth minus survey depth over the samples where both are in water. */
-export function summary(model: number[], survey: number[], stepKm = STEP_M / 1000): string {
+export function summary(model: number[], survey: number[], stepKm = STEP_M / 1000, u: DepthUnit = METERS): string {
   const d: number[] = [];
-  for (let i = 0; i < model.length; i++) if (Number.isFinite(model[i]) && Number.isFinite(survey[i]) && survey[i] < 0) d.push(survey[i] - model[i]);
+  for (let i = 0; i < model.length; i++) if (Number.isFinite(model[i]) && Number.isFinite(survey[i]) && survey[i] < 0) d.push((survey[i] - model[i]) * u.factor);
   if (d.length < 5) return "no overlap with the survey along this line";
-  return `median ${signed(quantile(d, 0.5))} m, 5 to 95%: ${signed(quantile(d, 0.05))} to ${signed(quantile(d, 0.95))} m (${Math.round(d.length * stepKm)} km)`;
+  return `median ${signed(quantile(d, 0.5))} ${u.label}, 5 to 95%: ${signed(quantile(d, 0.05))} to ${signed(quantile(d, 0.95))} ${u.label} (${Math.round(d.length * stepKm)} km)`;
 }
 
 function niceStep(span: number, target: number): number {
@@ -381,6 +388,18 @@ export interface PlotOpts {
   depth: number; // the dashed line's depth (m); 0 for none
   width?: number; // the viewBox, px; the dialog's 640 by 300 by default
   height?: number;
+  unit?: DepthUnit; // the depth axis's; meters by default
+}
+
+/** The sample nearest x (in the plot's viewBox units, on a plot of that width) and its x, or null off the plot; with
+ * the plot's top and bottom, for a cursor line. */
+export function sampleAt(sec: Section, x: number, width = W0, height = H0): { i: number; x: number; top: number; bottom: number } | null {
+  const len = sec.km[sec.km.length - 1], pw = width - PAD.l - PAD.r;
+  const km = ((x - PAD.l) / pw) * len;
+  if (!len || km < 0 || km > len) return null;
+  let i = 0;
+  for (let k = 1; k < sec.km.length; k++) if (Math.abs(sec.km[k] - km) < Math.abs(sec.km[i] - km)) i = k;
+  return { i, x: PAD.l + (sec.km[i] / len) * pw, top: PAD.t, bottom: height - PAD.b };
 }
 
 /** The vertical exaggeration of a plot of the section at a size (1 when it cannot tell). */
@@ -395,6 +414,7 @@ export function plotExag(sec: Section, depth: number, width = W0, height = H0): 
 export function sectionSvg(sec: Section, o: PlotOpts): string {
   const { compare, layers, depth } = o;
   const W = o.width ?? W0, H = o.height ?? H0;
+  const u = o.unit ?? METERS;
   const len = sec.km[sec.km.length - 1];
   const all = [...sec.survey, ...sec.necofs, ...sec.doppio].filter(Number.isFinite);
   if (!all.length) return `<p class="sh-sec-none">No seabed data along this line.</p>`;
@@ -445,16 +465,17 @@ export function sectionSvg(sec: Section, o: PlotOpts): string {
     const nLev = sd.find((s) => s)?.length ?? 0;
     for (let k = 1; k < nLev - 1; k++) dlevels += path(sec.doppio.map((z, i) => (sd[i] ? sd[i]![k] * -z : NaN)));
   }
-  // Axes.
-  const zs = niceStep(zTop - zBot, 5);
+  // Axes: depth ticks at round values in the unit shown.
+  const zs = niceStep((zTop - zBot) * u.factor, 5);
   let ticks = "";
-  for (let z = Math.ceil(zBot / zs) * zs; z <= zTop; z += zs) {
-    ticks += `<line class="sec-grid" x1="${PAD.l}" x2="${W - PAD.r}" y1="${f(Y(z))}" y2="${f(Y(z))}"/><text class="sec-tick" x="${PAD.l - 5}" y="${f(Y(z) + 3.5)}" text-anchor="end">${z === 0 ? 0 : -z}</text>`;
+  for (let zu = Math.ceil((zBot * u.factor) / zs) * zs; zu <= zTop * u.factor; zu += zs) {
+    const y = f(Y(zu / u.factor));
+    ticks += `<line class="sec-grid" x1="${PAD.l}" x2="${W - PAD.r}" y1="${y}" y2="${y}"/><text class="sec-tick" x="${PAD.l - 5}" y="${f(Number(y) + 3.5)}" text-anchor="end">${zu === 0 ? 0 : -zu}</text>`;
   }
   const ks = niceStep(len, Math.max(3, Math.min(12, pw / 70)));
   for (let km = 0; km <= len + 1e-9; km += ks) ticks += `<text class="sec-tick" x="${f(X(km))}" y="${H - PAD.b + 14}" text-anchor="middle">${+km.toFixed(1)}</text>`;
   const sea = `<line class="sec-sea" x1="${PAD.l}" x2="${W - PAD.r}" y1="${f(Y(0))}" y2="${f(Y(0))}"/>`;
-  const chosen = depth > 0 && -depth > zBot ? `<line class="sec-depth" x1="${PAD.l}" x2="${W - PAD.r}" y1="${f(Y(-depth))}" y2="${f(Y(-depth))}"/><text class="sec-tick" x="${W - PAD.r - 2}" y="${f(Y(-depth) - 4)}" text-anchor="end">${depth} m, the maps' depth</text>` : "";
+  const chosen = depth > 0 && -depth > zBot ? `<line class="sec-depth" x1="${PAD.l}" x2="${W - PAD.r}" y1="${f(Y(-depth))}" y2="${f(Y(-depth))}"/><text class="sec-tick" x="${W - PAD.r - 2}" y="${f(Y(-depth) - 4)}" text-anchor="end">${Math.round(depth * u.factor)} ${u.label}, the maps' depth</text>` : "";
   return `<svg class="sh-sec-plot" viewBox="0 0 ${W} ${H}"${o.width ? ` width="${W}" height="${H}"` : ""} role="img" aria-label="Seabed along the line: the survey and both models' beds">
     ${ticks}${sea}
     <path class="sec-ground" d="${ground}"/>
@@ -465,7 +486,7 @@ export function sectionSvg(sec: Section, o: PlotOpts): string {
     <path class="sec-doppio" d="${path(sec.doppio)}"/>
     ${chosen}
     <text class="sec-tick" x="${PAD.l}" y="${H - 4}">km along the line, shallow side first</text>
-    <text class="sec-tick" x="${PAD.l}" y="12">depth, m (positive down)</text>
+    <text class="sec-tick" x="${PAD.l}" y="12">depth, ${u.label} (positive down)</text>
   </svg>`;
 }
 

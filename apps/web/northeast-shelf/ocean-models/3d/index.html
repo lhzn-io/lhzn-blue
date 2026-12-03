@@ -45,7 +45,15 @@
         <button class="tl-play mg-play" id="play" type="button" aria-pressed="false" aria-label="Play"></button>
         <input type="range" id="slider" min="0" max="0" step="1" value="0" aria-label="Model hour" />
         <span class="mg-time" id="tlabel" aria-live="polite"></span>
-        <label class="s3-box">Box <select id="box"></select></label>
+        <div class="s3-pick">
+          <label class="s3-box">Box <select id="box"></select></label>
+          <div class="unit-switch s3-units" role="group" aria-label="Units for currents and depths">
+            <span aria-hidden="true">Units</span>
+            <button class="tab" type="button" data-unit="kt" aria-pressed="true">kt</button>
+            <button class="tab" type="button" data-unit="mph" aria-pressed="false">mph</button>
+            <button class="tab" type="button" data-unit="ms" aria-pressed="false">m/s</button>
+          </div>
+        </div>
       </div>
 
       <div class="s3-grid">

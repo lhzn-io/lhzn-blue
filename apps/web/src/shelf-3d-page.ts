@@ -940,31 +940,60 @@ function wireBox(): void {
   sel.addEventListener("change", () => {
     const u = new URL(location.href);
     u.searchParams.delete(SEC_PARAM); // a line belongs to its box
-    u.searchParams.delete(VIEW_PARAM); // and so does a camera
+    u.searchParams.delete(CAM_PARAM); // and so does a camera; the panel's choices carry over
     if (sel.value === BOXES[0].key) u.searchParams.delete("box");
     else u.searchParams.set("box", sel.value);
     location.assign(u.toString());
   });
 }
 
-// ---- The view in the link, so an exact view can be shared: v, the panel's choices that differ from the opening ones
-// and the camera once moved (base64url JSON, as getState gives them); t, the hour once chosen (2026-12-03T17, UTC).
-// Read once at load; rewritten (replaceState) 400 ms after the last change. Both views share one state (synced).
-const VIEW_PARAM = "v";
+// ---- The view in the link, so an exact view can be shared, in plain named parameters: each panel choice that differs
+// from the opening one (VIEW_LINK), the camera once moved (cam: the eye's and the target's x, y, z, scene meters) and
+// t, the hour once chosen (2026-12-03T17, UTC). Read once at load; rewritten (replaceState) 400 ms after the last
+// change. Both views share one state (synced). A pane choice missing from VIEW_LINK is not kept in the link (a
+// development warning names it).
+type LinkKind = "bool" | "num" | "str";
+/** The pane's getState keys, their names in the link (short, lower case) and how each is written. */
+const VIEW_LINK: [key: string, name: string, kind: LinkKind][] = [
+  ["cells", "cells", "str"],
+  ["bed", "bed", "str"],
+  ["exag", "exag", "num"],
+  ["edges", "mesh", "bool"],
+  ["meshOpacity", "meshop", "num"],
+  ["lines", "lines", "bool"],
+  ["lineColor", "linecolor", "str"],
+  ["lineDepth", "linedepth", "str"],
+  ["pen", "pen", "num"],
+  ["tracers", "tracers", "bool"],
+  ["curtainMode", "curtain", "str"],
+  ["profiles", "profiles", "str"],
+  ["secLine", "secline", "bool"],
+];
+const CAM_PARAM = "cam";
 const TIME_PARAM = "t";
 let viewDefaults: PaneState | null = null;
 let viewTimer = 0;
 let timeChosen = false;
+/** The view a link asks for, as setState takes it (only what the link names), or null. */
 function readViewUrl(): PaneState | null {
-  const raw = new URLSearchParams(location.search).get(VIEW_PARAM);
-  if (!raw) return null;
-  try {
-    const s = JSON.parse(atob(raw.replace(/-/g, "+").replace(/_/g, "/"))) as unknown;
-    return s && typeof s === "object" && !Array.isArray(s) ? (s as PaneState) : null;
-  } catch {
-    return null;
+  const q = new URLSearchParams(location.search);
+  const s: PaneState = {};
+  for (const [key, name, kind] of VIEW_LINK) {
+    const raw = q.get(name);
+    if (raw === null) continue;
+    if (kind === "bool") {
+      if (raw === "1" || raw === "0") s[key] = raw === "1";
+    } else if (kind === "num") {
+      const v = Number(raw);
+      if (raw !== "" && Number.isFinite(v)) s[key] = v;
+    } else s[key] = raw;
   }
+  const cam = (q.get(CAM_PARAM) ?? "").split(",").map(Number);
+  if (cam.length === 6 && cam.every(Number.isFinite)) s.cam = cam;
+  return Object.keys(s).length ? s : null;
 }
+/** One choice as the link writes it. */
+const linkValue = (v: unknown, kind: LinkKind): string => (kind === "bool" ? (v ? "1" : "0") : String(v));
 function readTimeUrl(): number | null {
   const m = /^(\d{4}-\d{2}-\d{2})T(\d{2})$/.exec(new URLSearchParams(location.search).get(TIME_PARAM) ?? "");
   const t = m ? Date.parse(`${m[1]}T${m[2]}:00:00Z`) / 1000 : NaN;
@@ -975,12 +1004,17 @@ function writeViewUrl(): void {
   viewTimer = window.setTimeout(() => {
     const s = panes[leader]?.getState();
     if (!s || !viewDefaults) return;
-    const diff: PaneState = {};
-    for (const [k, v] of Object.entries(s)) if (v !== undefined && (k === "cam" || v !== viewDefaults[k])) diff[k] = v;
     const u = new URL(location.href);
-    if (Object.keys(diff).length) {
-      u.searchParams.set(VIEW_PARAM, btoa(JSON.stringify(diff)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""));
-    } else u.searchParams.delete(VIEW_PARAM);
+    for (const [key, name, kind] of VIEW_LINK) {
+      if (s[key] !== undefined && s[key] !== viewDefaults[key]) u.searchParams.set(name, linkValue(s[key], kind));
+      else u.searchParams.delete(name);
+    }
+    if (Array.isArray(s.cam)) u.searchParams.set(CAM_PARAM, (s.cam as number[]).map((v) => Math.round(v)).join(","));
+    else u.searchParams.delete(CAM_PARAM);
+    if (import.meta.env.DEV) {
+      const named = new Set(["cam", ...VIEW_LINK.map(([k]) => k)]);
+      for (const k of Object.keys(s)) if (!named.has(k)) console.warn(`3D view link: the pane's "${k}" has no name in VIEW_LINK`);
+    }
     if (timeChosen && T !== null) u.searchParams.set(TIME_PARAM, new Date(T * 1000).toISOString().slice(0, 13));
     history.replaceState(history.state, "", u.toString().replace(/%2C/g, ","));
   }, 400);

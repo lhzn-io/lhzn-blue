@@ -307,6 +307,10 @@ const CSS = `
 .pqp-msg { left: 50%; top: 50%; transform: translate(-50%, -50%); background: var(--pqp-panel); border: 1px solid var(--pqp-rule);
   border-radius: 4px; padding: 10px 14px; text-align: center; max-width: 80%; }
 .pqp-msg[hidden] { display: none; }
+/* A mooring's name, beside the pointer while it is over the mooring's line (a tap on a touch screen). */
+.pqp-tip { z-index: 4; padding: 3px 7px; background: var(--pqp-panel); border: 1px solid var(--pqp-rule); border-radius: 3px;
+  font-size: 11px; color: var(--pqp-ink); white-space: nowrap; pointer-events: none; transform: translate(12px, -50%); }
+.pqp-tip[hidden] { display: none; }
 .pqp-out { color: var(--pqp-ink-soft); }
 /* The legend starts closed to its button, at every width; the (i) beside it opens the notes. */
 .pqp-legbtns { display: flex; gap: 6px; align-items: center; }
@@ -523,6 +527,7 @@ export function mountPane(el, opts = {}) {
         <p>Water and seabed at <span data-v="exag2">${EXAG}</span>x<span${HAS.dem ? '' : ' hidden'}>, land above 2.5 m MSL at <span data-v="landx2">4</span>x</span>.
         ${place.boxNote || ''}</p>
       </div>
+      <div class="pqp-hud pqp-tip" role="tooltip" hidden></div>
       <div class="pqp-hud pqp-credits">${place.credit || 'Currents model: NECOFS/UMASSD (FVCOM GOM7, UMass Dartmouth SMAST).'}</div>
       <div class="pqp-hud pqp-msg" hidden></div>`;
     el.appendChild(root);
@@ -2434,10 +2439,45 @@ export function mountPane(el, opts = {}) {
             g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
             o.mast = new THREE.Line(g, track(new THREE.LineBasicMaterial({ transparent: true, opacity: 0.8 })));
             objs.moorGroup.add(o.mast);
-            o.label = textSprite(o.labelText, 12, false);
-            scene.add(o.label);
             moor.list.push(o);
         }
+        wireMoorTips();
+    }
+    // A mooring's name in a tooltip while the pointer is within 10 px of its line on screen (a tap on a touch screen),
+    // so the names stay out of the view until asked for.
+    function moorUnder(ev) {
+        const r = renderer.domElement.getBoundingClientRect();
+        const px = ev.clientX - r.left, py = ev.clientY - r.top;
+        const v = new THREE.Vector3();
+        const scr = (p) => { v.set(p[0], p[1], p[2]).project(camera); return v.z > 1 ? null : [(v.x + 1) / 2 * r.width, (1 - v.y) / 2 * r.height]; };
+        let best = null, bestD = 10;
+        for (const o of moor.list) {
+            if (!o.mast.visible || !o.ends) continue;
+            const a = scr(o.ends[0]), b = scr(o.ends[1]);
+            if (!a || !b) continue;
+            const ux = b[0] - a[0], uy = b[1] - a[1], L2 = ux * ux + uy * uy;
+            const t = L2 ? Math.min(1, Math.max(0, ((px - a[0]) * ux + (py - a[1]) * uy) / L2)) : 0;
+            const d = Math.hypot(px - (a[0] + t * ux), py - (a[1] + t * uy));
+            if (d < bestD) { bestD = d; best = o; }
+        }
+        return best;
+    }
+    function wireMoorTips() {
+        const cv = renderer.domElement, tip = $('.pqp-tip');
+        if (!tip) return;
+        const hide = () => { tip.hidden = true; };
+        const show = (ev) => {
+            const o = moorUnder(ev);
+            if (!o) { hide(); return; }
+            const r = root.getBoundingClientRect();
+            tip.textContent = o.labelText;
+            tip.style.left = `${ev.clientX - r.left}px`;
+            tip.style.top = `${ev.clientY - r.top}px`;
+            tip.hidden = false;
+        };
+        cv.addEventListener('pointermove', (ev) => { if (ev.pointerType === 'mouse') (ev.buttons ? hide() : show(ev)); });
+        cv.addEventListener('pointerleave', hide);
+        cv.addEventListener('click', (ev) => { if (ev.pointerType !== 'mouse') show(ev); });
     }
     const moorRecord = (t) => (t == null || !moor || t < moor.t0 ? -1 : Math.min(moor.R - 1, Math.floor((t - moor.t0) / moor.dt)));
     function updateMoorings() {
@@ -2463,8 +2503,8 @@ export function mountPane(el, opts = {}) {
             mp.needsUpdate = true;
             o.mast.geometry.computeBoundingSphere();
             o.mast.material.color.set(measuredColour(0.5, state.light));
-            o.mast.visible = o.label.visible = any;
-            o.label.position.set(o.e, top + MOOR_GAP, -o.n);
+            o.mast.visible = any;
+            o.ends = [[o.e, top, -o.n], [o.e, (zeta - Math.max(last, h)) * s, -o.n]];
             const stride = Math.max(1, Math.ceil(MOOR_GAP / (o.binM * s)));
             const tv = Math.max(1, 0.45 * stride * o.binM * s);
             // The drawn band (interfaces at the element's first node) holding a depth below the surface, or -1.
@@ -2544,13 +2584,6 @@ export function mountPane(el, opts = {}) {
         objs.nbedEdges.material.color.setRGB(...th.edge);
         objs.nbedEdges.material.opacity = edgeAlpha(th);
         trackColours();
-        if (moor) for (const o of moor.list) {
-            const fresh = textSprite(o.labelText, 12, false);
-            fresh.position.copy(o.label.position);
-            fresh.visible = o.label.visible;
-            scene.remove(o.label); o.label.material.map.dispose(); o.label.material.dispose();
-            o.label = fresh; scene.add(fresh);
-        }
         for (const k of Object.keys(LABELS)) {
             const old = objs[k];
             const fresh = textSprite(...LABELS[k]);

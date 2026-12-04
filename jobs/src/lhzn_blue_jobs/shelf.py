@@ -26,6 +26,10 @@ Published to the tile store (tiles.py: an R2 bucket, served from its own host), 
   (``necofs.bin`` tiles, ``necofs-wide.bin``, ``doppio.bin``) with its own ``index.json``; ``days.json`` lists the
   days kept. Each run archives the previous UTC day, and retries the ARCHIVE_LOOKBACK days before it that are missing
   or incomplete (a model's server did not answer). Kept indefinitely.
+- ``days/<YYYY-MM-DD>/doppio-sst.bin``, ``necofs-sst.bin`` (tiles), ``necofs-wide-sst.bin``: the day's satellite
+  night SST against each model's surface temperature (shelf_sst.py), one step, with an ``sst`` entry per model and
+  for the day in its index. A day archived before the satellite's files were out gets them on a later run (within
+  ARCHIVE_LOOKBACK days; ``shelf-sst`` for older days).
 
 Each model's entry carries ``prov``: the hours it holds, in ranges, each naming the file read and, where the source
 says, the run behind it (DOPPIO's best time series, ``time_run``) or when the file was written (NECOFS's netCDF
@@ -1075,9 +1079,11 @@ def archive_day(ts: tiles.TileStore, day, deadline: float, grid=None, depths: bo
     rel = f"days/{start:%Y-%m-%d}"
     models: dict = {}
     put = lambda name, blob: ts.put(f"{BASE}/{rel}/{name}", blob, DAY_S)  # noqa: E731
+    dread = nread = None  # each model's day of surface temperature, for the satellite comparison
     try:
         lon, lat, wet, times, u, v, url, _, scal = doppio_read(None, deadline, start, 24, 1)
         grid = (lon, lat, wet)
+        dread = (lon, lat, wet, times, scal["temp"])
         put("doppio.bin", _doppio_files(lon, lat, wet, u, v))
         put("doppio-ts.bin", tiles.encode_values(scal))
         models["doppio"] = {**_header(DOPPIO_SOURCE, url, times, rel, _prov(doppio_prov, times, url)), "step": 3600, "wide": f"{rel}/doppio.bin", "cells": int(wet.sum()), "ts": {"wide": f"{rel}/doppio-ts.bin"}}
@@ -1087,6 +1093,7 @@ def archive_day(ts: tiles.TileStore, day, deadline: float, grid=None, depths: bo
         if grid is None:
             raise ValueError("no DOPPIO grid for the NECOFS domain")
         nodes, tri, centers, cells, times, u, v, url, _, scal = necofs_read(*grid, None, deadline, start, 24, 1)
+        nread = (grid, nodes, tri, centers, cells, times, scal["temp"])
         pack, index, wide, n_held = _necofs_files(grid, nodes, tri, centers, cells, u, v)
         put("necofs.bin", pack)
         put("necofs-wide.bin", wide)
@@ -1106,9 +1113,12 @@ def archive_day(ts: tiles.TileStore, day, deadline: float, grid=None, depths: bo
     except Exception as exc:
         outages.record(failed, f"shelf archive {start:%Y-%m-%d} necofs", exc, log)
     complete = set(models) == {"necofs", "doppio"} and all(m["steps"] == 24 for m in models.values())
+    sst = _sst_day(put, rel, models, start, dread, nread, failed) if models else None
     if depths and grid is not None and models:
         _depth_entries(models, grid, start, 24, 1, time.monotonic() + DAY_DEPTH_BUDGET_S, f"{rel}/", put, failed, f"archive {start:%Y-%m-%d}")
     entry = {"schema": SCHEMA, "day": f"{start:%Y-%m-%d}", "complete": complete, "base_zoom": tiles.BASE_ZOOM, "models": models}
+    if sst:
+        entry["sst"] = sst
     if models:
         old = ts.get(f"{BASE}/{rel}/index.json")
         if old and "obs" in (prior := json.loads(old)):
@@ -1116,6 +1126,72 @@ def archive_day(ts: tiles.TileStore, day, deadline: float, grid=None, depths: bo
         # Five minutes, not a day: a day's index is rewritten when depths are added or a failed model is retried.
         ts.put(f"{BASE}/{rel}/index.json", json.dumps(entry, separators=(",", ":")).encode(), LATEST_S, "application/json")
     return entry, failed
+
+
+def _sst_day(put, rel: str, models: dict, start: pd.Timestamp, dread, nread, failed: list) -> dict | None:
+    """The day's satellite night SST against the models read (shelf_sst), into `models`; returns the day's ``sst``
+    entry, or None while the satellite's files are not out (a later run adds them, see sst_fill)."""
+    from . import shelf_sst
+
+    try:
+        night = shelf_sst.fetch_night(start, shelf_sst.domain_bbox())
+        if night is None:
+            log.info("shelf sst %s: no satellite night files yet", f"{start:%Y-%m-%d}")
+            return None
+        return shelf_sst.add_day(put, rel, models, night, dread, nread)
+    except Exception as exc:
+        outages.record(failed, f"shelf sst {start:%Y-%m-%d}", exc, log)
+        return None
+
+
+def sst_fill(ts: tiles.TileStore, keys: list[str], deadline_of) -> list[str]:
+    """Archived days in `keys` without the satellite comparison (its files came out after the day was archived):
+    the satellite first, then each archived model's surface temperature read again (hourly, the top layer: about
+    30 seconds a day), into the day's files and index."""
+    from . import shelf_sst
+
+    failed: list[str] = []
+    for key in keys:
+        raw = ts.get(f"{BASE}/days/{key}/index.json")
+        entry = json.loads(raw) if raw else None
+        if not entry or not entry.get("models") or "sst" in entry:
+            continue
+        deadline = deadline_of()
+        if time.monotonic() > deadline:
+            failed.append(f"shelf sst {key}: time budget spent")
+            break
+        start, rel = _utc_day(key), f"days/{key}"
+        put = lambda name, blob: ts.put(f"{BASE}/{rel}/{name}", blob, DAY_S)  # noqa: E731
+        try:
+            night = shelf_sst.fetch_night(start, shelf_sst.domain_bbox())
+            if night is None:
+                continue
+            lon, lat, wet, times, _, _, _, _, scal = doppio_read(None, deadline, start, 24, 1)
+            dread, nread = (lon, lat, wet, times, scal["temp"]), None
+            if "necofs" in entry["models"]:
+                nodes, tri, centers, cells, ntimes, _, _, _, _, nscal = necofs_read(lon, lat, wet, None, deadline, start, 24, 1)
+                nread = ((lon, lat, wet), nodes, tri, centers, cells, ntimes, nscal["temp"])
+            sst = shelf_sst.add_day(put, rel, entry["models"], night, dread, nread)
+        except Exception as exc:
+            outages.record(failed, f"shelf sst {key}", exc, log)
+            continue
+        if sst:
+            entry["sst"] = sst
+            ts.put(f"{BASE}/{rel}/index.json", json.dumps(entry, separators=(",", ":")).encode(), LATEST_S, "application/json")
+            log.info("shelf sst %s: %s", key, ", ".join(f"{k} {m['sst'].get('cells', 0)} cells" for k, m in entry["models"].items() if "sst" in m))
+    return failed
+
+
+def sst_backfill(store: Store, first: str, last: str, ts: tiles.TileStore | None = None) -> list[str]:
+    """The satellite comparison for archived days `first` to `last` (inclusive) that lack it."""
+    ts = ts or tiles.store_for(store.root)
+    if ts is None:
+        return ["shelf sst: no tile store configured (LHZN_BLUE_TILES)"]
+    a, b = _utc_day(first), _utc_day(last)
+    if b < a or (b - a).days + 1 > BACKFILL_MAX_DAYS:
+        raise ValueError(f"shelf sst: {first} to {last} is not 1 to {BACKFILL_MAX_DAYS} days")
+    keys = [f"{d:%Y-%m-%d}" for d in pd.date_range(a, b, freq="D")]
+    return sst_fill(ts, keys, lambda: time.monotonic() + BACKFILL_DAY_S)
 
 
 def _fill_days(ts: tiles.TileStore, keys: list[str], deadline_of, grid=None, depths: bool = False) -> list[str]:
@@ -1149,10 +1225,12 @@ def _has_depths(ts: tiles.TileStore, key: str) -> bool:
 
 
 def archive(ts: tiles.TileStore, end: datetime, deadline: float, grid=None) -> list[str]:
-    """The previous UTC day, and the ARCHIVE_LOOKBACK days before it that are missing or incomplete; then days.json."""
+    """The previous UTC day, and the ARCHIVE_LOOKBACK days before it that are missing or incomplete; then days.json;
+    then the satellite comparison for those days that lack it."""
     today = _utc_day(end)
     keys = [f"{today - pd.Timedelta(days=k):%Y-%m-%d}" for k in range(ARCHIVE_LOOKBACK, 0, -1)]
-    return _fill_days(ts, keys, lambda: deadline, grid, depths=True)
+    failed = _fill_days(ts, keys, lambda: deadline, grid, depths=True)
+    return failed + sst_fill(ts, keys, lambda: deadline)
 
 
 def backfill(store: Store, first: str, last: str, ts: tiles.TileStore | None = None, depths: bool = False) -> list[str]:

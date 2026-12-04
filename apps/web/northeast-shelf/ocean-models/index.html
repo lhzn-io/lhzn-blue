@@ -77,6 +77,7 @@
             <option value="currents">Currents</option>
             <option value="temp">Temperature</option>
             <option value="salt">Salinity</option>
+            <option value="sst">vs satellite SST</option>
           </select></label
         >
         <label class="sh-depth"
@@ -168,7 +169,8 @@
           </p>
           <p>
             <b>Colors.</b> Fixed scales: speed on the site's currents scale; temperature 0 to 30 &deg;C and salinity 29
-            to 37 after cmocean's thermal and haline (<a href="/references/#thyng2016cmocean">Thyng et al. 2016</a>).
+            to 37 after cmocean's thermal and haline (<a href="/references/#thyng2016cmocean">Thyng et al. 2016</a>); the satellite
+            difference -3 to +3 &deg;C, blue through gray to red.
             Show: color, streamlines, arrows, grid (cell outlines) and depth lines, each on or off on both maps; with the color
             off, the two models' grids and depths compare alone.
           </p>
@@ -192,6 +194,18 @@
             and both models, hourly over the days shown. Period menu: Pioneer moorings, Aug 2022.
           </p>
           <p>
+            <b>Satellite.</b> On past days, Field: vs satellite SST sets each model's surface temperature against the
+            night's <a href="/references/#acspo_l3s_leo">ACSPO L3S-LEO</a> sea surface temperature (NOAA/NESDIS STAR,
+            from NOAA CoastWatch): the night passes of two polar orbits, 2 km, clear-sky pixels only, with gaps where
+            cloud hid the sea (nothing is filled in). Each pixel is compared with the model hour nearest its own time,
+            then averaged in the model cell holding it (DOPPIO's nearest cell; NECOFS's triangle). Color: model minus
+            satellite, blue where the model is cooler, red where it is warmer, -3 to +3 &deg;C; a NECOFS element
+            smaller than a pixel takes the pixel it lies in. Under each map: the mean and RMS of that difference over
+            the night's clear pixels, each against the model cell holding it. DOPPIO assimilates satellite
+            SST, so its fit is not an independent test. The satellite reads the top millimeter or so (subskin) and
+            the models' top layer is 1 to 5 m thick; at night the two differ by about 0.1 to 0.2 &deg;C.
+          </p>
+          <p>
             <b>Zoom.</b> Below map zoom 7, NECOFS is the area-weighted mean of its elements in each DOPPIO cell; where its
             elements are larger than a cell (offshore), the elements themselves. From zoom 7, its own elements in view.
           </p>
@@ -213,7 +227,8 @@
       <footer class="credits">
         <p>
           <b>Data:</b> NECOFS/UMASSD (SMAST); DOPPIO (Rutgers, MARACOOS). Measured currents: Ocean Observatories
-          Initiative (OOI), Coastal Pioneer Array, funded by the U.S. National Science Foundation. Undersea names: Marine Regions (VLIZ, CC BY 4.0), from
+          Initiative (OOI), Coastal Pioneer Array, funded by the U.S. National Science Foundation. Satellite SST:
+          NOAA/NESDIS STAR (ACSPO L3S-LEO), from NOAA CoastWatch. Undersea names: Marine Regions (VLIZ, CC BY 4.0), from
           the US Board on Geographic Names (ACUF), the Canadian Geographical Names Database and the IHO-IOC GEBCO Gazetteer of Undersea
           Feature Names. Protected areas: NOAA
           Marine Protected Areas Inventory, a catalog, not the regulatory boundaries. Citations:

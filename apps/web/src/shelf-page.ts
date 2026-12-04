@@ -24,6 +24,11 @@
  * rings filled by measured speed with a gold arrow, the same on both maps, at the chosen depth; each caption gives its
  * model's vector RMS difference from them that day. A mooring clicked opens its time series under the maps: the
  * current along and across the shelf, measured and both models, hourly over the period shown.
+ *
+ * Satellite: on archived days that have it (jobs: shelf_sst.py), the field "vs satellite SST" colors each cell by
+ * the model's surface temperature minus the night's satellite SST (ACSPO L3S-LEO, clear pixels averaged in the cell),
+ * one value per cell for the whole day, from value files of one step (fields dsst and sat) beside the day's others;
+ * each caption gives its model's mean and RMS difference over the night's clear pixels, each against its cell.
  */
 import "./site.css";
 import "./away-links";
@@ -86,6 +91,8 @@ interface Model {
   tiles?: Record<string, [number, number, number]>; // offset, length, elements
   depths?: Record<string, Partial<Model>>; // the same model at a fixed depth (m): its own files and counts
   ts?: { wide: string; pack?: string; tiles?: Record<string, [number, number, number]> }; // temperature and salinity
+  // The night's satellite SST against the model (one step), and its mean and RMS difference over the clear pixels.
+  sst?: { wide: string; pack?: string; tiles?: Record<string, [number, number, number]>; cells?: number; pixels?: number; bias?: number; rms?: number };
   prov?: Prov[]; // the source of each hour (jobs: shelf.py, doppio_prov and necofs_prov)
 }
 type Models = Partial<Record<Id, Model>>;
@@ -99,6 +106,15 @@ interface DayIndex {
   complete: boolean;
   models: Models;
   obs?: ObsRef;
+  sst?: SstNight;
+}
+/** An archived day's satellite night (jobs: shelf_sst.py): its files, the span of its pixels' times, pixel counts. */
+interface SstNight {
+  source: string;
+  files: string[];
+  night: [string, string] | null;
+  clear: number;
+  water: number;
 }
 /** An archived day's measured currents (jobs: shelf_obs.py): the file, its source, and the depths it holds. */
 interface ObsRef {
@@ -142,8 +158,9 @@ interface Source {
   wide: Record<string, Cells | null>; // "<model>@<depth>"
   loading: Record<number, Promise<void>>; // by depth
   vals: Record<string, Vals | null>; // temperature and salinity for the wide files, "<model>@<depth>"
-  vloading: Record<number, Promise<void>>;
+  vloading: Record<string, Promise<void>>; // by depth and kind of file
   obsRef?: ObsRef; // measured currents, on archived days that have them
+  sst?: SstNight; // the satellite night, on archived days that have it
   obs?: ObsDay | null;
   obsLoading?: Promise<void>;
 }
@@ -252,10 +269,10 @@ async function getJson<T>(path: string, init?: RequestInit): Promise<T | null> {
 
 const DEPTHS = [0, 10, 25, 50, 100, 200, 500]; // m below the surface; 0 is the top layer
 let depth = 0;
-type Field = "currents" | "temp" | "salt";
-const FIELDS: Field[] = ["currents", "temp", "salt"];
+type Field = "currents" | "temp" | "salt" | "sst";
+const FIELDS: Field[] = ["currents", "temp", "salt", "sst"];
 let field: Field = "currents";
-const FIELD_NAME: Record<Field, string> = { currents: "current", temp: "temperature", salt: "salinity" };
+const FIELD_NAME: Record<Field, string> = { currents: "current", temp: "temperature", salt: "salinity", sst: "satellite comparison" };
 const wideKey = (id: Id) => `${id}@${depth}`;
 
 /** A source's model at the chosen depth: the surface entry, or its depth entry over it (none if not made). */
@@ -266,13 +283,20 @@ function modelAt(src: Source | null, id: Id): Model | undefined {
   return e ? ({ ...m, ...e, ts: e.ts } as Model) : undefined; // never the surface's values at a depth
 }
 
-/** A source's values for its wide files at the chosen depth (temperature, salinity, each model's depth), fetched once. */
+/** The value files the field draws from: the satellite comparison (at the surface only), else temperature and
+ * salinity. They are cached by depth and by kind. */
+const valsOf = (m: Model | undefined) => (field === "sst" ? (depth ? undefined : m?.sst) : m?.ts);
+const valKind = () => (field === "sst" ? "sst" : "ts");
+const valKey = (id: Id) => `${wideKey(id)}:${valKind()}`;
+
+/** A source's values for its wide files at the chosen depth (temperature, salinity, each model's depth; or the
+ * satellite comparison), fetched once. */
 function ensureVals(src: Source): Promise<void> {
-  const d = depth;
-  src.vloading[d] ??= Promise.all(
+  const slot = `${depth}:${valKind()}`;
+  src.vloading[slot] ??= Promise.all(
     (["necofs", "doppio"] as Id[]).map(async (id) => {
-      const w = modelAt(src, id)?.ts?.wide;
-      const key = `${id}@${d}`;
+      const w = valsOf(modelAt(src, id))?.wide;
+      const key = valKey(id);
       try {
         src.vals[key] = w ? await loadWholeValues(w) : null;
       } catch {
@@ -280,7 +304,7 @@ function ensureVals(src: Source): Promise<void> {
       }
     }),
   ).then(() => undefined);
-  return src.vloading[d];
+  return src.vloading[slot];
 }
 
 /** A source's two whole files at the chosen depth (DOPPIO's grid, NECOFS's averaged view), fetched once. */
@@ -373,6 +397,25 @@ function scalarColor(f: "temp" | "salt", x: number): string {
   return mix(r.stops[k], r.stops[k + 1], t - k);
 }
 
+/** Model minus satellite, -DIFF_MAX to +DIFF_MAX deg C: blue (model cooler) through a gray midpoint to red (warmer).
+ * On the dark theme the midpoint is dark and the ends light, so a larger difference stands further from the map. */
+const DIFF_MAX = 3;
+const DIFF_RAMPS: Record<Theme, string[]> = {
+  light: ["#1f4e9a", "#6f9fd0", "#d9d6cf", "#e0896a", "#a8282f"],
+  dark: ["#8ab4ff", "#4a76bd", "#55555b", "#c0624a", "#ff9277"],
+};
+function diffColor(x: number): string {
+  const stops = DIFF_RAMPS[theme()];
+  const t = ((Math.max(-DIFF_MAX, Math.min(DIFF_MAX, x)) / DIFF_MAX + 1) / 2) * (stops.length - 1);
+  const k = Math.min(stops.length - 2, Math.floor(t));
+  return mix(stops[k], stops[k + 1], t - k);
+}
+/** "+0.4", "−1.2" (a true minus sign), "0.0" (no sign on what rounds to zero). */
+function signed(x: number, digits = 1): string {
+  const r = Math.abs(x).toFixed(digits);
+  return `${Number(r) === 0 ? "" : x > 0 ? "+" : "&minus;"}${r}`;
+}
+
 // ---------- Formatting ----------
 
 const fmtEastern = new Intl.DateTimeFormat("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric", hour: "numeric" });
@@ -453,21 +496,22 @@ let inViewKeys: string[] = [];
 let doppioInView = -1;
 let shown = new Set<Layer>(DEFAULT_LAYERS);
 const tileCache = new Map<string, Cells>(); // "<source>|<depth>|<tile>"
-const valCache = new Map<string, Vals>(); // the same keys, for temperature and salinity
+const valCache = new Map<string, Vals>(); // the same keys and the kind of file, for the scalar fields
 const pending = new Map<string, Promise<void>>();
 
 const cur = (): Source | null => (frames.length && frame >= 0 ? sources[frames[frame].s] : null);
 const tileKey = (src: Source, key: string) => `${src.key}|${depth}|${key}`;
+const valTileKey = (src: Source, key: string) => `${tileKey(src, key)}:${valKind()}`;
 
 /** The blobs a panel draws now, each with its temperature and salinity when they are loaded. */
 function drawn(p: Panel): { c: Cells; v: Vals | null }[] {
   const src = cur();
   if (!src) return [];
   const wide = src.wide[wideKey(p.id)];
-  const whole = wide ? [{ c: wide, v: src.vals[wideKey(p.id)] ?? null }] : [];
+  const whole = wide ? [{ c: wide, v: src.vals[valKey(p.id)] ?? null }] : [];
   if (p.id === "doppio" || lod === "wide") return whole;
   const loaded = inViewKeys
-    .map((k) => ({ c: tileCache.get(tileKey(src, k)), v: valCache.get(tileKey(src, k)) ?? null }))
+    .map((k) => ({ c: tileCache.get(tileKey(src, k)), v: valCache.get(valTileKey(src, k)) ?? null }))
     .filter((x): x is { c: Cells; v: Vals | null } => !!x.c);
   return loaded.length ? loaded : whole;
 }
@@ -492,15 +536,20 @@ function features(p: Panel): { cells: FeatureCollection; arrows: FeatureCollecti
   const arrows: Feature[] = [];
   for (const [b, { c, v: vals }] of drawn(p).entries()) {
     if (j >= c.steps) continue;
-    const vf = field !== "currents" && vals && vals.m === c.m && j < vals.steps ? vals.f[field] : undefined;
+    const jv = field === "sst" ? 0 : j; // the satellite comparison is one night, the same at every hour of its day
+    const vf = field !== "currents" && vals && vals.m === c.m && jv < vals.steps ? vals.f[field === "sst" ? "dsst" : field] : undefined;
     if (field !== "currents" && !vf) continue; // no values for this blob (yet): nothing drawn rather than currents
+    const sat = field === "sst" ? vals?.f.sat : undefined;
     const base = j * 2 * c.m;
     for (let i = 0; i < c.m; i++) {
       let x: number | null = null;
+      let y: number | null = null; // the satellite's own value, for the readout
       if (vf) {
-        const q = vf.q[j * c.m + i];
+        const q = vf.q[jv * c.m + i];
         if (q === 255) continue;
         x = vf.offset + q * vf.scale;
+        const qs = sat ? sat.q[i] : 255;
+        if (sat && qs !== 255) y = sat.offset + qs * sat.scale;
       }
       const u = c.q[base + i] * c.k;
       const v = c.q[base + c.m + i] * c.k;
@@ -512,9 +561,9 @@ function features(p: Panel): { cells: FeatureCollection; arrows: FeatureCollecti
       }
       ring.push(ring[0]);
       const dir = ((Math.atan2(u, v) * 180) / Math.PI + 360) % 360;
-      const color = x === null ? speedColor(ms) : scalarColor(field as "temp" | "salt", x);
+      const color = x === null ? speedColor(ms) : field === "sst" ? diffColor(x) : scalarColor(field as "temp" | "salt", x);
       // b and i find the cell's blob and element again for the readout (its centroid and the model's depth).
-      cells.push({ type: "Feature", properties: { c: color, s: ms, d: dir, x, b, i }, geometry: { type: "Polygon", coordinates: [ring] } });
+      cells.push({ type: "Feature", properties: { c: color, s: ms, d: dir, x, y, b, i }, geometry: { type: "Polygon", coordinates: [ring] } });
       if (ms >= 0.03 && c.levels[i] !== NO_ARROW)
         arrows.push({
           type: "Feature",
@@ -1038,7 +1087,7 @@ function applyLayers(map: maplibregl.Map): void {
     for (const id of LAYER_IDS[l]) if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", shown.has(l) ? "visible" : "none");
 }
 
-/** The field menu: currents, temperature or salinity, from the same depth and hour. */
+/** The field menu: currents, temperature, salinity or the satellite comparison, from the same depth and hour. */
 function wireField(): void {
   const sel = $("field") as HTMLSelectElement;
   sel.value = field;
@@ -1196,7 +1245,15 @@ function showValues(at: maplibregl.LngLat): void {
       const avg = p.id === "necofs" && !nativeNow(p) ? "; averaged to DOPPIO cell" : "";
       const x = f.properties.x === null || f.properties.x === undefined ? null : Number(f.properties.x);
       const flow = `${(ms * MS_TO_KT).toFixed(2)} kt (${ms.toFixed(2)} m/s) toward ${Math.round(d)}&deg; ${COMPASS[Math.round(d / 22.5) % 16]}`;
-      const head = x === null ? "" : field === "temp" ? `<b>${x.toFixed(1)} &deg;C</b><br>` : `<b>salinity ${x.toFixed(2)}</b><br>`;
+      const y = f.properties.y === null || f.properties.y === undefined ? null : Number(f.properties.y);
+      const head =
+        x === null
+          ? ""
+          : field === "temp"
+            ? `<b>${x.toFixed(1)} &deg;C</b><br>`
+            : field === "sst"
+              ? `<b>${signed(x)} &deg;C</b> model minus satellite${y === null ? "" : ` (satellite ${y.toFixed(1)} &deg;C)`}, the night's mean<br>`
+              : `<b>salinity ${x.toFixed(2)}</b><br>`;
       body = x === null ? `<b>${flow.replace(" kt", " kt</b>")}<br>${where}${avg}` : `${head}${flow}, ${where}${avg}`;
       body += `<br>${cellPlace(p, Number(f.properties.b), Number(f.properties.i))}${provenance(p)}`;
     } else body = stepOf(p) < 0 ? "no data for this hour" : `no cell here ${where}`;
@@ -1381,16 +1438,16 @@ async function updateLod(): Promise<void> {
 
 /** The values for the NECOFS tiles in view: the field shown, or, for currents, the model's depth in the readouts. */
 async function loadValueTiles(p: Panel, src: Source, keys: string[], run: number): Promise<void> {
-  const ts = modelAt(src, "necofs")?.ts;
+  const ts = valsOf(modelAt(src, "necofs"));
   if (!ts?.pack || !ts.tiles) return;
-  const missing = keys.filter((k) => ts.tiles![k] && !valCache.has(tileKey(src, k)));
+  const missing = keys.filter((k) => ts.tiles![k] && !valCache.has(valTileKey(src, k)));
   let i = 0;
   const worker = async () => {
     while (i < missing.length && run === lodRun) {
       const key = missing[i++];
       const [off, len] = ts.tiles![key];
       try {
-        valCache.set(tileKey(src, key), parseValues(await loadRange(ts.pack!, off, len)));
+        valCache.set(valTileKey(src, key), parseValues(await loadRange(ts.pack!, off, len)));
       } catch {
         /* drawn without colors there; the next move tries again */
       }
@@ -1409,6 +1466,8 @@ function caption(p: Panel): string {
   let sub: string;
   if (!src) sub = "no data";
   else if (!m) sub = depth ? `no data at ${depth} m for this ${period.kind === "days" ? "day" : "run"}` : "no data for this period";
+  else if (field === "sst" && !valsOf(m))
+    sub = depth ? "satellite comparison at the surface only" : period.kind === "days" ? "no satellite night for this day" : "satellite comparison on past days only";
   else if (field !== "currents" && !m.ts) sub = `no ${FIELD_NAME[field]} for this ${period.kind === "days" ? "day" : "run"}${depth ? ` at ${depth} m` : ""}`;
   else if (stepOf(p) < 0) {
     const end = Date.parse(m.t0) / 1000 + (m.steps - 1) * m.step;
@@ -1425,6 +1484,11 @@ function caption(p: Panel): string {
 
 /** The panel's model against the day's moorings at the chosen depth: its vector RMS difference over their hours. */
 function scoreLine(p: Panel): string {
+  if (field === "sst") {
+    const s = depth ? undefined : modelAt(cur(), p.id)?.sst;
+    if (!s?.pixels || s.bias === undefined || s.rms === undefined) return "";
+    return `<span class="cap-sub sh-cap-score">model minus satellite ${signed(s.bias, 2)} &deg;C, RMS ${s.rms.toFixed(2)} &deg;C over ${nf.format(s.pixels)} clear pixels that night</span>`;
+  }
   const o = cur()?.obs;
   if (!o || field !== "currents" || !shown.has("obs")) return "";
   if (!depth) return `<span class="cap-sub sh-cap-score">Pioneer moorings this day: choose a depth</span>`;
@@ -1512,7 +1576,7 @@ async function loadPeriod(p: Period): Promise<{ sources: Source[]; frames: Frame
   idx.forEach((e, i) => {
     if (!e || !Object.keys(e.models).length) return;
     const s = out.sources.length;
-    out.sources.push({ key: `days/${days[i]}`, models: e.models, obsRef: e.obs, wide: {}, loading: {}, vals: {}, vloading: {} });
+    out.sources.push({ key: `days/${days[i]}`, models: e.models, obsRef: e.obs, sst: e.sst, wide: {}, loading: {}, vals: {}, vloading: {} });
     const t0 = dayMs(days[i]) / 1000;
     for (let h = 0; h < 24; h++) out.frames.push({ t: t0 + h * 3600, s });
   });
@@ -1635,8 +1699,16 @@ function wirePeriod(): void {
 
 function legend(): void {
   const steps = [0.05, 0.1, 0.25, 0.5, 1, 1.5, 2, 3]; // kt
+  if (field === "sst") {
+    const label = (v: number) => (v === 0 ? "0" : `${Math.abs(v) === DIFF_MAX ? (v < 0 ? "&le;" : "&ge;") : ""}${signed(v, 0)}`);
+    $("key").innerHTML =
+      `<span>model minus satellite night SST, &deg;C:</span>` +
+      [-3, -2, -1, 0, 1, 2, 3].map((v) => `<span><i class="sq" style="background:${diffColor(v)}"></i>${label(v)}</span>`).join("") +
+      `<span><i class="sq sh-sq-none"></i>cloud, no clear pixel</span>`;
+    return;
+  }
   if (field !== "currents") {
-    const r = SCALAR_RAMPS[field];
+    const r = SCALAR_RAMPS[field as "temp" | "salt"];
     const steps = field === "temp" ? [0, 5, 10, 15, 20, 25, 30] : [29, 31, 33, 35, 37];
     $("key").innerHTML =
       `<span>${depth ? `${FIELD_NAME[field]} at ${depth} m` : `surface ${FIELD_NAME[field]}`}${field === "temp" ? ", &deg;C" : ""}:</span>` +
@@ -1692,6 +1764,7 @@ function failed(): void {
 async function main(): Promise<void> {
   wireTheme(() => {
     for (const p of panels) p.map?.setStyle(STYLES[theme()]);
+    legend(); // the key's colors follow the theme too
     void drawSeries(); // the chart's colors follow the theme
   });
   wireSeries();

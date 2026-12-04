@@ -104,7 +104,7 @@ Save the Sound. <a href="https://www.savethesound.org/2024/08/19/hows-the-water-
 
 ## Northeast U.S. Shelf
 
-The two ocean models on the Northeast U.S. Shelf page, each shown on its own grid, and the moorings measured beside them on some past days. FVCOM, which NECOFS runs, is listed under the methods above.
+The two ocean models on the Northeast U.S. Shelf page, each shown on its own grid, and the moorings and satellite temperatures measured beside them on past days. FVCOM, which NECOFS runs, is listed under the methods above.
 
 ### The models
 
@@ -130,6 +130,11 @@ Shchepetkin, A. F. and McWilliams, J. C. (2005). The regional oceanic modeling s
 
 (ref-ooi_pioneer_nes)=
 Ocean Observatories Initiative (OOI). <a href="https://erddap.dataexplorer.oceanobservatories.org/erddap/index.html">Coastal Pioneer Array, New England Shelf: velocity profilers, OOI Data Explorer ERDDAP</a>. <span class="ref-accessed">Accessed 2026-11-25</span><br/>Measured currents on past days of the Northeast U.S. Shelf page: the Pioneer Array&#x27;s velocity profilers on the New England shelf break, 2013 to 2022, as hour means at the page&#x27;s depths. OOI is funded by the U.S. National Science Foundation.
+
+### Satellite sea surface temperature
+
+(ref-acspo_l3s_leo)=
+NOAA/NESDIS Center for Satellite Applications and Research (STAR). <a href="https://coastwatch.noaa.gov/thredds/socd/coastwatch/acspo/catalog_sst_acspo_l3s_nrt.html">ACSPO L3S-LEO: gridded super-collated SST from low Earth orbiting satellites, 0.02 degrees, night files of the AM and PM orbits, NOAA CoastWatch THREDDS catalog</a>. <span class="ref-accessed">Accessed 2026-12-03</span><br/>Satellite night sea surface temperature on past days of the Northeast U.S. Shelf page: clear-sky pixels (quality level 5) averaged in each model cell, against the models&#x27; surface temperature at the pixels&#x27; own hours.
 
 ### Place names and protected areas
 

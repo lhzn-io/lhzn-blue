@@ -12,7 +12,7 @@
       } catch (e) {}
     </script>
     <title>Ocean models in 3D, New England shelf break (alpha) | longhorizon.blue</title>
-    <meta name="description" content="NECOFS and DOPPIO currents on the New England shelf break in 3D, each model on its own grid and its own seabed, over a survey seabed." />
+    <meta name="description" content="NECOFS and DOPPIO currents on the New England shelf break in 3D, on the models' native grids, with each model's seabed against NOAA NCEI's Coastal Relief Model." />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -35,9 +35,10 @@
 
     <main class="mg-main s3-main">
       <p class="mg-lede" id="lede">
-        The New England shelf break at Veatch Canyon, about 54 by 53 km, from the outer shelf at 85 m to the slope at
-        2,200 m: NECOFS's triangles and DOPPIO's 7 km cells, each on its own grid and its own seabed, over a survey seabed,
-        2-hourly over the latest forecast.
+        NECOFS and DOPPIO currents at
+        <a href="/northeast-shelf/ocean-models/?bbox=-70.78,39.15,-68.38,40.65">Veatch Canyon</a>, on the models'
+        native grids. Each model's seabed is drawn against NOAA NCEI's Coastal Relief Model;
+        <a href="#section">the seabed section</a> plots each model's depth against the survey depth along a configurable line.
       </p>
       <p class="outage" id="load-error" role="status" hidden></p>
 
@@ -67,7 +68,7 @@
         </figure>
       </div>
 
-      <figure class="s3-sec">
+      <figure class="s3-sec" id="section">
         <figcaption><span class="cap-label">Seabed section</span><span class="cap-sub">the survey and both models' beds along a line you draw</span></figcaption>
         <div id="s3-sec-body">
           <div class="s3-inset"><canvas id="s3-inset" role="img" aria-label="Plan view of the box: drag across it to draw the section's line, or drag the line's ends or middle to move it"></canvas></div>

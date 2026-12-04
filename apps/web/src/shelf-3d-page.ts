@@ -59,7 +59,7 @@ interface PaneOpts {
 interface BoxDef {
   key: string;
   label: string;
-  lede: string;
+  lede: string; // HTML: the box's place links to the 2D page around it, and the section link to #section
   boxNote: string;
   origin: [number, number]; // the frame's origin (lon, lat), the box's center (jobs shelf_pane.BOXES)
   // The opening view (pane.js VIEW): from the west-southwest, so the section's line runs from the shelf on the left to
@@ -71,7 +71,7 @@ const BOXES: BoxDef[] = [
   {
     key: "veatch",
     label: "Veatch Canyon",
-    lede: "The New England shelf break at Veatch Canyon, about 54 by 53 km, from the outer shelf at 85 m to the slope at 2,200 m: NECOFS's triangles and DOPPIO's 7 km cells, each on its own grid and its own seabed, over a survey seabed, 2-hourly over the latest forecast.",
+    lede: "NECOFS and DOPPIO currents at <a href=\"/northeast-shelf/ocean-models/?bbox=-70.78,39.15,-68.38,40.65\">Veatch Canyon</a>, on the models' native grids. Each model's seabed is drawn against NOAA NCEI's Coastal Relief Model; <a href=\"#section\">the seabed section</a> plots each model's depth against the survey depth along a configurable line.",
     boxNote: "The box: about 54 by 53 km of the New England shelf break around Veatch Canyon, 39.66 to 40.14 N, 69.89 to 69.26 W.",
     origin: [-69.575, 39.9],
     view: { bearing: 250, horiz: 84000, height: 46500, ty: -9500, far: 400000, narrow: 1.9, fitAspect: 1, cx: 0, cy: 0 },
@@ -79,7 +79,7 @@ const BOXES: BoxDef[] = [
   {
     key: "pioneer",
     label: "Pioneer moorings",
-    lede: "The New England shelf break around the OOI Pioneer Array, about 100 by 100 km: NECOFS's triangles and DOPPIO's 7 km cells, each on its own grid and its own seabed, over NOAA's survey seabed, 2-hourly over the latest forecast.",
+    lede: "NECOFS and DOPPIO currents around the <a href=\"/northeast-shelf/ocean-models/?bbox=-72.0,39.4,-69.6,40.9\">OOI Pioneer Array</a>, on the models' native grids. Each model's seabed is drawn against NOAA NCEI's Coastal Relief Model; <a href=\"#section\">the seabed section</a> plots each model's depth against the survey depth along a configurable line.",
     boxNote: "The box: about 100 by 100 km of the New England shelf break, 39.7 to 40.6 N, 71.4 to 70.2 W, around the OOI Pioneer Array's moorings (2013 to 2022).",
     origin: [-70.8, 40.15],
     view: { bearing: 250, horiz: 155000, height: 86000, ty: -9500, far: 700000, narrow: 1.9, fitAspect: 1, cx: 0, cy: 0 },
@@ -936,7 +936,7 @@ function wireBox(): void {
   const sel = $("box") as HTMLSelectElement;
   sel.innerHTML = BOXES.map((b) => `<option value="${b.key}">${b.label}</option>`).join("");
   sel.value = BOX.key;
-  $("lede").textContent = BOX.lede;
+  $("lede").innerHTML = BOX.lede; // our own fixed text
   sel.addEventListener("change", () => {
     const u = new URL(location.href);
     u.searchParams.delete(SEC_PARAM); // a line belongs to its box

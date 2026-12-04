@@ -300,8 +300,10 @@ const CSS = `
 .pqp-bar { height: 9px; border-radius: 2px; border: 1px solid var(--pqp-rule); }
 .pqp-ticks { display: flex; justify-content: space-between; color: var(--pqp-dim); font-size: 10px;
   font-family: "Martian Mono", ui-monospace, Menlo, monospace; }
-.pqp-credits { right: 10px; bottom: 6px; left: 10px; text-align: right; font-size: 10px; color: var(--pqp-faint);
-  pointer-events: none; }
+/* The credit keeps clear of the Legend and (i) buttons, so a two-line credit (a week with measured currents) wraps
+   beside them, not under them. */
+.pqp-credits { right: 10px; bottom: 6px; left: 124px; text-align: right; font-size: 10px; line-height: 1.3;
+  color: var(--pqp-faint); pointer-events: none; }
 .pqp-msg { left: 50%; top: 50%; transform: translate(-50%, -50%); background: var(--pqp-panel); border: 1px solid var(--pqp-rule);
   border-radius: 4px; padding: 10px 14px; text-align: center; max-width: 80%; }
 .pqp-msg[hidden] { display: none; }
@@ -337,7 +339,8 @@ const CSS = `
   .pqp-panelwrap { right: 8px; max-height: calc(100% - 60px); }
   .pqp-panel { width: min(212px, calc(100vw - 40px)); }
   .pqp-btn { min-height: 36px; }
-  .pqp-legend { left: 8px; bottom: 46px; max-width: calc(100% - 110px); }
+  .pqp-legend { left: 8px; bottom: 52px; max-width: calc(100% - 110px); }
+  .pqp-credits { left: 8px; right: 8px; }
 }
 `;
 

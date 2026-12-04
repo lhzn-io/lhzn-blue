@@ -142,7 +142,7 @@ const MODELS = [
       aria: "3D view of NECOFS model currents and seabed on the New England shelf break",
       credit: "Currents model: NECOFS/UMASSD (FVCOM GOM7, UMass Dartmouth SMAST). Seabed: NOAA NCEI.",
       aboutCells:
-        "NECOFS (FVCOM GOM7) currents on the model's own triangles. Volume (the default): each element over each band of layers one translucent prism, colored by horizontal speed on a log scale after cmocean's tempo, as on the site's maps, and more opaque the faster the water (clear below 0.05 m/s, 35% opaque at 1 m/s), so the slack water stays clear. The bands: every fourth of the 45 sigma layers and the bottom layer, each down to the next one shown. Surface: the surface layer alone. 2-hourly records from the latest forecast, each held until the next.",
+        "NECOFS (FVCOM GOM7) currents on the model's own triangles. Volume (the default): each element over each band of layers one translucent prism, colored by horizontal speed on a log scale after cmocean's tempo, as on the site's maps, and more opaque the faster the water (clear below 0.05 m/s, 35% opaque at 1 m/s), so the slack water stays clear. The bands: every fourth of the 45 sigma layers and the bottom layer, each down to the next one shown. Levels: one band alone, following the terrain as the model's layers do; its slider moves it from the surface (0%) to the bed (100%) by fraction of the water column, and each view shows its band holding that fraction. Depth: a level plane at a fixed depth below mean sea level, each cell in the color of the band holding that depth there (nothing interpolated). The plane ends at the model's seabed: it has holes where the model is shallower than the plane and runs through surveyed rock where the model is deeper than the survey (Seabed: Both shows where). 2-hourly records from the latest forecast, each held until the next.",
     },
   },
   {
@@ -157,7 +157,7 @@ const MODELS = [
       aria: "3D view of DOPPIO model currents and seabed on the New England shelf break",
       credit: "Currents model: DOPPIO (ROMS, Rutgers University for MARACOOS). Seabed: NOAA NCEI.",
       aboutCells:
-        "DOPPIO (ROMS) currents on the model's own 7 km cells, each drawn as two triangles that share the cell's value. Volume (the default): each cell over each band of layers one translucent prism, colored by horizontal speed on a log scale after cmocean's tempo, as on the site's maps, and more opaque the faster the water (clear below 0.05 m/s, 35% opaque at 1 m/s), so the slack water stays clear. The bands: every fourth of the 40 s-levels and the bottom one, each down to the next one shown. Surface: the surface layer alone. 2-hourly records from the latest forecast, each held until the next.",
+        "DOPPIO (ROMS) currents on the model's own 7 km cells, each drawn as two triangles that share the cell's value. Volume (the default): each cell over each band of layers one translucent prism, colored by horizontal speed on a log scale after cmocean's tempo, as on the site's maps, and more opaque the faster the water (clear below 0.05 m/s, 35% opaque at 1 m/s), so the slack water stays clear. The bands: every fourth of the 40 s-levels and the bottom one, each down to the next one shown. Levels: one band alone, following the terrain as the model's layers do; its slider moves it from the surface (0%) to the bed (100%) by fraction of the water column, and each view shows its band holding that fraction. Depth: a level plane at a fixed depth below mean sea level, each cell in the color of the band holding that depth there (nothing interpolated). The plane ends at the model's seabed: it has holes where the model is shallower than the plane and runs through surveyed rock where the model is deeper than the survey (Seabed: Both shows where). 2-hourly records from the latest forecast, each held until the next.",
     },
   },
 ] as const;
@@ -236,7 +236,7 @@ function ready(i: number, r: { t0: number; t1: number }): void {
 // on it) is applied to the other. Only that pane leads: the other reports its own camera a frame later, from the
 // view it was given, and passing that back would pull the leader to where it was a frame before (a drag that
 // stutters). Reset in the leader (no camera in its state) resets the other too.
-const SYNC_KEYS = ["profiles", "cellScale", "demLight", "cells", "bed", "edges", "meshOpacity", "exag", "lines", "lineColor", "lineDepth", "pen", "secLine"];
+const SYNC_KEYS = ["profiles", "cellScale", "demLight", "level", "depth", "cells", "bed", "edges", "meshOpacity", "exag", "lines", "lineColor", "lineDepth", "pen", "secLine"];
 let leader = 0;
 let lastSync = "";
 function synced(from: number): void {
@@ -1030,6 +1030,8 @@ const VIEW_LINK: [key: string, name: string, kind: LinkKind][] = [
   ["profiles", "profiles", "str"],
   ["secLine", "secline", "bool"],
   ["cellScale", "cellop", "num"],
+  ["level", "level", "num"],
+  ["depth", "depth", "num"],
   ["demLight", "seabedlight", "num"],
 ];
 const CAM_PARAM = "cam";

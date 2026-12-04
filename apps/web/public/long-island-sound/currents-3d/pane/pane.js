@@ -270,7 +270,7 @@ const CSS = `
 .pqp-panel h4 { margin: 6px 0 0; padding-top: 6px; border-top: 1px solid var(--pqp-rule); font-size: 8.5px; font-weight: 700;
   letter-spacing: 0.22em; text-transform: uppercase; color: var(--pqp-faint); }
 .pqp-panel h4:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
-.pqp [data-sl][hidden] { display: none; }
+.pqp [data-sl][hidden], .pqp [data-cm][hidden] { display: none; }
 .pqp-row { display: flex; align-items: center; gap: 6px; justify-content: space-between; }
 .pqp-row label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .pqp-panel select, .pqp-panel input[type=range] { font: inherit; font-size: 11.5px; color: var(--pqp-ink);
@@ -394,7 +394,7 @@ export function mountPane(el, opts = {}) {
 
     const state = {
         t: null, light: false, exag: EXAG, disposed: false, ready: false,
-        cells: VOLUME ? 'volume' : 'surface', layer: 1, lines: place.lines !== false, lineColor: 'w', cellOpacity: 0.65, curtain: false, curtainAz: Object.keys(CURTAIN_SET)[0], edges: true,
+        cells: VOLUME ? 'volume' : 'level', layer: 1, level: 0, depth: 100, lines: place.lines !== false, lineColor: 'w', cellOpacity: 0.65, curtain: false, curtainAz: Object.keys(CURTAIN_SET)[0], edges: true,
         pen: SL_PEN, lineDepth: 'all', meshOpacity: MESH_OPACITY, secLine: true, cellScale: 1, demLight: 1,
         bed: HAS.dem ? 'dem' : 'necofs', tracers: HAS.tracks, trailH: 3, buoy: MAST, buoyDeep: false,
         showMeas: PROFILES, showModel: true, showDiff: false, opacityTouched: false,
@@ -424,7 +424,12 @@ export function mountPane(el, opts = {}) {
             ${PROFILES ? '<option value="both">Both</option><option value="meas">Measured</option>' : ''}
             <option value="model">Model</option>${PROFILES ? '<option value="diff">Difference</option>' : ''}<option value="none">None</option></select></div>` : ''}
           <div class="pqp-row"><span>Model cells</span><select data-k="cells">
-            ${VOLUME ? '<option value="volume">Volume</option>' : ''}<option value="surface">Surface</option>${ALL_LAYERS ? '<option value="all">All layers</option>' : ''}<option value="none">None</option></select></div>
+            ${VOLUME ? '<option value="volume">Volume</option>' : ''}<option value="level">Levels</option><option value="depth">Depth</option>${ALL_LAYERS ? '<option value="all">All layers</option>' : ''}<option value="none">None</option></select></div>
+          <div data-cm="level" hidden><div class="pqp-row"><span>Level <b data-v="levelPct">0</b>%</span>
+            <input type="range" data-k="level" min="0" max="100" step="1" value="0" aria-label="Level, percent of the water column from the surface"></div>
+            <div class="pqp-note" data-v="levelTxt"></div></div>
+          <div data-cm="depth" hidden><div class="pqp-row"><span>Depth <b data-v="depthTxt">100</b> m</span>
+            <input type="range" data-k="depth" min="0" max="3000" step="5" value="100" aria-label="Depth of the level plane, meters below mean sea level"></div></div>
           ${HAS_CURTAINS ? `<div class="pqp-row"><span>Curtain</span><select data-k="curtainMode">
             <option value="off">Off</option>${Object.entries(CURTAIN_SET).map(([k, c]) => `<option value="${k}">${c.name}</option>`).join('')}</select></div>` : ''}
           <div class="pqp-row"><span>Seabed</span><select data-k="bed">
@@ -489,7 +494,7 @@ export function mountPane(el, opts = {}) {
         <h5>Model cells</h5>
         ${place.aboutCells ? `<p>${place.aboutCells}</p>` : `<p>NECOFS (FVCOM GOM7) currents on the model's own triangles, each element-layer one flat colour by horizontal
         speed on a log scale after cmocean's tempo, as on the site's maps (on the dark ground navy at slack through teal
-        to near white at 3 m/s; on the light ground the reverse). ${ALL_LAYERS ? 'The surface layer by default; all 45 sigma layers on request.'
+        to near white at 3 m/s; on the light ground the reverse). ${ALL_LAYERS ? 'Levels: one sigma layer, the surface by default; its slider moves it down the column. Depth: a level plane at a fixed depth, each element in the color of the layer holding it there. All 45 sigma layers on request.'
         : 'The surface layer.'} Hourly records, each held until the next. Element
         sides are about 160 m in the Thames and at the Race's edges and 1 to 1.5 km in open water, coarser than the
         model's harbour meshes.</p>`}
@@ -636,7 +641,7 @@ export function mountPane(el, opts = {}) {
         });
     });
     // The panel's choices and the camera, for a shared link (getState / setState).
-    const PANEL_KEYS = ['profiles', 'cells', 'curtainMode', 'bed', 'tracers', 'edges', 'exag', 'lines', 'lineColor', 'lineDepth', 'pen', 'meshOpacity', 'secLine', 'cellScale', 'demLight'];
+    const PANEL_KEYS = ['profiles', 'cells', 'level', 'depth', 'curtainMode', 'bed', 'tracers', 'edges', 'exag', 'lines', 'lineColor', 'lineDepth', 'pen', 'meshOpacity', 'secLine', 'cellScale', 'demLight'];
     let pendingCam = null; // a camera asked for before the scene exists
     let camMoved = false; // the camera is in a link only once moved from the default (orbit, Focus buoy, a link)
     function applyCam(c) {
@@ -676,6 +681,7 @@ export function mountPane(el, opts = {}) {
         root.querySelectorAll('[data-leg="buoy"]').forEach((x) => {
             x.style.display = (state.buoy && state.showModel) || (HAS.moor && state.profiles !== 'none') ? '' : 'none';
         });
+        cellModeText();
         root.querySelectorAll('[data-leg="beddiff"]').forEach((x) => { x.style.display = BED_DIFF && state.bed === 'both' ? '' : 'none'; });
         root.querySelectorAll('[data-leg="lines"]').forEach((x) => { x.style.display = sl && state.lines && state.lineColor === 'w' ? '' : 'none'; });
         if (!state.ready) return;
@@ -688,7 +694,7 @@ export function mountPane(el, opts = {}) {
             updateBuoy();
             sortVolume();
         }
-        else if (k === 'cells' || k === 'layer' || k === 'cellOpacity' || k === 'cellScale' || k === 'edges') updateCells();
+        else if (k === 'cells' || k === 'layer' || k === 'level' || k === 'depth' || k === 'cellOpacity' || k === 'cellScale' || k === 'edges') updateCells();
         else if (k === 'demLight') { if (objs.dem) demColours(); }
         else if (k === 'curtain' || k === 'curtainAz') { if (k === 'curtainAz') buildCurtainCrossings(); updateCurtain(); }
         else if (k === 'bed') updateBeds();
@@ -737,6 +743,14 @@ export function mountPane(el, opts = {}) {
             if (state.disposed) return;
             THREE = lib.THREE;
             setupData(meshJ, nodesB, triB, fields, sigB, demJ, demB, buoyJ, trkJ, trkB);
+            const dIn = root.querySelector('[data-k="depth"]');
+            if (dIn) {
+                let hm = 0;
+                for (let i = 0; i < mesh.N; i++) hm = Math.max(hm, mesh.h[i]);
+                dIn.max = String(Math.max(50, Math.ceil(hm / 50) * 50));
+                state.depth = Math.min(state.depth, Number(dIn.max));
+                dIn.value = String(state.depth);
+            }
             setupLines(wD, layB);
             if (linesNow && !sl) linesSrc = null; // asked for and missing: no Streamlines, as before
             if (sl || linesSrc) root.querySelectorAll('[data-sl]').forEach((x) => { x.hidden = false; });
@@ -1320,7 +1334,32 @@ export function mountPane(el, opts = {}) {
     }
 
     // ---- NECOFS cells (prisms) ----
+    function levelBand() {
+        // The drawn band holding the Level slider's fraction of the water column, by its interfaces' mean sigma over
+        // the nodes, so two views on different grids show the same part of the column.
+        if (!mesh.sigMean) {
+            mesh.sigMean = new Float64Array(mesh.L + 1);
+            for (let k = 0; k <= mesh.L; k++) {
+                let a = 0;
+                for (let i = 0; i < mesh.N; i++) a += mesh.siglev(k, i);
+                mesh.sigMean[k] = a / mesh.N;
+            }
+        }
+        const f = -state.level / 100;
+        for (let k = 0; k < mesh.L; k++) if (f >= mesh.sigMean[k + 1]) return k;
+        return mesh.L - 1;
+    }
+    function cellModeText() {
+        root.querySelectorAll('[data-cm]').forEach((x) => { x.hidden = x.dataset.cm !== state.cells; });
+        const pct = $('[data-v="levelPct"]'), lt = $('[data-v="levelTxt"]'), dt = $('[data-v="depthTxt"]');
+        if (pct) pct.textContent = String(state.level);
+        if (dt) dt.textContent = String(state.depth);
+        if (!lt || !mesh) return;
+        const k = levelBand(), li = mesh.layerIndex, n = mesh.modelLayers || (li ? li[li.length - 1] + 1 : mesh.L);
+        lt.textContent = li ? `${MODEL} layer ${li[k] + 1} of ${n} (band ${k + 1} of ${mesh.L})` : `${MODEL} layer ${k + 1} of ${n}`;
+    }
     function cellLayers() {
+        if (state.cells === 'level') return [levelBand()];
         if (state.cells === 'surface') return [0];
         if (state.cells === 'one') return [Math.min(mesh.L, state.layer) - 1];
         if (state.cells === 'all') return Array.from({ length: mesh.L }, (_, k) => k);
@@ -1333,6 +1372,7 @@ export function mountPane(el, opts = {}) {
         }
         objs.vol = null;
         if (state.cells === 'volume') { if (nec.rec >= 0) buildVolume(); needsRender = true; return; }
+        if (state.cells === 'depth') { if (nec.rec >= 0) buildDepth(); needsRender = true; return; }
         const layers = cellLayers();
         if (!layers.length || nec.rec < 0) { needsRender = true; return; }
         const { E, N, L, tri, ex, ny, speed } = mesh;
@@ -1401,6 +1441,52 @@ export function mountPane(el, opts = {}) {
             }
             const eg = new THREE.BufferGeometry();
             eg.setAttribute('position', new THREE.BufferAttribute(ep, 3));
+            const th = THEMES[state.light ? 'light' : 'dark'];
+            objs.cellEdges = new THREE.LineSegments(eg, new THREE.LineBasicMaterial({
+                color: new THREE.Color(...th.edge), transparent: true, opacity: edgeAlpha(th), depthWrite: false,
+            }));
+            objs.cellEdges.renderOrder = 3;
+            world.add(objs.cellEdges);
+        }
+    }
+
+    // ---- Depth (Model cells "Depth"): a level plane state.depth m below mean sea level ----
+    // Each element whose column (its nodes' mean surface and bed) holds the plane is drawn flat at that depth, in the
+    // color of the drawn band holding it there; nothing is interpolated. An element whose bed lies above the plane is
+    // left out, so the plane ends at the model's seabed, not the survey's. Above the surface (a plane shallower than a
+    // low water) the surface band's color.
+    function buildDepth() {
+        const { E, N, L, tri, ex, ny, speed } = mesh;
+        const zl = nec.zl, r = nec.rec, z = -state.depth;
+        const lut = THEMES[state.light ? 'light' : 'dark'].lut;
+        const pos = [], col = [], edg = [];
+        const at = (k, a, b, d) => (zl[k * N + a] + zl[k * N + b] + zl[k * N + d]) / 3;
+        for (let e = 0; e < E; e++) {
+            const a = tri[3 * e], b = tri[3 * e + 1], d = tri[3 * e + 2];
+            if (z < at(L, a, b, d)) continue;
+            let k = 0;
+            while (k < L - 1 && z < at(k + 1, a, b, d)) k++;
+            const c = 3 * lutIndex(speed[(r * L + k) * E + e] / 1000);
+            for (const i of [a, b, d]) { pos.push(ex[i], z, -ny[i]); col.push(lut[c], lut[c + 1], lut[c + 2]); }
+            if (state.edges) for (const [p, q] of [[a, b], [b, d], [d, a]]) {
+                if (QUADS && Math.abs((p & 3) - (q & 3)) === 2) continue; // a DOPPIO cell's diagonal
+                edg.push(ex[p], z, -ny[p], ex[q], z, -ny[q]);
+            }
+        }
+        if (!pos.length) return;
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
+        g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(col), 3));
+        const op = Math.min(1, state.cellOpacity * state.cellScale);
+        objs.cells = new THREE.Mesh(g, new THREE.MeshBasicMaterial({
+            vertexColors: true, side: THREE.DoubleSide, transparent: op < 1, opacity: op,
+            depthWrite: op >= 0.99, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
+        }));
+        objs.cells.renderOrder = 2;
+        world.add(objs.cells);
+        if (edg.length) {
+            const eg = new THREE.BufferGeometry();
+            eg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(edg), 3));
             const th = THEMES[state.light ? 'light' : 'dark'];
             objs.cellEdges = new THREE.LineSegments(eg, new THREE.LineBasicMaterial({
                 color: new THREE.Color(...th.edge), transparent: true, opacity: edgeAlpha(th), depthWrite: false,
@@ -2474,8 +2560,9 @@ export function mountPane(el, opts = {}) {
                     state[k] = Math.min(Number(inp.max), Math.max(Number(inp.min), v));
                     inp.value = String(state[k]);
                 } else {
-                    if (![...inp.options].some((o) => o.value === String(s[k]))) continue;
-                    state[k] = String(s[k]);
+                    const val = k === 'cells' && s[k] === 'surface' ? 'level' : s[k]; // Surface became Levels at 0%
+                    if (![...inp.options].some((o) => o.value === String(val))) continue;
+                    state[k] = String(val);
                     inp.value = state[k];
                 }
                 onControl(k);

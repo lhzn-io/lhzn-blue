@@ -52,17 +52,20 @@ const SPEED_MIN = 0.02, SPEED_MAX = 3.1; // m/s, the currents ramp's log axis
 // Volume (place.volume): each element-band one translucent prism, its opacity rising with speed on a log axis from
 // VOL_S0 (clear) to VOL_S1 (VOL_ALPHA), so slack water stays clear and fast water reads as a shape.
 const VOL_S0 = 0.05, VOL_S1 = 1.0, VOL_ALPHA = 0.35, VOL_GAMMA = 2;
-// Streamlines (data with w): traced in 3D at one record; see setupLines.
-const SL_DT = 300;                     // s, one midpoint step
-const SL_SPAN = 6 * 3600;              // s of travel each way from a seed
-const SL_SEED_M = 7000;                // seed spacing across the box, m
+// Streamlines (data with w): long lines traced in 3D at one record, evenly spaced in plan view; see setupLines.
+const SL_SEP_DIV = 30;                 // one seed depth: lines about the box's width / SL_SEP_DIV apart
+const SL_SEP_DIV_ALL = 20;             // all three seed depths at once: wider, so the three sets together stay legible
+const SL_TEST = 0.5;                   // a line stops within SL_TEST x the spacing of another line at its seed depth
+const SL_STEP_MIN = 100, SL_STEP_MAX = 800; // m: one midpoint step is a third of the local cell's size, within these
+const SL_DT_MAX = 3600;                // s: the longest step in time, so slow water does not carry w far in one step
+const SL_STEPS = 4000;                 // steps per line, both ways together
 const SL_DEPTHS = [0.15, 0.5, 0.85];   // seeds at these fractions of the column's depth
-const SL_FLOOR = 0.01;                 // m/s: a line stops in slacker horizontal flow
+const SL_FLOOR = 0.005;                // m/s: a line stops in slacker horizontal flow
 const SL_W_FULL = 0.001;               // m/s: the up and down colors' full strength, on a signed square-root scale
 const SL_ANIM = 1800;                  // model seconds per second of animation
-const SL_MARK = 7200;                  // s of travel between marks along a line
-const SL_PEN = 0.2;                    // a line's opacity between marks (the panel's Line pen); a mark's head adds SL_HEAD
-const SL_HEAD = 0.6;
+const SL_MARKS = 3;                    // streamlets this many line spacings apart at the lines' median speed
+const SL_TAIL = 1 / 3;                 // a streamlet's tail, as a fraction of the gap behind its head
+const SL_OPACITY = 0.5;                // the lines' opacity between streamlets (the panel's Line opacity)
 const SL_FADE_MS = 500;                // a new record's lines fade in over the old ones' fading out
 const MESH_OPACITY = 0.2;              // the panel's Mesh opacity at the theme's own edge alpha (THEMES edgeAlpha)
 // A measured profile (drawn only when the page passes one): the profiler's first cell depth and cell size (m), the cells
@@ -395,7 +398,7 @@ export function mountPane(el, opts = {}) {
     const state = {
         t: null, light: false, exag: EXAG, disposed: false, ready: false,
         cells: VOLUME ? 'volume' : 'level', layer: 1, level: 0, depth: 100, lines: place.lines !== false, lineColor: 'w', cellOpacity: 0.65, curtain: false, curtainAz: Object.keys(CURTAIN_SET)[0], edges: true,
-        pen: SL_PEN, lineDepth: 'all', meshOpacity: MESH_OPACITY, secLine: true, cellScale: 1, demLight: 1,
+        lineOpacity: SL_OPACITY, lineDepth: 'all', meshOpacity: MESH_OPACITY, secLine: true, cellScale: 1, demLight: 1,
         bed: HAS.dem ? 'dem' : 'necofs', tracers: HAS.tracks, trailH: 3, buoy: MAST, buoyDeep: false,
         showMeas: PROFILES, showModel: true, showDiff: false, opacityTouched: false,
         profiles: PROFILES ? 'both' : 'model', curtainMode: 'off', // the panel's two combined choices (onControl maps them onto the flags above)
@@ -444,8 +447,8 @@ export function mountPane(el, opts = {}) {
           <div class="pqp-row"><span>Vertical <b data-v="exag">${EXAG}</b>x</span>
             <input type="range" data-k="exag" min="1" max="${EXAG_MAX}" step="1" value="${EXAG}" aria-label="Vertical exaggeration"></div>
           <details class="pqp-adjust"><summary>Adjust</summary>
-            <div class="pqp-row" data-sl hidden><span>Line pen</span>
-              <input type="range" data-k="pen" min="0.05" max="0.6" step="0.05" value="${SL_PEN}" aria-label="Streamline opacity"></div>
+            <div class="pqp-row" data-sl hidden><span>Line opacity</span>
+              <input type="range" data-k="lineOpacity" min="0.05" max="1" step="0.05" value="${SL_OPACITY}" aria-label="Streamline opacity"></div>
             <div class="pqp-row"><span>Mesh opacity</span>
               <input type="range" data-k="meshOpacity" min="0.05" max="1" step="0.05" value="${MESH_OPACITY}" aria-label="Mesh opacity"></div>
             <div class="pqp-row"><span>Cell opacity</span>
@@ -641,7 +644,7 @@ export function mountPane(el, opts = {}) {
         });
     });
     // The panel's choices and the camera, for a shared link (getState / setState).
-    const PANEL_KEYS = ['profiles', 'cells', 'level', 'depth', 'curtainMode', 'bed', 'tracers', 'edges', 'exag', 'lines', 'lineColor', 'lineDepth', 'pen', 'meshOpacity', 'secLine', 'cellScale', 'demLight'];
+    const PANEL_KEYS = ['profiles', 'cells', 'level', 'depth', 'curtainMode', 'bed', 'tracers', 'edges', 'exag', 'lines', 'lineColor', 'lineDepth', 'lineOpacity', 'meshOpacity', 'secLine', 'cellScale', 'demLight'];
     let pendingCam = null; // a camera asked for before the scene exists
     let camMoved = false; // the camera is in a link only once moved from the default (orbit, Focus buoy, a link)
     function applyCam(c) {
@@ -700,7 +703,7 @@ export function mountPane(el, opts = {}) {
         else if (k === 'bed') updateBeds();
         else if (k === 'tracers' || k === 'trailH') updateTracks();
         else if (k === 'lines' || k === 'lineColor' || k === 'lineDepth') updateLines();
-        else if (k === 'pen') { for (const o of [objs.lines, objs.linesOld]) if (o) penUniforms(o.material); }
+        else if (k === 'lineOpacity') { for (const o of [objs.lines, objs.linesOld]) if (o) lineUniforms(o.material); }
         else if (k === 'meshOpacity') edgeOpacity();
         else if (k === 'secLine') { for (const o of [objs.secLine, objs.secEnds]) if (o) o.visible = state.secLine; }
         else if (k === 'buoy' || k === 'buoyDeep') updateBuoy();
@@ -1579,13 +1582,17 @@ export function mountPane(el, opts = {}) {
     }
 
     // ---- streamlines (data with w) ----
-    // Traced in 3D through the model's own cells at the record shown, from seeds on a jittered grid SL_SEED_M apart at
-    // SL_DEPTHS of the column, SL_SPAN of travel each way in midpoint steps of SL_DT. Horizontally, each element's u, v
-    // and w are averaged to its corners (corners at one place share one value, so DOPPIO's cells join) and interpolated
-    // linearly inside the triangle, as the 2D page's streamlines; in depth, linearly between the drawn layers' centers
-    // at the point (siglay.f32), held above the top one and below the bottom one. The column (surface and bed) is the
-    // element's own. A line keeps 1 m inside the water and stops where the horizontal flow is below SL_FLOOR or where it
-    // leaves the box's cells. It is the flow at one record, not where the water goes over the following hours.
+    // Long lines traced in 3D through the model's own cells at the record shown, evenly spaced in plan view after Jobard
+    // and Lefer (1997), as the 2D page's streamlines: per seed depth (SL_DEPTHS of the column), a line grows both ways
+    // from its seed until it comes within SL_TEST x the spacing of another line at that depth, leaves the box's cells,
+    // meets horizontal flow below SL_FLOOR, or reaches the box's diagonal in length; new seeds start one spacing to
+    // either side of each accepted line, then on a jittered grid to fill what is left. Each midpoint step is a third of
+    // the local cell's size, within SL_STEP_MIN to SL_STEP_MAX m, and at most SL_DT_MAX of travel. Horizontally, each
+    // element's u, v and w are averaged to its corners (corners at one place share one value, so DOPPIO's cells join and
+    // a line runs on across their edges) and interpolated linearly inside the triangle; in depth, linearly between the
+    // drawn layers' centers at the point (siglay.f32), held above the top one and below the bottom one. The column
+    // (surface and bed) is the element's own, and a line keeps 1 m inside the water. It is the flow at one record, not
+    // where the water goes over the following hours.
     function setupLines(wd, layB) {
         const { N, E, L, T, tri, ex, ny } = mesh;
         if (!wd || !layB || wd.w.length !== T * L * E || layB.byteLength !== 4 * L * N) return;
@@ -1612,7 +1619,14 @@ export function mountPane(el, opts = {}) {
             const j0 = Math.floor((Math.min(ny[a], ny[c], ny[d]) - b.y0) / cell), j1 = Math.floor((Math.max(ny[a], ny[c], ny[d]) - b.y0) / cell);
             for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) lists[j * nx + i].push(e);
         }
-        sl = { w: wd.w, wStep: wd.step, lay: new Float32Array(layB), id, M, cnt, adj, cell, nx, nyb, lists, rec: -1 };
+        // Per element, the step length: a third of the side of the equilateral triangle of its area.
+        const ds = new Float32Array(E);
+        for (let e = 0; e < E; e++) {
+            const a = tri[3 * e], c = tri[3 * e + 1], d = tri[3 * e + 2];
+            const area = Math.abs((ex[c] - ex[a]) * (ny[d] - ny[a]) - (ex[d] - ex[a]) * (ny[c] - ny[a])) / 2;
+            ds[e] = Math.min(SL_STEP_MAX, Math.max(SL_STEP_MIN, Math.sqrt((4 * area) / Math.sqrt(3)) / 3));
+        }
+        sl = { w: wd.w, wStep: wd.step, lay: new Float32Array(layB), id, M, cnt, adj, cell, nx, nyb, lists, ds, rec: -1 };
     }
     function bary(e, x, y, out) {
         const { tri, ex, ny } = mesh;
@@ -1677,64 +1691,129 @@ export function mountPane(el, opts = {}) {
         out[4] = -(SB[0] * h[n0] + SB[1] * h[n1] + SB[2] * h[n2]);
         return e;
     }
-    function traceOne(x, y, z, e, dir, pts) {
-        // Points after the seed, one per step: x, y, z, horizontal speed, w, travel time from the seed (s).
-        const o = new Float64Array(5), m = new Float64Array(5), hdt = 0.5 * SL_DT * dir;
-        let t = 0;
-        for (let s = 0; s < SL_SPAN / SL_DT; s++) {
-            e = sample(x, y, z, e, o);
-            if (e < 0 || Math.hypot(o[0], o[1]) < SL_FLOOR) return;
-            const em = sample(x + o[0] * hdt, y + o[1] * hdt, z + o[2] * hdt, e, m);
-            if (em < 0) return;
-            x += m[0] * SL_DT * dir; y += m[1] * SL_DT * dir; z += m[2] * SL_DT * dir; t += SL_DT * dir;
-            e = sample(x, y, z, em, o);
-            if (e < 0) return;
-            z = Math.min(o[3] - 1, Math.max(o[4] + 1, z));
-            pts.push(x, y, z, Math.hypot(o[0], o[1]), o[2], t);
-        }
-    }
     function computeLines() {
+        // Evenly spaced lines, one set per seed depth; returns the lines (x, y, z, horizontal speed, w and travel time
+        // from the seed per point) and the streamlets' spacing in travel time.
         if (sl.rec !== nec.rec) lineFields(nec.rec);
-        const b = mesh.box, o = new Float64Array(5), lines = [];
-        const depths = state.lineDepth === 'all' ? SL_DEPTHS : [SL_DEPTHS[Number(state.lineDepth)] ?? 0.5];
+        const b = mesh.box, bw = b.x1 - b.x0, bh = b.y1 - b.y0, diag = Math.hypot(bw, bh);
+        const all = state.lineDepth === 'all';
+        const depths = all ? SL_DEPTHS : [SL_DEPTHS[Number(state.lineDepth)] ?? 0.5];
+        const sep = Math.max(bw, bh) / (all ? SL_SEP_DIV_ALL : SL_SEP_DIV), test = SL_TEST * sep, own = 3 * sep;
+        const o = new Float64Array(5), m = new Float64Array(5), lines = [], speeds = [];
         let seed = 7;
         const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
-        for (let gy = b.y0 + SL_SEED_M / 2; gy < b.y1; gy += SL_SEED_M) for (let gx = b.x0 + SL_SEED_M / 2; gx < b.x1; gx += SL_SEED_M) {
-            const sx = gx + (rnd() - 0.5) * 0.6 * SL_SEED_M, sy = gy + (rnd() - 0.5) * 0.6 * SL_SEED_M;
-            const e = sample(sx, sy, 0, -1, o);
-            if (e < 0) continue;
-            const surf = o[3], bed = o[4];
-            for (const f of depths) {
-                const sz = surf - f * (surf - bed);
-                if (sample(sx, sy, sz, e, o) < 0) continue;
-                const back = [], fwd = [];
-                traceOne(sx, sy, sz, e, -1, back);
-                traceOne(sx, sy, sz, e, 1, fwd);
+        // The fallback seeds: a jittered grid one spacing apart, in a shuffled order (the same for every depth).
+        const cand = [];
+        for (let gy = b.y0 + sep / 2; gy < b.y1; gy += sep) for (let gx = b.x0 + sep / 2; gx < b.x1; gx += sep) cand.push([gx + (rnd() - 0.5) * 0.5 * sep, gy + (rnd() - 0.5) * 0.5 * sep]);
+        for (let i = cand.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [cand[i], cand[j]] = [cand[j], cand[i]]; }
+        // Accepted points in a bin grid one spacing wide: position, line and signed path length from the line's seed.
+        const gnx = Math.ceil(bw / sep) + 1, gny = Math.ceil(bh / sep) + 1;
+        for (const f of depths) {
+            const bins = Array.from({ length: gnx * gny }, () => []), px = [], py = [], pl = [], ps = [];
+            const binOf = (x, y) => Math.min(gny - 1, Math.max(0, Math.floor((y - b.y0) / sep))) * gnx + Math.min(gnx - 1, Math.max(0, Math.floor((x - b.x0) / sep)));
+            const add = (x, y, line, s) => { bins[binOf(x, y)].push(px.length); px.push(x); py.push(y); pl.push(line); ps.push(s); };
+            const near = (x, y, r, line, s) => {
+                // Another point within r: any point of another line, or of this line more than `own` along it.
+                const i0 = Math.floor((x - b.x0) / sep), j0 = Math.floor((y - b.y0) / sep), r2 = r * r;
+                for (let j = Math.max(0, j0 - 1); j <= Math.min(gny - 1, j0 + 1); j++) for (let i = Math.max(0, i0 - 1); i <= Math.min(gnx - 1, i0 + 1); i++) {
+                    for (const q of bins[j * gnx + i]) {
+                        if (pl[q] === line && Math.abs(ps[q] - s) < own) continue;
+                        const dx = px[q] - x, dy = py[q] - y;
+                        if (dx * dx + dy * dy < r2) return true;
+                    }
+                }
+                return false;
+            };
+            const trace = (x, y, z, e, dir, line, budget, steps, pts) => {
+                // One way from the seed; returns the path length (m) and the steps taken.
+                let t = 0, s = 0, k = 0;
+                for (; k < steps && s < budget; k++) {
+                    const ec = sample(x, y, z, e, o);
+                    if (ec < 0) break;
+                    e = ec;
+                    const sp = Math.hypot(o[0], o[1]);
+                    if (sp < SL_FLOOR) break;
+                    const dt = Math.min(SL_DT_MAX, sl.ds[e] / sp) * dir, h = 0.5 * dt;
+                    const em = sample(x + o[0] * h, y + o[1] * h, z + o[2] * h, e, m);
+                    if (em < 0) break;
+                    const nx = x + m[0] * dt, ny = y + m[1] * dt;
+                    let nz = z + m[2] * dt;
+                    const en = sample(nx, ny, nz, em, o);
+                    if (en < 0) break;
+                    const s1 = s + Math.hypot(nx - x, ny - y);
+                    if (near(nx, ny, test, line, dir * s1)) break;
+                    nz = Math.min(o[3] - 1, Math.max(o[4] + 1, nz));
+                    x = nx; y = ny; z = nz; e = en; s = s1; t += dt;
+                    add(x, y, line, dir * s);
+                    pts.push(x, y, z, Math.hypot(o[0], o[1]), o[2], t);
+                }
+                return [s, k];
+            };
+            const queue = [];
+            let ci = 0, line = 0;
+            for (;;) {
+                const c = queue.length ? queue.pop() : ci < cand.length ? cand[ci++] : null;
+                if (!c) break;
+                const [sx, sy] = c;
+                if (near(sx, sy, sep, -1, 0)) continue;
+                const e0 = sample(sx, sy, 0, -1, o);
+                if (e0 < 0) continue;
+                const sz = o[3] - f * (o[3] - o[4]);
+                const e = sample(sx, sy, sz, e0, o);
+                if (e < 0 || Math.hypot(o[0], o[1]) < SL_FLOOR) continue;
+                const seedPt = [sx, sy, sz, Math.hypot(o[0], o[1]), o[2], 0];
+                const start = px.length;
+                add(sx, sy, line, 0);
+                const fwd = [], back = [];
+                const [lf, kf] = trace(sx, sy, sz, e, 1, line, diag, SL_STEPS, fwd);
+                const [lb] = trace(sx, sy, sz, e, -1, line, diag - lf, SL_STEPS - kf, back);
+                if (lf + lb < 1.5 * sep) {
+                    // Too short to keep: take its points back out (the newest in every bin they went into).
+                    for (let q = px.length - 1; q >= start; q--) bins[binOf(px[q], py[q])].pop();
+                    px.length = py.length = pl.length = ps.length = start;
+                    continue;
+                }
                 const pts = [];
-                for (let q = back.length - 6; q >= 0; q -= 6) pts.push(...back.slice(q, q + 6));
-                pts.push(sx, sy, sz, Math.hypot(o[0], o[1]), o[2], 0, ...fwd);
-                if (pts.length >= 6 * 4) lines.push(pts);
+                for (let q = back.length - 6; q >= 0; q -= 6) for (let j = 0; j < 6; j++) pts.push(back[q + j]);
+                pts.push(...seedPt, ...fwd);
+                lines.push(pts);
+                line++;
+                // New seeds one spacing to either side, every spacing along the line.
+                let run = sep;
+                for (let q = 6; q < pts.length; q += 6) {
+                    const dx = pts[q] - pts[q - 6], dy = pts[q + 1] - pts[q - 5], d = Math.hypot(dx, dy);
+                    if (d > 0) speeds.push(pts[q + 3]);
+                    run += d;
+                    if (run < sep || d === 0) continue;
+                    run = 0;
+                    const nx = (-dy / d) * sep, ny = (dx / d) * sep;
+                    queue.push([pts[q] + nx, pts[q + 1] + ny], [pts[q] - nx, pts[q + 1] - ny]);
+                }
             }
         }
-        return lines;
+        speeds.sort((a, c) => a - c);
+        const med = speeds.length ? Math.max(SL_FLOOR, speeds[speeds.length >> 1]) : 0.1;
+        return { lines, mark: (SL_MARKS * sep) / med };
     }
     const LINE_VERT = `
       attribute vec3 aCol; attribute float aT; varying vec3 vCol; varying float vT;
       void main() { vCol = aCol; vT = aT; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
-    // A mark every SL_MARK of travel, moving downstream at the flow's own speed (times SL_ANIM): the line's pen (base
-    // opacity) plus SL_HEAD at the mark's head, fading behind it. uFade crossfades one record's lines into the next's.
-    // On the dark ground the lines add light (where they bunch, they brighten); on the light ground they blend.
+    // Streamlets every uMark of travel, moving downstream at the flow's own speed (times SL_ANIM): the line at its
+    // opacity (uBase), rising to full opacity at each streamlet's head over a tail uTail of the gap long. uFade
+    // crossfades one record's lines into the next's. On the dark ground the lines add light (where they bunch, they
+    // brighten); on the light ground they blend.
     const LINE_FRAG = `
-      uniform float uTime; uniform float uMark; uniform float uBase; uniform float uHead; uniform float uFade;
+      uniform float uTime; uniform float uMark; uniform float uBase; uniform float uHead; uniform float uTail; uniform float uFade;
       varying vec3 vCol; varying float vT;
       void main() {
         float ph = fract((vT - uTime) / uMark);
-        gl_FragColor = vec4(vCol, min(1.0, uBase + uHead * pow(ph, 6.0)) * uFade);
+        float k = clamp((ph - 1.0 + uTail) / uTail, 0.0, 1.0);
+        gl_FragColor = vec4(vCol, mix(uBase, 1.0, uHead * k * k) * uFade);
         #include <colorspace_fragment>
       }`;
-    function penUniforms(mat) {
-        mat.uniforms.uBase.value = STILL ? Math.min(1, state.pen + 0.5) : state.pen;
-        mat.uniforms.uHead.value = STILL ? 0 : SL_HEAD;
+    function lineUniforms(mat) {
+        mat.uniforms.uBase.value = state.lineOpacity;
+        mat.uniforms.uHead.value = STILL ? 0 : 1;
         needsRender = true;
     }
     function dropLines(k) {
@@ -1780,7 +1859,7 @@ export function mountPane(el, opts = {}) {
             objs.linesOld.userData = { from };
             objs.lines = null;
         }
-        const lines = computeLines();
+        const { lines, mark } = computeLines();
         let nseg = 0;
         for (const L of lines) nseg += L.length / 6 - 1;
         const pos = new Float32Array(nseg * 6), col = new Float32Array(nseg * 6), at = new Float32Array(nseg * 2);
@@ -1805,9 +1884,9 @@ export function mountPane(el, opts = {}) {
         const mat = new THREE.ShaderMaterial({
             vertexShader: LINE_VERT, fragmentShader: LINE_FRAG, transparent: true, depthWrite: false,
             blending: state.light ? THREE.NormalBlending : THREE.AdditiveBlending,
-            uniforms: { uTime: { value: 0 }, uMark: { value: SL_MARK }, uBase: { value: 0 }, uHead: { value: 0 }, uFade: { value: objs.linesOld ? 0 : 1 } },
+            uniforms: { uTime: { value: 0 }, uMark: { value: mark }, uBase: { value: 0 }, uHead: { value: 0 }, uTail: { value: SL_TAIL }, uFade: { value: objs.linesOld ? 0 : 1 } },
         });
-        penUniforms(mat);
+        lineUniforms(mat);
         objs.lines = new THREE.LineSegments(g, mat);
         objs.lines.renderOrder = 5; // after the translucent cells
         world.add(objs.lines);

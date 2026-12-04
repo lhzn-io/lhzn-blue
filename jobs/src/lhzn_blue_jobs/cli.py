@@ -19,7 +19,7 @@ from . import build, merlin, outages, rivers, shore, tides, turbidity, usgs_tida
 
 def _main() -> None:
     parser = argparse.ArgumentParser(prog="lhzn-blue-jobs")
-    parser.add_argument("command", choices=["history", "live", "latest", "fields", "shelf", "shelf-wind", "waves-days", "shelf-days", "shelf-prov", "shelf-obs", "shelf-pane", "snapshot", "forecast", "forecast-backfill", "gfs-backfill", "hrdps-backfill", "hrrr-history-seed", "hrrr-wind-backfill", "panels", "region-live", "region-daily", "region-wind", "import-verification", "import-archive", "import-waves", "import-weather", "hfradar"])
+    parser.add_argument("command", choices=["history", "live", "latest", "fields", "shelf", "shelf-wind", "waves-days", "shelf-days", "shelf-prov", "shelf-obs", "shelf-pane", "shelf-week", "snapshot", "forecast", "forecast-backfill", "gfs-backfill", "hrdps-backfill", "hrrr-history-seed", "hrrr-wind-backfill", "panels", "region-live", "region-daily", "region-wind", "import-verification", "import-archive", "import-waves", "import-weather", "hfradar"])
     parser.add_argument(
         "--out",
         default=os.environ.get("LHZN_BLUE_OUT", "out"),
@@ -28,7 +28,7 @@ def _main() -> None:
     parser.add_argument("--with-depths", action="store_true", help="shelf-days: also at the shelf's fixed depths (at most 7 days)")
     parser.add_argument(
         "--span",
-        help="shelf-days, shelf-prov, shelf-obs: past UTC days FIRST:LAST (YYYY-MM-DD:YYYY-MM-DD, inclusive) for the shelf's day archive",
+        help="shelf-days, shelf-prov, shelf-obs, shelf-week: past UTC days FIRST:LAST (YYYY-MM-DD:YYYY-MM-DD, inclusive) for the shelf's day archive",
     )
     parser.add_argument(
         "--archive-dir",
@@ -69,6 +69,7 @@ def _main() -> None:
     )
     parser.add_argument("--start", help="forecast-backfill, gfs-backfill, hrdps-backfill: first cycle, UTC (e.g. 2024-01-01T00); hfradar: first day, or 'all'")
     parser.add_argument("--end", help="forecast-backfill, gfs-backfill, hrdps-backfill: last cycle, UTC; hfradar: last day")
+    parser.add_argument("--box", help="shelf-week: the 3D box (shelf_pane.BOXES: veatch, pioneer)")
     parser.add_argument("--model", choices=["hrrr", "gfs", "hrdps"], default="hrrr", help="import-verification: the model to score (default hrrr)")
     parser.add_argument("--days", type=int, default=14, help="hrrr-wind-backfill: days back to fill (default 14)")
     parser.add_argument("--since", help="waves-days: fold in the archived runs from this day on (YYYY-MM-DD; default 9 days back)")
@@ -163,6 +164,21 @@ def _main() -> None:
         summary = shelf_pane.publish(ts, build.now_utc())
         print(summary)
         _failed.extend(f"shelf pane {b} {k}: {s['error']}" for b, m in summary.items() for k, s in m.items() if "error" in s)
+    elif args.command == "shelf-week":
+        from datetime import date
+
+        from . import shelf_pane, tiles  # an archived week in a 3D box, with the moorings' profiles (one-off)
+
+        ts = tiles.store_for(store.root)
+        if ts is None:
+            parser.error("shelf-week needs a tile store (LHZN_BLUE_TILES or a local --out)")
+        box = next((b for b in shelf_pane.BOXES if b.key == args.box), None)
+        if box is None or not args.span or ":" not in args.span:
+            parser.error(f"shelf-week needs --box ({', '.join(b.key for b in shelf_pane.BOXES)}) and --span FIRST:LAST")
+        first, last = args.span.split(":", 1)
+        summary = shelf_pane.publish_week(ts, box, first, (date.fromisoformat(last) - date.fromisoformat(first)).days + 1)
+        print(summary)
+        _failed.extend(f"shelf week {box.key} {k}: {s['error']}" for k, s in summary.items() if "error" in s)
     elif args.command == "shelf-obs":
         from . import shelf_obs  # measured currents (OOI Pioneer) beside the archived days' models
         if not args.span:

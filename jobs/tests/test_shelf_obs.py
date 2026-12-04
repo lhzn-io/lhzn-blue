@@ -118,6 +118,19 @@ def test_backfill_writes_obs_and_its_index_entry_and_skips_unarchived_days(tmp_p
     assert ts.get(f"{shelf.BASE}/days/2022-08-13/obs.json") is None  # not archived
 
 
+def test_hourly_profiles_snap_bins_and_average_each_hour():
+    df = _profiles(hours=3, depths=range(14, 61, 4))
+    df.loc[df["time"].dt.minute == 30, "u"] = 0.4  # the hour's two profiles: 0.2 and 0.4
+    df.loc[df["time"] >= DAY + pd.Timedelta(minutes=50), "depth"] += 0.7  # blow-down: later bins sit 0.7 m deeper
+    uv, depths, dz = shelf_obs.hourly_profiles(df, DAY, 5)
+    assert dz == 4 and depths.tolist() == list(range(14, 61, 4))  # snapped back onto the 4 m bins
+    assert uv.shape == (5, 12, 2)
+    assert np.allclose(uv[1, :, 0], 0.3) and np.allclose(uv[1, :, 1], -0.1)
+    assert np.allclose(uv[0, :, 0], 0.2)  # hour 0 holds only 00:00 (00:30 belongs to 01:00)
+    assert np.allclose(uv[3, :, 0], 0.4)  # 02:30, the last profile, alone in hour 3
+    assert np.isnan(uv[4]).all()  # past the profiles
+
+
 def test_backfill_refuses_a_span_too_long(tmp_path):
     with pytest.raises(ValueError):
         shelf_obs.backfill(Store(str(tmp_path)), "2022-01-01", "2022-12-31", tiles.TileStore(str(tmp_path)), server=object())

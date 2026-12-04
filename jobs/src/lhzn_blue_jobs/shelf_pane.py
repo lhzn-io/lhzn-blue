@@ -16,6 +16,12 @@ Per model, under ``shelf/v1/3d/<box>/<model>/`` in the tile store (tiles.py; nev
   ``ww``; DOPPIO: ROMS's ``w`` averaged from its interfaces to the layer centers (forcingkit's read_volume).
 - ``mesh.json``: counts, times, files, the frame and the layers drawn.
 
+An archived week (``publish_week``, the one-off ``shelf-week`` command) writes the same files under
+``shelf/v1/3d/<box>/weeks/<first day>/<model>/``, from the models' archives (NECOFS: SMAST's hindcast files; DOPPIO:
+the reanalysis), and ``moorings.json`` beside them: the OOI Pioneer moorings' measured profiles, hourly, each on its
+own bins (``moorings_doc``). w.bin is the largest file of a NECOFS week (9.3 MB of 15 MB gzipped, Aug 11 to 18, 2022),
+so the page loads it only when the reader turns streamlines on.
+
 NECOFS (FVCOM GOM7): the elements whose centers lie in the box, on their own nodes and depths. DOPPIO (ROMS, 7 km):
 each water cell centered in the box as two triangles on four corners of its own, all at the cell's one depth, so its
 seabed is drawn as the model has it, one flat depth per cell (a step at every cell edge), not a slope between cell
@@ -41,7 +47,7 @@ import math
 import struct
 import time
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 
 import numpy as np
 import pandas as pd
@@ -97,12 +103,14 @@ def band_levels(siglev: np.ndarray, layers: list[int]) -> np.ndarray:
 
 # ---- NECOFS in the box ----
 
-def necofs_box(box: Box, start: pd.Timestamp, hours: int, deadline: float, reader=None) -> dict:
-    """NECOFS's elements centered in the box at the drawn layers, 2-hourly over the window."""
+def necofs_box(box: Box, start: pd.Timestamp, hours: int, deadline: float, reader=None, src: str = "forecast") -> dict:
+    """NECOFS's elements centered in the box at the drawn layers, 2-hourly over the window. src: window.bin's label
+    for every step ("forecast", or "hindcast" for an archived week)."""
     from forcingkit.fetchers import necofs as fk
 
     read = reader or fk.read_volume
-    first = read(list(box.bbox), start, 1, None, variables=["zeta"], layers=[0])
+    # The first hour's file: the rolling forecast's (None) within its reach, else SMAST's archive file for the hour.
+    first = read(list(box.bbox), start, 1, shelf._necofs_pieces(start, 1)[0][2], variables=["zeta"], layers=[0])
     n_layers = int(first["siglev"].shape[0]) - 1  # siglev keeps every interface whatever the layers read
     layers = drawn_layers(n_layers)
     steps: dict = {}
@@ -117,7 +125,7 @@ def necofs_box(box: Box, start: pd.Timestamp, hours: int, deadline: float, reade
             if steps and "none of" in str(exc):
                 break
             raise
-        _take(steps, ds, start, lambda a: a)
+        _take(steps, ds, start, lambda a: a, src=src)
         geo = ds
     if not steps:
         raise ValueError("no NECOFS hours in the box")
@@ -132,7 +140,7 @@ def necofs_box(box: Box, start: pd.Timestamp, hours: int, deadline: float, reade
     }
 
 
-def _take(steps: dict, ds, start: pd.Timestamp, per_node, per_elem=None) -> None:
+def _take(steps: dict, ds, start: pd.Timestamp, per_node, per_elem=None, src: str = "forecast") -> None:
     """The read's 2-hourly steps (on the run's step grid) into `steps`: {time: {u, v, zeta}, and w when read}."""
     times = pd.DatetimeIndex(ds["time"].values)
     for i, t in enumerate(times):
@@ -144,7 +152,7 @@ def _take(steps: dict, ds, start: pd.Timestamp, per_node, per_elem=None) -> None
             "u": lis_pane.quantise_uv(per_elem(u) if per_elem else u),
             "v": lis_pane.quantise_uv(per_elem(v) if per_elem else v),
             "zeta": lis_pane.quantise_zeta(per_node(ds["zeta"].values[i])),
-            "from": "forecast",
+            "from": src,
         }
         if "ww" in ds:
             w = ds["ww"].values[i]
@@ -196,8 +204,8 @@ def doppio_cells(lon: np.ndarray, lat: np.ndarray, cells: np.ndarray) -> tuple[n
     return nodes, tri
 
 
-def doppio_box(box: Box, start: pd.Timestamp, hours: int, deadline: float, reader=None) -> dict:
-    """DOPPIO's water cells centered in the box at the drawn layers, 2-hourly over the window."""
+def doppio_box(box: Box, start: pd.Timestamp, hours: int, deadline: float, reader=None, src: str = "forecast") -> dict:
+    """DOPPIO's water cells centered in the box at the drawn layers, 2-hourly over the window (src as necofs_box)."""
     from forcingkit.fetchers import doppio as fk
 
     read = reader or fk.read_volume
@@ -223,7 +231,7 @@ def doppio_box(box: Box, start: pd.Timestamp, hours: int, deadline: float, reade
             if steps and "none of" in str(exc):
                 break
             raise
-        _take(steps, ds, start, per_node, per_elem)
+        _take(steps, ds, start, per_node, per_elem, src=src)
         last = ds
     if not steps:
         raise ValueError("no DOPPIO hours in the box")
@@ -247,8 +255,8 @@ def doppio_box(box: Box, start: pd.Timestamp, hours: int, deadline: float, reade
 SOURCES = {"necofs": shelf.NECOFS_SOURCE, "doppio": shelf.DOPPIO_SOURCE}
 
 
-def model_files(box: Box, key: str, got: dict, end: datetime) -> dict[str, bytes]:
-    """The pane's files for one model in a box."""
+def model_files(box: Box, key: str, got: dict, end: datetime, note: str = "the latest forecast") -> dict[str, bytes]:
+    """The pane's files for one model in a box. note: where the steps come from, for mesh.json's source."""
     nodes, tri, steps = got["nodes"], got["tri"], got["steps"]
     if nodes.shape[0] > 65535:
         raise ValueError(f"{nodes.shape[0]} nodes: tri.u16 holds 65,535")
@@ -259,7 +267,7 @@ def model_files(box: Box, key: str, got: dict, end: datetime) -> dict[str, bytes
     mesh = {
         "schema": SCHEMA,
         "place": {"key": box.key, "name": box.name, "model": key},
-        "source": f"{SOURCES[key]}: the latest forecast, 2-hourly",
+        "source": f"{SOURCES[key]}: {note}, 2-hourly",
         "generated_at": iso(end),
         "elements": int(tri.shape[0]), "nodes": int(nodes.shape[0]), "layers": L,
         "sigma_uniform": False,
@@ -313,6 +321,115 @@ def publish_box(ts: tiles.TileStore, box: Box, end: datetime, deadline: float, r
 def publish(ts: tiles.TileStore, end: datetime, readers: dict | None = None) -> dict:
     deadline = time.monotonic() + PANE_BUDGET_S
     return {box.key: publish_box(ts, box, end, deadline, readers) for box in BOXES}
+
+
+# ---- an archived week in a box, with the moorings ----
+
+WEEK_MAX_DAYS = 7
+WEEK_BUDGET_S = 45 * 60  # both models' reads (NECOFS's hindcast week in the Pioneer box: about 10 minutes)
+WEEK_S = 86400  # an archived week's files do not change once written
+MOOR_STEP = 0.02  # m/s per int8 step of a mooring's u and v (window.bin's step)
+MOOR_NONE = -128
+ARCHIVE_NOTES = {"necofs": "SMAST's hindcast", "doppio": "the reanalysis"}
+
+
+def week_prefix(box: Box, first: pd.Timestamp) -> str:
+    return f"{box.prefix}weeks/{pd.Timestamp(first):%Y-%m-%d}/"
+
+
+def _short(name: str) -> str:
+    """'Pioneer central inshore profiler mooring' to 'Central inshore profiler'."""
+    s = name.removeprefix("Pioneer ").removesuffix(" mooring")
+    return s[:1].upper() + s[1:]
+
+
+def moorings_doc(box: Box, start: pd.Timestamp, hours: int, server=None) -> dict:
+    """moorings.json: the moorings in the box (stations/shelf-obs.json) with data over the hours from `start` (naive
+    UTC). Each profiler's rows are screened as for the day archive (shelf_obs.screen) and averaged to the hour on its
+    own bins (shelf_obs.hourly_profiles); u and v are int8 in steps of MOOR_STEP, MOOR_NONE where the hour has none,
+    per record, per bin (depths), u then v. Positions also in the box's frame (e, n: east and north meters)."""
+    from . import shelf_obs
+
+    w, s, e, n = box.bbox
+    t0 = pd.Timestamp(start).tz_localize("UTC")
+    t1 = t0 + pd.Timedelta(hours=hours)
+    server = server or shelf_obs._server()
+    out, skipped = [], {}
+    for m in shelf_obs.moorings():
+        if not (w <= m["lon"] <= e and s <= m["lat"] <= n):
+            continue
+        id_ = m["id"].split("-")[0].upper()
+        if pd.Timestamp(m["last"], tz="UTC") < t0 or pd.Timestamp(m["first"], tz="UTC") >= t1:
+            skipped[id_] = "no record in the span"
+            continue
+        try:
+            raw = shelf_obs.fetch(server, m["id"], t0 - pd.Timedelta(minutes=30), t1 + pd.Timedelta(minutes=30))
+            kept, counts = shelf_obs.screen(raw)
+        except Exception as exc:
+            log.warning("shelf week moorings %s: %s", id_, exc)
+            skipped[id_] = f"{exc.__class__.__name__}: {str(exc)[:120]}"
+            continue
+        uv, depths, dz = shelf_obs.hourly_profiles(kept, t0, hours)
+        held = np.isfinite(uv).all(axis=2).any(axis=0)  # bins with a value in any hour
+        if not held.any():
+            skipped[id_] = "no good bins in the span"
+            continue
+        uv, depths = uv[:, held], depths[held]
+        q = np.where(np.isfinite(uv), np.clip(np.round(uv / MOOR_STEP), -127, 127), MOOR_NONE).astype(np.int8)
+        x, y = east_north(m["lon"], m["lat"], box.origin)
+        out.append({
+            "id": id_, "name": m["name"], "label": _short(m["name"]), "lon": m["lon"], "lat": m["lat"],
+            "e": round(float(x)), "n": round(float(y)), "bin_m": round(dz, 2), "top_m": counts.get("top_m"),
+            "depths": [round(float(d), 2) for d in depths],
+            "hours": int(np.isfinite(uv).all(axis=2).any(axis=1).sum()),
+            "uv": q.ravel().tolist(),
+        })
+    return {
+        "schema": SCHEMA, "source": shelf_obs.SOURCE, "url": shelf_obs.ERDDAP_URL,
+        "t0": lis_pane._epoch(pd.Timestamp(start)), "step": 3600, "records": hours, "uv_step_m_s": MOOR_STEP, "none": MOOR_NONE,
+        "order": "uv: per record, per bin (depths, m below the surface), u then v (east, north)",
+        "screens": f"bins within the surface reflection's reach (top_m), faster than {shelf_obs.MAX_SPEED} m/s or with an "
+                   f"error velocity over {shelf_obs.EVL_MAX} m/s are left out; hourly means, centered (+-30 min)",
+        "frame": f"east and north meters from {box.origin[1]:.4f} N, {abs(box.origin[0]):.4f} W (equirectangular)",
+        "moorings": out, "skipped": skipped,
+    }
+
+
+def publish_week(ts: tiles.TileStore, box: Box, first: str, days: int = WEEK_MAX_DAYS, readers: dict | None = None,
+                 server=None) -> dict:
+    """An archived week in a box (the one-off shelf-week command): both models' pane files, 2-hourly from 00 UTC on
+    `first` to 00 UTC `days` days later, and the moorings' profiles, under week_prefix. A model or the moorings that
+    fail leave the others. Returns a summary per part."""
+    if not 1 <= days <= WEEK_MAX_DAYS:
+        raise ValueError(f"shelf week: {days} days is not 1 to {WEEK_MAX_DAYS}")
+    start = pd.Timestamp(first).normalize()
+    hours = days * 24 + 1
+    prefix = week_prefix(box, start)
+    readers = readers or {}
+    deadline = time.monotonic() + WEEK_BUDGET_S
+    out: dict = {}
+    for key, fn in (("necofs", necofs_box), ("doppio", doppio_box)):
+        t = time.monotonic()
+        try:
+            got = fn(box, start, hours, deadline, readers.get(key), src="hindcast")
+            files = model_files(box, key, got, datetime.now(timezone.utc), ARCHIVE_NOTES[key])
+            for name, blob in files.items():
+                ts.put(f"{prefix}{key}/{name}", blob, WEEK_S, "application/json" if name.endswith(".json") else "application/octet-stream")
+            out[key] = {"elements": int(got["tri"].shape[0]), "steps": len(got["steps"]), "read_s": round(time.monotonic() - t),
+                        "bytes": {name: len(blob) for name, blob in files.items()}}
+            log.info("shelf week %s %s: %s", box.key, key, out[key])
+        except Exception as exc:
+            log.warning("shelf week %s %s: not written (%s)", box.key, key, exc)
+            out[key] = {"error": f"{exc.__class__.__name__}: {str(exc)[:200]}"}
+    try:
+        doc = moorings_doc(box, start, hours, server)
+        blob = json.dumps(doc, separators=(",", ":")).encode()
+        ts.put(f"{prefix}moorings.json", blob, WEEK_S, "application/json")
+        out["moorings"] = {"written": [m["id"] for m in doc["moorings"]], "skipped": doc["skipped"], "bytes": len(blob)}
+    except Exception as exc:
+        log.warning("shelf week %s moorings: not written (%s)", box.key, exc)
+        out["moorings"] = {"error": f"{exc.__class__.__name__}: {str(exc)[:200]}"}
+    return out
 
 
 # ---- NECOFS's whole mesh, for the 2D page's sections ----

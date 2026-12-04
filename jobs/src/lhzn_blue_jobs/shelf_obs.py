@@ -97,6 +97,26 @@ def at_depths(df: pd.DataFrame, start: pd.Timestamp, hours: int = 24) -> dict[in
     return out
 
 
+def hourly_profiles(df: pd.DataFrame, start: pd.Timestamp, hours: int) -> tuple[np.ndarray, np.ndarray, float]:
+    """A profiler's screened rows as hourly means (centered, +-30 min) on its own bins, for the 3D view's archived
+    weeks: (hours, bins, 2) u, v in m/s (NaN where the hour holds nothing in the bin), the bins' depths (m) and the bin
+    size (m). A moored profiler's bins move with the mooring's tilt and blow-down, so each depth is snapped to the first
+    profile's bins (its first bin's depth plus whole bin sizes)."""
+    if df.empty:
+        return np.full((hours, 0, 2), np.nan), np.zeros(0), 0.0
+    first = np.sort(df.loc[df["time"] == df["time"].iloc[0], "depth"].to_numpy())
+    dz = float(np.median(np.diff(first))) if first.size > 1 else 1.0
+    snapped = np.round(first[0] + np.round((df["depth"].to_numpy() - first[0]) / dz) * dz, 2)
+    bins = np.unique(snapped)
+    j = (((df["time"] + pd.Timedelta(minutes=30)).dt.floor("h") - start) // pd.Timedelta(hours=1)).to_numpy()
+    g = pd.DataFrame({"j": j, "b": np.searchsorted(bins, snapped), "u": df["u"].to_numpy(), "v": df["v"].to_numpy()})
+    g = g[(g["j"] >= 0) & (g["j"] < hours)].groupby(["j", "b"])[["u", "v"]].mean()
+    out = np.full((hours, bins.size, 2), np.nan)
+    if len(g):
+        out[g.index.get_level_values(0).to_numpy(), g.index.get_level_values(1).to_numpy()] = g[["u", "v"]].to_numpy()
+    return out, bins, dz
+
+
 def _tile_xy(lon: float, lat: float, z: int) -> tuple[int, int]:
     n = 2**z
     return int((lon + 180) / 360 * n), int((1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * n)

@@ -6,6 +6,9 @@
  * latest forecast, each showing its latest record at or before the hour.
  *
  * Boxes (BOXES, as jobs shelf_pane.BOXES): Veatch Canyon by default; Pioneer with ?box=pioneer or the Box menu.
+ * A box with archived weeks (Pioneer: Aug 11 to 18, 2022) offers them in the Period menu (?week=2022-08-11): the
+ * models' archives (shelf_pane.publish_week) with the OOI Pioneer moorings' measured profiles (moorings.json) in both
+ * views; streamlines are off there until asked for, since w.bin is a NECOFS week's largest file.
  *
  * Under the views, a seabed section across the box (the survey and both models' beds, as the views draw them), its
  * line drawn in both views.
@@ -54,6 +57,14 @@ interface PaneOpts {
   onReady?: (range: { t0: number; t1: number }) => void;
   onChange?: () => void;
   onTrackEdit?: (points: [number, number][], final: boolean) => void;
+  moorings?: unknown;
+}
+
+interface WeekDef {
+  key: string; // the first day, UTC (shelf_pane.week_prefix)
+  label: string;
+  lede: string;
+  from: { necofs: string; doppio: string }; // where each model's records come from, for its About text
 }
 
 interface BoxDef {
@@ -66,6 +77,7 @@ interface BoxDef {
   // the slope on the right, as in the plot under the views; cx, cy 0 so both panes open on the box's center, whatever
   // their grids' extents; the distance scaled with the panes' shape (fitAspect).
   view: Record<string, number>;
+  weeks?: WeekDef[];
 }
 const BOXES: BoxDef[] = [
   {
@@ -83,9 +95,23 @@ const BOXES: BoxDef[] = [
     boxNote: "The box: about 100 by 100 km of the New England shelf break, 39.7 to 40.6 N, 71.4 to 70.2 W, around the OOI Pioneer Array's moorings (2013 to 2022).",
     origin: [-70.8, 40.15],
     view: { bearing: 250, horiz: 155000, height: 86000, ty: -9500, far: 700000, narrow: 1.9, fitAspect: 1, cx: 0, cy: 0 },
+    weeks: [
+      {
+        key: "2022-08-11",
+        label: "Aug 11 to 18, 2022, moorings",
+        lede: "The New England shelf break around the OOI Pioneer Array, about 100 by 100 km, August 11 to 18, 2022: NECOFS's hindcast and DOPPIO's reanalysis, each on its own grid and its own seabed, over NOAA's survey seabed, 2-hourly, with six of the array's moored current profilers, hourly, at their own depths.",
+        from: { necofs: "from SMAST's NECOFS hindcast for August 2022", doppio: "from the DOPPIO reanalysis" },
+      },
+    ],
   },
 ];
 const BOX = BOXES.find((b) => b.key === new URLSearchParams(location.search).get("box")) ?? BOXES[0];
+const WEEK_PARAM = "week";
+const WEEK = BOX.weeks?.find((w) => w.key === new URLSearchParams(location.search).get(WEEK_PARAM)) ?? null;
+/** The models' files: the box's latest forecast, or an archived week's. The survey seabed is the box's either way. */
+const DATA = WEEK ? `${TILES}3d/${BOX.key}/weeks/${WEEK.key}/` : `${TILES}3d/${BOX.key}/`;
+const MOORINGS_ABOUT =
+  "The OOI Coastal Pioneer Array's moored current profilers (ADCPs) with data that week, each at its own position: one gold arrow per bin, the hourly mean centered on the hour shown, on the measured scale (0 to 0.5 m/s). Inshore profilers' bins are 4 m apart, offshore ones' 8 m; where the bins would crowd at the exaggeration shown, every second or fourth is drawn. Bins within reach of the surface reflection (6% of the profiler's depth plus one bin: the top 8 to 12 m inshore, about 33 m offshore), faster than 2.5 m/s or with an error velocity over 0.15 m/s are left out. Model: the model's u and v at each drawn layer of the element holding the mooring, on the tracers' teal scale. Difference: each bin drawn less the model's band holding its depth, at the model's hour, on the rose scale. Arrows: 0.5 m/s is 10 km long. Four of the array's ten profilers hold no data that week (their records end between April and June 2022).";
 const SEABED =
   "Survey: NOAA NCEI's Coastal Relief Model (3 arc-second), resampled to 150 m, shaded by depth. Model: the model's own seabed, in gray on the survey's depth shading; NECOFS's is faceted between its nodes. DOPPIO's is drawn as the model sees it: ROMS gives each 7 km cell one depth at its center and, between centers, takes the means of the neighbors' depths, so its bed is continuous; each cell is four facets meeting at its center, with the surrounding cells' mean depth at each corner. Its layers and the cells drawn above follow the same corners. Both: the model's bed colored by its depth minus the survey's under each element, blue where the model is shallower and orange where it is deeper, full color at 200 m. Model depths are relative to each model's mean sea level, the survey's to its own datum (close to mean sea level offshore).";
 const LINES =
@@ -135,6 +161,20 @@ const MODELS = [
     },
   },
 ] as const;
+
+/** A model's place in the panes: in an archived week, its records' source, streamlines off, the moorings' notes. */
+function placeFor(m: (typeof MODELS)[number]): Record<string, unknown> {
+  if (!WEEK) return m.place;
+  return {
+    ...m.place,
+    aboutCells: m.place.aboutCells.replace("from the latest forecast", WEEK.from[m.key]),
+    credit: `${m.place.credit} Measured currents: OOI Coastal Pioneer Array (NSF).`,
+    lines: false,
+    arrowMPerMs: 20000,
+    arrowWidth: 60,
+    aboutMoorings: MOORINGS_ABOUT,
+  };
+}
 
 const fmtDay = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
 const fmtEastern = new Intl.DateTimeFormat("en-US", { weekday: "short", hour: "numeric", minute: "2-digit", timeZone: TZ });
@@ -188,7 +228,7 @@ function ready(i: number, r: { t0: number; t1: number }): void {
     $("play").addEventListener("click", () => setPlaying($("play").getAttribute("aria-pressed") !== "true"));
   } else track.redraw();
   $("controls").hidden = false;
-  const now = Math.min(t1, Math.max(t0, t0 + Math.floor((Date.now() / 1000 - t0) / STEP) * STEP));
+  const now = WEEK ? t0 : Math.min(t1, Math.max(t0, t0 + Math.floor((Date.now() / 1000 - t0) / STEP) * STEP));
   setTime(T !== null && T >= t0 && T <= t1 ? T : now);
 }
 
@@ -196,7 +236,7 @@ function ready(i: number, r: { t0: number; t1: number }): void {
 // on it) is applied to the other. Only that pane leads: the other reports its own camera a frame later, from the
 // view it was given, and passing that back would pull the leader to where it was a frame before (a drag that
 // stutters). Reset in the leader (no camera in its state) resets the other too.
-const SYNC_KEYS = ["cells", "bed", "edges", "meshOpacity", "exag", "lines", "lineColor", "lineDepth", "pen", "secLine"];
+const SYNC_KEYS = ["profiles", "cells", "bed", "edges", "meshOpacity", "exag", "lines", "lineColor", "lineDepth", "pen", "secLine"];
 let leader = 0;
 let lastSync = "";
 function synced(from: number): void {
@@ -424,8 +464,7 @@ const phone = () => matchMedia("(max-width: 699px)").matches;
 const isDefault = (pts: Ends) => !!defEnds && pts.every((p, i) => Math.hypot(p[0] - defEnds![i][0], p[1] - defEnds![i][1]) < 1);
 function loadBeds(): Promise<Beds | null> {
   if (!bedsP) {
-    const base = `${TILES}3d/${BOX.key}/`;
-    bedsP = Promise.all([loadBed(`${base}necofs/`), loadBed(`${base}doppio/`)])
+    bedsP = Promise.all([loadBed(`${DATA}necofs/`), loadBed(`${DATA}doppio/`)])
       .then(([nec, dop]) => {
         beds = { dem: demG!, nec, dop, dq: quadBed(dop) };
         if (curEnds && secMode !== "hidden") setLine(curEnds);
@@ -941,8 +980,30 @@ function wireBox(): void {
     const u = new URL(location.href);
     u.searchParams.delete(SEC_PARAM); // a line belongs to its box
     u.searchParams.delete(CAM_PARAM); // and so does a camera; the panel's choices carry over
+    u.searchParams.delete(WEEK_PARAM); // a period belongs to its box
     if (sel.value === BOXES[0].key) u.searchParams.delete("box");
     else u.searchParams.set("box", sel.value);
+    location.assign(u.toString());
+  });
+}
+
+/** The Period menu, for a box with archived weeks: the latest forecast, or a week with the moorings. */
+function wireWeek(): void {
+  const weeks = BOX.weeks ?? [];
+  $("week-pick").hidden = !weeks.length;
+  if (!weeks.length) return;
+  const sel = $("week") as HTMLSelectElement;
+  sel.innerHTML = `<option value="">Latest forecast</option>${weeks.map((w) => `<option value="${w.key}">${w.label}</option>`).join("")}`;
+  sel.value = WEEK?.key ?? "";
+  if (WEEK) {
+    $("lede").textContent = WEEK.lede;
+    $("week-credit").hidden = false;
+  }
+  sel.addEventListener("change", () => {
+    const u = new URL(location.href);
+    u.searchParams.delete(TIME_PARAM); // an hour belongs to its period; the camera and the panel's choices carry over
+    if (sel.value) u.searchParams.set(WEEK_PARAM, sel.value);
+    else u.searchParams.delete(WEEK_PARAM);
     location.assign(u.toString());
   });
 }
@@ -1022,6 +1083,7 @@ function writeViewUrl(): void {
 
 async function main(): Promise<void> {
   wireBox();
+  wireWeek();
   wireUnits();
   wireTheme(() => {
     panes.forEach((p) => p.setTheme(light()));
@@ -1035,14 +1097,17 @@ async function main(): Promise<void> {
   } catch {
     return failed("The 3D view could not load.");
   }
+  // An archived week's moorings, in both views (without them the models are drawn alone).
+  const moorings: unknown = WEEK ? await fetch(`${DATA}moorings.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null) : null;
   MODELS.forEach((m, i) => {
     wireLeader($(`pane-${m.key}`), i);
     const pane = mod.mountPane($(`pane-${m.key}`), {
-      dataBase: `${TILES}3d/${BOX.key}/${m.key}/`,
+      dataBase: `${DATA}${m.key}/`,
       demBase: `${TILES}3d/${BOX.key}/`,
       dem: true,
       title: false,
-      place: m.place,
+      place: placeFor(m),
+      ...(moorings ? { moorings } : {}),
       onReady: (r) => ready(i, r),
       onChange: () => { synced(i); insetSoon(); writeViewUrl(); },
       onTrackEdit: (pts, final) => trackEdited(i, pts, final),

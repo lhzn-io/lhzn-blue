@@ -18,6 +18,11 @@
 // `view` may name the opening view's center (cx, cy: east and north meters), look-at height (ty, scene units) and
 // fitAspect (see resetView), so two panes on different grids open on the same view; resetView() returns to it, and setTrack([[east, north], ...])
 // draws a line over the survey seabed and on the surface (a section's line; null removes it).
+// `moorings` (an archived week's moorings.json, the shelf job's shelf_pane.moorings_doc): measured profiles at several
+// moorings in the box, each at its own position and on its own bins, with the model's profile at the element holding
+// it and their difference (the panel's Moorings menu); `place.arrowMPerMs` and `place.arrowWidth` size the profile
+// arrows for a box larger than the Sound's. Streamlines' data (w.bin, siglay.f32) load when Streamlines is first on;
+// `place.lines: false` opens with them off.
 //
 // Frame: east and north metres from the Groton meter (41.39180 N, 72.09230 W); scene x = east,
 // scene -z = north, scene y = elevation in metres times the vertical exaggeration.
@@ -343,6 +348,8 @@ export function mountPane(el, opts = {}) {
     const demBase = opts.demBase || dataBase; // the survey seabed may sit beside several models' data
     // The buoy's record, from the page (the shape of buoy.json); without it the pane reads buoy.json.
     const buoyIn = opts.buoy && Array.isArray(opts.buoy.t) ? opts.buoy : null;
+    // An archived week's moorings (moorings.json's shape), from the page.
+    const moorIn = opts.moorings && Array.isArray(opts.moorings.moorings) && opts.moorings.moorings.length ? opts.moorings : null;
     const onReady = typeof opts.onReady === 'function' ? opts.onReady : null;
     const onChange = typeof opts.onChange === 'function' ? opts.onChange : null; // a control or the camera moved
     // The section line's ends moved by a drag in the view: onTrackEdit([[e, n], [e, n]], final), final on release.
@@ -351,7 +358,7 @@ export function mountPane(el, opts = {}) {
     const showControls = opts.controls !== false;
     // Optional layers, off unless asked for: the survey seabed (dem.*), particle tracks (tracks.*) and a measured
     // profile (buoy.json's shape, or `buoy`). The Sound's view publishes none of them yet.
-    const HAS = { dem: !!opts.dem, tracks: !!opts.tracks, meas: !!(opts.measured || buoyIn) };
+    const HAS = { dem: !!opts.dem, tracks: !!opts.tracks, meas: !!(opts.measured || buoyIn), moor: !!moorIn };
     // The place: its curtains, its default exaggeration and view, and whether its window holds every layer.
     const place = opts.place || {};
     const CURTAIN_SET = place.curtains || CURTAINS;
@@ -372,14 +379,17 @@ export function mountPane(el, opts = {}) {
     const BED_DIFF = HAS.dem && place.bedDiff ? Number(place.bedDiff) : 0;
     // quads: each cell is two triangles on four nodes of its own (DOPPIO); the mesh lines leave out the diagonal.
     const QUADS = !!place.quads;
+    // Profile arrows: horizontal meters per m/s, and a factor on their widths, for a box larger than the Sound's.
+    const ARROW_M = place.arrowMPerMs || ARROW_M_PER_MS, ARROW_W = place.arrowWidth || 1;
+    const PROFILES = HAS.meas || HAS.moor; // a measured profile to compare the model with
 
     const state = {
         t: null, light: false, exag: EXAG, disposed: false, ready: false,
-        cells: VOLUME ? 'volume' : 'surface', layer: 1, lines: true, lineColor: 'w', cellOpacity: 0.65, curtain: false, curtainAz: Object.keys(CURTAIN_SET)[0], edges: true,
+        cells: VOLUME ? 'volume' : 'surface', layer: 1, lines: place.lines !== false, lineColor: 'w', cellOpacity: 0.65, curtain: false, curtainAz: Object.keys(CURTAIN_SET)[0], edges: true,
         pen: SL_PEN, lineDepth: 'all', meshOpacity: MESH_OPACITY, secLine: true,
         bed: HAS.dem ? 'dem' : 'necofs', tracers: HAS.tracks, trailH: 3, buoy: MAST, buoyDeep: false,
-        showMeas: HAS.meas, showModel: true, showDiff: false, opacityTouched: false,
-        profiles: HAS.meas ? 'both' : 'model', curtainMode: 'off', // the panel's two combined choices (onControl maps them onto the flags above)
+        showMeas: PROFILES, showModel: true, showDiff: false, opacityTouched: false,
+        profiles: PROFILES ? 'both' : 'model', curtainMode: 'off', // the panel's two combined choices (onControl maps them onto the flags above)
     };
 
     // DOM
@@ -401,9 +411,9 @@ export function mountPane(el, opts = {}) {
         <button class="pqp-iconbtn pqp-toggle" aria-expanded="false" aria-label="Layers and view" title="Layers and view">
           <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 2 1.5 5.5 8 9l6.5-3.5L8 2Z M1.5 8.5 8 12l6.5-3.5 M1.5 11 8 14.5l6.5-3.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg></button>
         <div class="pqp-panel" hidden>
-          ${MAST ? `<div class="pqp-row"><span>Profile at meter</span><select data-k="profiles">
-            ${HAS.meas ? '<option value="both">Both</option><option value="meas">Measured</option>' : ''}
-            <option value="model">Model</option>${HAS.meas ? '<option value="diff">Difference</option>' : ''}<option value="none">None</option></select></div>` : ''}
+          ${MAST || HAS.moor ? `<div class="pqp-row"><span>${HAS.moor ? 'Moorings' : 'Profile at meter'}</span><select data-k="profiles">
+            ${PROFILES ? '<option value="both">Both</option><option value="meas">Measured</option>' : ''}
+            <option value="model">Model</option>${PROFILES ? '<option value="diff">Difference</option>' : ''}<option value="none">None</option></select></div>` : ''}
           <div class="pqp-row"><span>Model cells</span><select data-k="cells">
             ${VOLUME ? '<option value="volume">Volume</option>' : ''}<option value="surface">Surface</option>${ALL_LAYERS ? '<option value="all">All layers</option>' : ''}<option value="none">None</option></select></div>
           ${HAS_CURTAINS ? `<div class="pqp-row"><span>Curtain</span><select data-k="curtainMode">
@@ -412,7 +422,7 @@ export function mountPane(el, opts = {}) {
             ${HAS.dem ? '<option value="dem">Survey</option>' : ''}<option value="necofs">Model</option>
             ${HAS.dem ? '<option value="both">Both</option>' : ''}<option value="none">None</option></select></div>
           <div class="pqp-row pqp-checks"><label${HAS.tracks ? '' : ' hidden'}><input type="checkbox" data-k="tracers"${HAS.tracks ? ' checked' : ''}>Tracers</label>
-            <label data-sl hidden><input type="checkbox" data-k="lines" checked>Streamlines</label>
+            <label data-sl hidden><input type="checkbox" data-k="lines"${state.lines ? ' checked' : ''}>Streamlines</label>
             <label><input type="checkbox" data-k="edges" checked>Mesh</label>
             <label data-trk hidden><input type="checkbox" data-k="secLine" checked>Section line</label></div>
           <div class="pqp-row" data-sl hidden><span>Line color</span><select data-k="lineColor">
@@ -443,7 +453,7 @@ export function mountPane(el, opts = {}) {
           <div data-leg="lines" style="display:none"><span class="pqp-k"><b>Streamlines</b>, vertical velocity, mm/s</span>
             <div class="pqp-bar" data-bar="lines"></div>
             <div class="pqp-ticks" data-ticks="lines"><span data-ms="-">-1 down</span><span data-ms="-">-0.25</span><span data-ms="-">0</span><span data-ms="-">+0.25</span><span data-ms="-">+1 up</span></div></div>
-          <div data-leg="meas"${HAS.meas ? '' : ' hidden'}><span class="pqp-k"><b>Measured</b> speed, <span data-u>m/s</span></span>
+          <div data-leg="meas"${PROFILES ? '' : ' hidden'}><span class="pqp-k"><b>Measured</b> speed, <span data-u>m/s</span></span>
             <div class="pqp-bar" data-bar="measured"></div>
             <div class="pqp-ticks" data-ticks="measured"><span>0</span><span>0.1</span><span>0.2</span><span>0.3</span><span>0.4</span><span>0.5+</span></div></div>
           <div data-leg="curtain" style="display:none"><span class="pqp-k"><b>Curtain</b>: <span data-v="curtainTxt"></span></span>
@@ -454,8 +464,9 @@ export function mountPane(el, opts = {}) {
           <div data-diff style="display:none"><span class="pqp-k"><b>Model minus measured</b>, <span data-u>m/s</span></span>
             <div class="pqp-bar" data-bar="diff"></div>
             <div class="pqp-ticks" data-ticks="diff"><span>0</span><span>0.1</span><span>0.2</span><span>0.3+</span></div>
-            <span class="pqp-k">Nearest model layer, buoy record within 5 min of the model hour.</span>
-            <details class="pqp-more"><summary>Difference by cell</summary>
+            <span class="pqp-k">${HAS.moor ? "Each bin drawn less the model's band holding its depth, at the element holding the mooring; the mooring's hourly mean at the model's hour."
+                : 'Nearest model layer, buoy record within 5 min of the model hour.'}</span>
+            <details class="pqp-more"${HAS.moor ? ' hidden' : ''}><summary>Difference by cell</summary>
               <table class="pqp-table"><thead><tr><th>Cell</th><th>Layer</th><th>|diff| <span data-u>m/s</span></th><th>Angle deg</th></tr></thead><tbody></tbody></table>
               <p>Angle: model direction minus measured, positive clockwise. Directions true. Flagged buoy records are excluded.</p></details></div>
         </div>
@@ -475,6 +486,8 @@ export function mountPane(el, opts = {}) {
         <p>NECOFS u, v at the layer centres of the element that holds the Groton current meter (NOAA CO-OPS nl0101,
         Thames River), every third of its 45 layers (1, 4, ... 43), at the current hourly record; directions true.
         Coloured on the tracers' teal scale. The meter's own readings are not drawn yet.</p>` : ''}
+        ${HAS.moor && place.aboutMoorings ? `<h5>Moorings</h5>
+        <p>${place.aboutMoorings}</p>` : ''}
         ${HAS_CURTAINS ? `<h5>Curtains</h5>
         <p>A vertical slice of the model cells along a line, each element-layer one flat colour by the current toward
         the flood (u sin a + v cos a for the flood bearing a), on a fixed symmetric scale of plus or minus 1.25 m/s,
@@ -571,7 +584,7 @@ export function mountPane(el, opts = {}) {
             const v = Number(m[2]) * u.f;
             s.textContent = `${m[1]}${v === 0 ? '0' : Number(v.toPrecision(2))}${m[3]}`;
         });
-        $('[data-v="arrowscale"]').textContent = `${Number((0.5 * u.f).toPrecision(2))} ${u.label} = ${0.5 * ARROW_M_PER_MS} m on the ground`;
+        $('[data-v="arrowscale"]').textContent = `${Number((0.5 * u.f).toPrecision(2))} ${u.label} = ${(0.5 * ARROW_M).toLocaleString('en-US')} m on the ground`;
         const cu = CURTAIN_SET[state.curtainAz];
         if (cu) $('[data-v="curtainTxt"]').textContent = cu.section
             ? `${cu.name}, current along the section, ${u.label}; blue ${cu.neg} (${cu.negTo}), brown ${cu.pos} (${cu.posTo})`
@@ -585,6 +598,7 @@ export function mountPane(el, opts = {}) {
     let raf = 0, needsRender = true, ro = null;
     let mesh = null, nec = null, dem = null, trk = null, buoy = null, profile = null;
     let sl = null, sortTimer = 0; // streamlines' index (setupLines); the volume's pending re-sort
+    let linesSrc = null, linesLoading = false; // streamlines' files ([w, siglay] URLs), fetched when first drawn
     const STILL = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
     const objs = {};
     const disposables = [];
@@ -646,7 +660,9 @@ export function mountPane(el, opts = {}) {
         $('[data-v="landx2"]').textContent = landx;
         root.querySelectorAll('[data-leg="curtain"]').forEach((x) => { x.style.display = state.curtain ? '' : 'none'; });
         applyUnits(); // the curtain's line of text names its bearing
-        root.querySelectorAll('[data-leg="buoy"]').forEach((x) => { x.style.display = state.buoy && state.showModel ? '' : 'none'; });
+        root.querySelectorAll('[data-leg="buoy"]').forEach((x) => {
+            x.style.display = (state.buoy && state.showModel) || (HAS.moor && state.profiles !== 'none') ? '' : 'none';
+        });
         root.querySelectorAll('[data-leg="beddiff"]').forEach((x) => { x.style.display = BED_DIFF && state.bed === 'both' ? '' : 'none'; });
         root.querySelectorAll('[data-leg="lines"]').forEach((x) => { x.style.display = sl && state.lines && state.lineColor === 'w' ? '' : 'none'; });
         if (!state.ready) return;
@@ -687,6 +703,8 @@ export function mountPane(el, opts = {}) {
             ]);
             if (state.disposed) return;
             const f = meshJ.files;
+            linesSrc = f.w && f.siglay ? [joinUrl(dataBase, f.w), joinUrl(dataBase, f.siglay)] : null;
+            const linesNow = !!linesSrc && state.lines; // otherwise fetched when Streamlines is first turned on
             // A rolling window carries every hour in one file and the model's profile at the buoy within it; a fixed
             // window has a file per field and its own profile.json.
             const [nodesB, triB, fields, profJ, demB, trkB, sigB, wD, layB] = await Promise.all([
@@ -698,18 +716,20 @@ export function mountPane(el, opts = {}) {
                 HAS.dem ? getBin(joinUrl(demBase, 'dem.bin')) : none, HAS.tracks ? getBin(joinUrl(dataBase, 'tracks.f32')) : none,
                 f.siglev ? getBin(joinUrl(dataBase, f.siglev)) : Promise.resolve(null),
                 // Streamlines' data; without them the pane draws none (and says nothing).
-                f.w ? getWBin(joinUrl(dataBase, f.w)).catch(() => null) : none,
-                f.siglay ? getBin(joinUrl(dataBase, f.siglay)).catch(() => null) : none,
+                linesNow ? getWBin(linesSrc[0]).catch(() => null) : none,
+                linesNow ? getBin(linesSrc[1]).catch(() => null) : none,
             ]);
             const secF = f.section && meshJ.section ? await getWindow(joinUrl(dataBase, f.section)) : null;
             if (state.disposed) return;
             THREE = lib.THREE;
             setupData(meshJ, nodesB, triB, fields, sigB, demJ, demB, buoyJ, trkJ, trkB);
             setupLines(wD, layB);
-            if (sl) root.querySelectorAll('[data-sl]').forEach((x) => { x.hidden = false; });
+            if (linesNow && !sl) linesSrc = null; // asked for and missing: no Streamlines, as before
+            if (sl || linesSrc) root.querySelectorAll('[data-sl]').forEach((x) => { x.hidden = false; });
             if (secF) setupSection(meshJ, secF);
             profile = profJ || windowProfile(meshJ);
             setupScene(lib);
+            setupMoorings();
             state.ready = true;
             showMsg('');
             onControl('');
@@ -773,6 +793,8 @@ export function mountPane(el, opts = {}) {
             N, E, L, T, ex, ny, h, hCell, siglev, uniform: meshJ.sigma_uniform, levels: meshJ.siglev,
             tri: new Uint16Array(triB), zeta: fields.zeta, u: fields.u, v: fields.v,
             times: meshJ.times, stats: meshJ.stats,
+            // The model layer at each drawn band's top, and the model's layer count (the shelf boxes' mesh.json).
+            layerIndex: meshJ.layer_index || null, modelLayers: meshJ.model_layers || 0,
             // Layer-centre sigma for the profile (uniform here; otherwise the mid-level of node 0's column).
             siglay: meshJ.siglay || Array.from({ length: L }, (_, k) => 0.5 * (siglev(k, 0) + siglev(k + 1, 0))),
         };
@@ -1628,7 +1650,27 @@ export function mountPane(el, opts = {}) {
         if (a >= 1) { dropLines('linesOld'); f.born = null; }
         needsRender = true;
     }
+    function loadLines() {
+        // Streamlines' data on first use (w.bin is an archived NECOFS week's largest file): fetched once, then traced.
+        if (linesLoading || !linesSrc) return;
+        linesLoading = true;
+        showMsg('Loading streamlines');
+        Promise.all([getWBin(linesSrc[0]), getBin(linesSrc[1])]).then(([wD, layB]) => {
+            if (state.disposed) return;
+            setupLines(wD, layB);
+            if (!sl) throw new Error('the streamlines\' data do not match the mesh');
+            showMsg('');
+            onControl('');
+            updateLines();
+        }).catch((err) => {
+            console.warn('streamlines:', err);
+            linesSrc = null;
+            root.querySelectorAll('[data-sl]').forEach((x) => { x.hidden = true; });
+            showMsg('');
+        }).finally(() => { linesLoading = false; });
+    }
     function updateLines() {
+        if (state.ready && !sl && state.lines) loadLines();
         if (!state.ready || !sl || !state.lines || nec.rec < 0) { dropLines('lines'); dropLines('linesOld'); needsRender = true; return; }
         if (objs.lines) {
             const from = objs.lines.material.uniforms.uFade.value;
@@ -1981,13 +2023,13 @@ export function mountPane(el, opts = {}) {
     }
     function setArrow(a, speed, dirRad, tv) {
         // speed m/s, dirRad toward (clockwise from north), tv the vertical thickness in scene units.
-        const len = Math.max(1, speed * ARROW_M_PER_MS);
-        const headLen = Math.min(70, Math.max(len * 0.35, Math.min(len, 18)));
+        const len = Math.max(1, speed * ARROW_M);
+        const headLen = Math.min(70 * ARROW_W, Math.max(len * 0.35, Math.min(len, 18 * ARROW_W)));
         const shaftLen = Math.max(0.001, len - headLen);
         const { shaft, head } = a.userData;
-        shaft.scale.set(shaftLen, tv, 9);
+        shaft.scale.set(shaftLen, tv, 9 * ARROW_W);
         head.position.x = shaftLen;
-        head.scale.set(headLen, tv * 2.2, 26);
+        head.scale.set(headLen, tv * 2.2, 26 * ARROW_W);
         a.rotation.set(0, Math.PI / 2 - dirRad, 0); // shape +x is east; east = sin(dir), north = cos(dir)
     }
     function buildBuoy() {
@@ -2061,6 +2103,7 @@ export function mountPane(el, opts = {}) {
     let profStatus = '';
     function updateBuoy() {
         if (!state.ready) return;
+        updateMoorings();
         if (!MAST) {
             for (const k of ['mast', 'buoyLabel', 'modelLabel', 'diffLabel']) if (objs[k]) objs[k].visible = false;
             for (const a of [...objs.arrows, ...objs.darrows, ...objs.marrows]) a.visible = false;
@@ -2173,6 +2216,130 @@ export function mountPane(el, opts = {}) {
         needsRender = true;
     }
 
+    // ---- moorings (an archived week's measured profiles, `moorings`) ----
+    // Each mooring: a mast from above the surface to its deepest bin, its name, a gold arrow per bin (every stride-th,
+    // so the arrows stay MOOR_GAP scene units apart at the exaggeration shown), the model's arrows at the drawn layers
+    // of the element holding it, and model minus measured at each bin drawn. A mooring's record is its hourly mean
+    // (centered) at or before the hour shown; the difference pairs the model's record with the mooring's same hour.
+    const MOOR_GAP = 110;
+    let moor = null;
+    function elementAt(x, y) {
+        const out = [0, 0, 0];
+        for (let e = 0; e < mesh.E; e++) if (bary(e, x, y, out)) return e;
+        return -1;
+    }
+    function setupMoorings() {
+        if (!HAS.moor) return;
+        const d = moorIn, step = d.uv_step_m_s || 0.02, none = d.none ?? -128;
+        moor = { t0: d.t0, dt: d.step || 3600, R: d.records, list: [] };
+        objs.moorGroup = new THREE.Group(); // outside `world`, as the buoy's: positions carry the exaggeration
+        scene.add(objs.moorGroup);
+        for (const m of d.moorings) {
+            const B = m.depths.length;
+            const uv = new Float32Array(d.records * B * 2);
+            for (let i = 0; i < uv.length; i++) uv[i] = m.uv[i] === none ? NaN : m.uv[i] * step;
+            const el = elementAt(m.e, m.n);
+            const o = { e: m.e, n: m.n, depths: m.depths, binM: m.bin_m, B, uv, el, meas: [], diff: [], model: [],
+                nodes: el >= 0 ? [mesh.tri[3 * el], mesh.tri[3 * el + 1], mesh.tri[3 * el + 2]] : null,
+                labelText: String(m.label || m.id).replace(/ profiler$/, '') };
+            for (let b = 0; b < B; b++) {
+                const a = makeArrow(8); o.meas.push(a); objs.moorGroup.add(a);
+                const q = makeArrow(9); o.diff.push(q); objs.moorGroup.add(q);
+            }
+            if (el >= 0) for (let k = 0; k < mesh.L; k++) { const a = makeArrow(7); o.model.push(a); objs.moorGroup.add(a); }
+            const g = track(new THREE.BufferGeometry());
+            g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
+            o.mast = new THREE.Line(g, track(new THREE.LineBasicMaterial({ transparent: true, opacity: 0.8 })));
+            objs.moorGroup.add(o.mast);
+            o.label = textSprite(o.labelText, 12, false);
+            scene.add(o.label);
+            moor.list.push(o);
+        }
+    }
+    const moorRecord = (t) => (t == null || !moor || t < moor.t0 ? -1 : Math.min(moor.R - 1, Math.floor((t - moor.t0) / moor.dt)));
+    function updateMoorings() {
+        if (!moor) return;
+        const s = state.exag, rN = nec.rec, rM = moorRecord(state.t);
+        const rD = rN >= 0 ? moorRecord(mesh.times[rN]) : -1; // the mooring's hour at the model's record
+        const any = state.profiles !== 'none';
+        const showMeas = state.showMeas && rM >= 0, showModel = state.showModel && rN >= 0, showDiff = state.showDiff && rD >= 0;
+        const th = THEMES[state.light ? 'light' : 'dark'];
+        th.tlut = th.tlut || speedLut(th.tracer);
+        const li = mesh.layerIndex;
+        for (const o of moor.list) {
+            // The model's surface and depth at the element (its nodes' means); at rest without one.
+            let zeta = 0, h = 0;
+            if (o.nodes && rN >= 0) {
+                zeta = o.nodes.reduce((a, i) => a + mesh.zeta[rN * mesh.N + i] / 1000, 0) / 3;
+                h = o.nodes.reduce((a, i) => a + mesh.h[i], 0) / 3;
+            }
+            const D = h + zeta, last = o.depths[o.B - 1] + o.binM;
+            const top = zeta * s + 6 * MOOR_GAP;
+            const mp = o.mast.geometry.getAttribute('position');
+            mp.array.set([o.e, top, -o.n, o.e, (zeta - Math.max(last, h)) * s, -o.n]);
+            mp.needsUpdate = true;
+            o.mast.geometry.computeBoundingSphere();
+            o.mast.material.color.set(measuredColour(0.5, state.light));
+            o.mast.visible = o.label.visible = any;
+            o.label.position.set(o.e, top + MOOR_GAP, -o.n);
+            const stride = Math.max(1, Math.ceil(MOOR_GAP / (o.binM * s)));
+            const tv = Math.max(1, 0.45 * stride * o.binM * s);
+            // The drawn band (interfaces at the element's first node) holding a depth below the surface, or -1.
+            const band = (z) => {
+                for (let k = 0; k < mesh.L; k++) {
+                    if (z >= -mesh.siglev(k, o.nodes[0]) * D && z < -mesh.siglev(k + 1, o.nodes[0]) * D) return k;
+                }
+                return -1;
+            };
+            for (let b = 0; b < o.B; b++) {
+                const a = o.meas[b], q = o.diff[b];
+                a.visible = q.visible = false;
+                if (b % stride) continue;
+                const y = (zeta - o.depths[b]) * s;
+                const ub = showMeas ? o.uv[(rM * o.B + b) * 2] : NaN, vb = showMeas ? o.uv[(rM * o.B + b) * 2 + 1] : NaN;
+                if (Number.isFinite(ub)) {
+                    const spd = Math.hypot(ub, vb);
+                    a.position.set(o.e, y, -o.n);
+                    setArrow(a, spd, Math.atan2(ub, vb), tv);
+                    a.userData.mat.color.set(measuredColour(spd, state.light));
+                    a.userData.mat.opacity = ARROW_ALPHA;
+                    a.visible = true;
+                }
+                const ud = showDiff && o.nodes ? o.uv[(rD * o.B + b) * 2] : NaN, vd = showDiff && o.nodes ? o.uv[(rD * o.B + b) * 2 + 1] : NaN;
+                const k = Number.isFinite(ud) ? band(o.depths[b]) : -1;
+                if (k >= 0) {
+                    const ix = (rN * mesh.L + k) * mesh.E + o.el;
+                    const du = mesh.u[ix] / 1000 - ud, dv = mesh.v[ix] / 1000 - vd, mag = Math.hypot(du, dv);
+                    q.position.set(o.e, y, -o.n);
+                    setArrow(q, mag, Math.atan2(du, dv), tv);
+                    q.userData.mat.color.set(diffColour(mag, state.light));
+                    q.userData.mat.opacity = DIFF_ALPHA;
+                    q.visible = true;
+                }
+            }
+            // Model: the drawn layers' u, v at the element, each at its model layer's center (the band's top layer:
+            // the band's top plus half of one model layer, the band holding li[k + 1] - li[k] of them).
+            for (let k = 0; k < o.model.length; k++) {
+                const a = o.model[k];
+                a.visible = showModel;
+                if (!a.visible) continue;
+                const s0 = mesh.siglev(k, o.nodes[0]), s1 = mesh.siglev(k + 1, o.nodes[0]);
+                const nIn = li ? Math.max(1, (k + 1 < li.length ? li[k + 1] : mesh.modelLayers) - li[k]) : 1;
+                const sc = s0 + (s1 - s0) / (2 * nIn);
+                const ix = (rN * mesh.L + k) * mesh.E + o.el;
+                const u = mesh.u[ix] / 1000, v = mesh.v[ix] / 1000, spd = Math.hypot(u, v);
+                a.position.set(o.e, (sc * D + zeta) * s, -o.n);
+                setArrow(a, spd, Math.atan2(u, v), Math.max(1, Math.min(0.9 * MOOR_GAP, (0.45 * Math.abs(s1 - s0) * D * s) / nIn)));
+                const c = 3 * lutIndex(spd);
+                a.userData.mat.color.setRGB(th.tlut[c], th.tlut[c + 1], th.tlut[c + 2]);
+                a.userData.mat.opacity = showMeas ? MODEL_ALPHA : ARROW_ALPHA;
+            }
+        }
+        const box = $('[data-diff]');
+        if (box) box.style.display = state.showDiff ? '' : 'none';
+        needsRender = true;
+    }
+
     // ---- mesh opacity (the panel's Mesh opacity scales the theme's edge alpha; MESH_OPACITY is the theme's own) ----
     function edgeAlpha(th) { return Math.min(1, (th.edgeAlpha * state.meshOpacity) / MESH_OPACITY); }
     function edgeOpacity() {
@@ -2194,6 +2361,13 @@ export function mountPane(el, opts = {}) {
         objs.nbedEdges.material.color.setRGB(...th.edge);
         objs.nbedEdges.material.opacity = edgeAlpha(th);
         trackColours();
+        if (moor) for (const o of moor.list) {
+            const fresh = textSprite(o.labelText, 12, false);
+            fresh.position.copy(o.label.position);
+            fresh.visible = o.label.visible;
+            scene.remove(o.label); o.label.material.map.dispose(); o.label.material.dispose();
+            o.label = fresh; scene.add(fresh);
+        }
         for (const k of Object.keys(LABELS)) {
             const old = objs[k];
             const fresh = textSprite(...LABELS[k]);
@@ -2225,6 +2399,8 @@ export function mountPane(el, opts = {}) {
         const dayOf = (x) => fmtUtc(x).replace(/ \d\d:\d\d UTC$/, '');
         const bAt = rB >= 0 ? (dayOf(buoy.t[rB]) === dayOf(t) ? fmtUtc(buoy.t[rB]).replace(/^\w+ \d+ /, '') : fmtUtc(buoy.t[rB])) : '';
         if (HAS.meas) parts.push(`<b>Measured</b> ${rB >= 0 ? bAt + flagTxt : 'no record yet'}`);
+        const rM = moorRecord(t);
+        if (moor) parts.push(`<b>Moorings</b> ${rM >= 0 ? fmtUtc(moor.t0 + rM * moor.dt).replace(/^\w+ \d+ /, '') : 'no record yet'}`);
         updateBuoy();
         // Tracks: their own record step from the track t0, and only within their own hours (which may be fewer than
         // the model's window). Tracks that share no hour with the window say nothing.

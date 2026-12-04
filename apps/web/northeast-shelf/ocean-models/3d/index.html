@@ -48,6 +48,7 @@
         <span class="mg-time" id="tlabel" aria-live="polite"></span>
         <div class="s3-pick">
           <label class="s3-box">Box <select id="box"></select></label>
+          <label class="s3-box" id="week-pick" hidden>Period <select id="week"></select></label>
           <div class="unit-switch s3-units" role="group" aria-label="Units for currents and depths">
             <span aria-hidden="true">Units</span>
             <button class="tab" type="button" data-unit="kt" aria-pressed="true">kt</button>
@@ -93,6 +94,11 @@
           <b>Data:</b> currents from NECOFS (FVCOM GOM7; NECOFS/UMASSD, UMass Dartmouth SMAST) and DOPPIO (ROMS; Rutgers
           University for MARACOOS), the latest daily forecasts. Seabed: NOAA NCEI Coastal Relief Model. Citations:
           <a href="/references/#northeast-shelf">References</a>.
+        </p>
+        <p id="week-credit" hidden>
+          <b>Aug 11 to 18, 2022:</b> NECOFS's hindcast (UMass Dartmouth SMAST) and DOPPIO's reanalysis; measured currents
+          from the Ocean Observatories Initiative (OOI) Coastal Pioneer Array, funded by the U.S. National Science
+          Foundation, through the OOI ERDDAP server.
         </p>
         <p><b>Model output, not for navigation.</b> Use of this site is subject to the <a href="/terms/">Terms</a>.</p>
         <p>

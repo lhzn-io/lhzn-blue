@@ -114,6 +114,54 @@ def test_necofs_box_files(tmp_path, monkeypatch):
     assert mesh["stats"]["w_mm_s_max"] == 4.0
 
 
+def test_publish_week_writes_both_parts_under_the_week_and_keeps_going(tmp_path, monkeypatch):
+    from lhzn_blue_jobs import shelf_obs
+
+    monkeypatch.setattr(shelf, "_necofs_pieces", lambda s, h, now=None: [(t0, n, "archive") for t0, n in shelf._pieces(s, h)])
+    urls = []
+
+    def reader(bbox, start, hours, url=None, variables=None, layers=None):
+        urls.append(url)
+        return necofs_volume(pd.date_range(start, periods=hours, freq="h"), layers)
+
+    def no_doppio(*a, **k):
+        raise RuntimeError("THREDDS down")
+
+    monkeypatch.setattr(shelf_obs, "moorings", lambda: [
+        {"id": "cp02pmci-x", "name": "Pioneer central inshore profiler mooring", "lon": -70.95, "lat": 40.05,
+         "first": "2014-01-01", "last": "2022-11-19"},
+        {"id": "cp01cnsm-x", "name": "Pioneer central surface mooring", "lon": -70.95, "lat": 40.05,
+         "first": "2015-01-01", "last": "2022-06-16"},
+        {"id": "far-x", "name": "Elsewhere", "lon": -60.0, "lat": 40.05, "first": "2014-01-01", "last": "2022-11-19"}])
+    asked = []
+
+    def fetch(server, id_, start, end):
+        asked.append(id_)
+        rows = [(t, float(d), 0.2, -0.1, 0.01) for t in pd.date_range(start.ceil("h"), end, freq="30min", inclusive="left")
+                for d in range(14, 61, 4)]
+        return pd.DataFrame(rows, columns=["time", "depth", "u", "v", "evl"])
+
+    monkeypatch.setattr(shelf_obs, "fetch", fetch)
+    ts = tiles.TileStore(str(tmp_path))
+    out = sp.publish_week(ts, BOX, "2022-08-11", 2, {"necofs": reader, "doppio": no_doppio}, server=object())
+    assert out["necofs"]["steps"] == 25 and "error" in out["doppio"]  # 49 hours, 2-hourly; DOPPIO failed alone
+    assert urls[0] == "archive"  # the first read is the archive's file too, not the rolling forecast
+    week = "shelf/v1/3d/test/weeks/2022-08-11/"
+    mesh = json.loads((tmp_path / week / "necofs/mesh.json").read_text())
+    assert mesh["source"].endswith("SMAST's hindcast, 2-hourly") and mesh["files"]["w"] == "w.bin"
+    head, steps = lis_pane.decode((tmp_path / week / "necofs/window.bin").read_bytes())
+    assert set(head["sources"]) == {"hindcast"}
+    assert asked == ["cp02pmci-x"]  # outside the box: not asked; ended before the week: skipped
+    doc = json.loads((tmp_path / week / "moorings.json").read_text())
+    assert doc["records"] == 49 and doc["t0"] == int(pd.Timestamp("2022-08-11").timestamp()) and doc["step"] == 3600
+    m = doc["moorings"][0]
+    assert m["id"] == "CP02PMCI" and m["label"] == "Central inshore profiler" and (m["e"], m["n"]) == (0, 0)
+    assert doc["skipped"] == {"CP01CNSM": "no record in the span"}
+    uv = np.array(m["uv"], dtype=np.int8).reshape(49, len(m["depths"]), 2)
+    # deepest bin 58 m, 4 m bins: the screen drops bins above 0.06 * 62 + 4 = 7.7 m, so all of 14 to 58 m are kept
+    assert m["depths"][0] == 14 and m["bin_m"] == 4 and (uv[1] == [10, -5]).all()
+
+
 def test_quantise_w_steps_and_limits():
     q = sp.quantise_w(np.array([0.0, 1e-5, -2.5e-4, np.nan, 1.0]))
     assert q.tolist() == [0, 1, -25, 0, 32767]

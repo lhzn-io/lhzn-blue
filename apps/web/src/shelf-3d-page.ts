@@ -236,7 +236,7 @@ function ready(i: number, r: { t0: number; t1: number }): void {
 // on it) is applied to the other. Only that pane leads: the other reports its own camera a frame later, from the
 // view it was given, and passing that back would pull the leader to where it was a frame before (a drag that
 // stutters). Reset in the leader (no camera in its state) resets the other too.
-const SYNC_KEYS = ["profiles", "cells", "bed", "edges", "meshOpacity", "exag", "lines", "lineColor", "lineDepth", "pen", "secLine"];
+const SYNC_KEYS = ["profiles", "cellScale", "demLight", "cells", "bed", "edges", "meshOpacity", "exag", "lines", "lineColor", "lineDepth", "pen", "secLine"];
 let leader = 0;
 let lastSync = "";
 function synced(from: number): void {
@@ -1029,6 +1029,8 @@ const VIEW_LINK: [key: string, name: string, kind: LinkKind][] = [
   ["curtainMode", "curtain", "str"],
   ["profiles", "profiles", "str"],
   ["secLine", "secline", "bool"],
+  ["cellScale", "cellop", "num"],
+  ["demLight", "seabedlight", "num"],
 ];
 const CAM_PARAM = "cam";
 const TIME_PARAM = "t";

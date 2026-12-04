@@ -279,6 +279,15 @@ const CSS = `
 .pqp-panel input[type=range] { width: 100px; accent-color: var(--pqp-accent); border: none; }
 .pqp-panel input[type=checkbox] { accent-color: var(--pqp-accent); }
 .pqp-panel .pqp-btn { min-height: 26px; padding: 0 8px; }
+.pqp-sent { margin: 0; line-height: 2; }
+.pqp-sent label { cursor: pointer; white-space: nowrap; }
+.pqp-sent input[type=checkbox] { margin: 0 6px 0 0; vertical-align: -2px; }
+.pqp-panel .pqp-sent select { max-width: none; margin: 0 1px; }
+.pqp-adjust { border-top: 1px solid var(--pqp-rule); padding-top: 6px; }
+.pqp-adjust summary { cursor: pointer; font-size: 8.5px; font-weight: 700; letter-spacing: 0.22em; text-transform: uppercase;
+  color: var(--pqp-faint); }
+.pqp-adjust summary:hover { color: var(--pqp-ink-soft); }
+.pqp-adjust > .pqp-row { margin-top: 6px; }
 .pqp-acts { justify-content: flex-start; margin-top: 2px; padding-top: 8px; border-top: 1px solid var(--pqp-rule); }
 .pqp-note { font-size: 11px; color: var(--pqp-dim); }
 .pqp-legend { left: 10px; bottom: 26px; background: var(--pqp-panel); border: 1px solid var(--pqp-rule); border-radius: 4px;
@@ -386,7 +395,7 @@ export function mountPane(el, opts = {}) {
     const state = {
         t: null, light: false, exag: EXAG, disposed: false, ready: false,
         cells: VOLUME ? 'volume' : 'surface', layer: 1, lines: place.lines !== false, lineColor: 'w', cellOpacity: 0.65, curtain: false, curtainAz: Object.keys(CURTAIN_SET)[0], edges: true,
-        pen: SL_PEN, lineDepth: 'all', meshOpacity: MESH_OPACITY, secLine: true,
+        pen: SL_PEN, lineDepth: 'all', meshOpacity: MESH_OPACITY, secLine: true, cellScale: 1, demLight: 1,
         bed: HAS.dem ? 'dem' : 'necofs', tracers: HAS.tracks, trailH: 3, buoy: MAST, buoyDeep: false,
         showMeas: PROFILES, showModel: true, showDiff: false, opacityTouched: false,
         profiles: PROFILES ? 'both' : 'model', curtainMode: 'off', // the panel's two combined choices (onControl maps them onto the flags above)
@@ -422,19 +431,23 @@ export function mountPane(el, opts = {}) {
             ${HAS.dem ? '<option value="dem">Survey</option>' : ''}<option value="necofs">Model</option>
             ${HAS.dem ? '<option value="both">Both</option>' : ''}<option value="none">None</option></select></div>
           <div class="pqp-row pqp-checks"><label${HAS.tracks ? '' : ' hidden'}><input type="checkbox" data-k="tracers"${HAS.tracks ? ' checked' : ''}>Tracers</label>
-            <label data-sl hidden><input type="checkbox" data-k="lines"${state.lines ? ' checked' : ''}>Streamlines</label>
             <label><input type="checkbox" data-k="edges" checked>Mesh</label>
             <label data-trk hidden><input type="checkbox" data-k="secLine" checked>Section line</label></div>
-          <div class="pqp-row" data-sl hidden><span>Line color</span><select data-k="lineColor">
-            <option value="w">Up or down</option><option value="speed">Speed</option></select></div>
-          <div class="pqp-row" data-sl hidden><span>Lines at</span><select data-k="lineDepth">
-            <option value="all">All depths</option><option value="0">15% of depth</option><option value="1">50% of depth</option><option value="2">85% of depth</option></select></div>
-          <div class="pqp-row" data-sl hidden><span>Line pen</span>
-            <input type="range" data-k="pen" min="0.05" max="0.6" step="0.05" value="${SL_PEN}" aria-label="Streamline opacity"></div>
-          <div class="pqp-row"><span>Mesh opacity</span>
-            <input type="range" data-k="meshOpacity" min="0.05" max="1" step="0.05" value="${MESH_OPACITY}" aria-label="Mesh opacity"></div>
+          <p class="pqp-sent" data-sl hidden><label><input type="checkbox" data-k="lines"${state.lines ? ' checked' : ''}>Streamlines</label>,
+            colored by <select data-k="lineColor" aria-label="Streamline color"><option value="w">up or down</option><option value="speed">speed</option></select>
+            at <select data-k="lineDepth" aria-label="Streamline seed depth"><option value="all">all depths</option><option value="0">15% of depth</option><option value="1">50% of depth</option><option value="2">85% of depth</option></select></p>
           <div class="pqp-row"><span>Vertical <b data-v="exag">${EXAG}</b>x</span>
             <input type="range" data-k="exag" min="1" max="${EXAG_MAX}" step="1" value="${EXAG}" aria-label="Vertical exaggeration"></div>
+          <details class="pqp-adjust"><summary>Adjust</summary>
+            <div class="pqp-row" data-sl hidden><span>Line pen</span>
+              <input type="range" data-k="pen" min="0.05" max="0.6" step="0.05" value="${SL_PEN}" aria-label="Streamline opacity"></div>
+            <div class="pqp-row"><span>Mesh opacity</span>
+              <input type="range" data-k="meshOpacity" min="0.05" max="1" step="0.05" value="${MESH_OPACITY}" aria-label="Mesh opacity"></div>
+            <div class="pqp-row"><span>Cell opacity</span>
+              <input type="range" data-k="cellScale" min="0.2" max="1.5" step="0.05" value="1" aria-label="Model cell opacity, relative to the default"></div>
+            ${HAS.dem ? `<div class="pqp-row"><span>Survey light</span>
+              <input type="range" data-k="demLight" min="0.5" max="3" step="0.1" value="1" aria-label="Survey seabed lightness"></div>` : ''}
+          </details>
           <div class="pqp-row pqp-acts">${MAST ? '<button class="pqp-btn" data-act="focus">Focus meter</button>' : ''}
             <button class="pqp-btn" data-act="reset">Reset view</button></div>
         </div>
@@ -623,7 +636,7 @@ export function mountPane(el, opts = {}) {
         });
     });
     // The panel's choices and the camera, for a shared link (getState / setState).
-    const PANEL_KEYS = ['profiles', 'cells', 'curtainMode', 'bed', 'tracers', 'edges', 'exag', 'lines', 'lineColor', 'lineDepth', 'pen', 'meshOpacity', 'secLine'];
+    const PANEL_KEYS = ['profiles', 'cells', 'curtainMode', 'bed', 'tracers', 'edges', 'exag', 'lines', 'lineColor', 'lineDepth', 'pen', 'meshOpacity', 'secLine', 'cellScale', 'demLight'];
     let pendingCam = null; // a camera asked for before the scene exists
     let camMoved = false; // the camera is in a link only once moved from the default (orbit, Focus buoy, a link)
     function applyCam(c) {
@@ -675,7 +688,8 @@ export function mountPane(el, opts = {}) {
             updateBuoy();
             sortVolume();
         }
-        else if (k === 'cells' || k === 'layer' || k === 'cellOpacity' || k === 'edges') updateCells();
+        else if (k === 'cells' || k === 'layer' || k === 'cellOpacity' || k === 'cellScale' || k === 'edges') updateCells();
+        else if (k === 'demLight') { if (objs.dem) demColours(); }
         else if (k === 'curtain' || k === 'curtainAz') { if (k === 'curtainAz') buildCurtainCrossings(); updateCurtain(); }
         else if (k === 'bed') updateBeds();
         else if (k === 'tracers' || k === 'trailH') updateTracks();
@@ -1197,12 +1211,13 @@ export function mountPane(el, opts = {}) {
         const col = objs.dem.geometry.getAttribute('color');
         const z = dem.z, sc = dem.meta.scale;
         const mix = (a, b, f) => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+        const g = 1 / state.demLight; // Survey light: a gamma on the theme's shading (1 its own; above 1 lighter)
         for (let i = 0; i < z.length; i++) {
             const e = z[i] * sc;
             const c = e < 0 ? seaTone(th, -e) : mix(th.land[0], th.land[1], Math.min(1, e / 20));
-            col.array[3 * i] = srgbToLinear(c[0] / 255);
-            col.array[3 * i + 1] = srgbToLinear(c[1] / 255);
-            col.array[3 * i + 2] = srgbToLinear(c[2] / 255);
+            col.array[3 * i] = srgbToLinear(Math.pow(c[0] / 255, g));
+            col.array[3 * i + 1] = srgbToLinear(Math.pow(c[1] / 255, g));
+            col.array[3 * i + 2] = srgbToLinear(Math.pow(c[2] / 255, g));
         }
         col.needsUpdate = true;
     }
@@ -1364,7 +1379,7 @@ export function mountPane(el, opts = {}) {
         const g = new THREE.BufferGeometry();
         g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
         g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-        const op = all ? Math.min(0.5, state.cellOpacity * 0.12) : state.cellOpacity;
+        const op = Math.min(1, (all ? Math.min(0.5, state.cellOpacity * 0.12) : state.cellOpacity) * state.cellScale);
         const mat = new THREE.MeshBasicMaterial({
             vertexColors: true, side: THREE.DoubleSide, transparent: op < 1, opacity: op,
             depthWrite: !all && op >= 0.99, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
@@ -1410,7 +1425,7 @@ export function mountPane(el, opts = {}) {
             const s = speed[(r * L + k) * E + e] / 1000;
             const f = s > 0 ? Math.min(1, Math.max(0, (Math.log(s) - a0) / (a1 - a0))) : 0;
             ci[k * E + e] = 3 * lutIndex(s);
-            al[k * E + e] = VOL_ALPHA * Math.pow(f, VOL_GAMMA);
+            al[k * E + e] = Math.min(1, VOL_ALPHA * state.cellScale) * Math.pow(f, VOL_GAMMA);
             if (al[k * E + e] >= 0.01) P++;
         }
         if (!P) return;

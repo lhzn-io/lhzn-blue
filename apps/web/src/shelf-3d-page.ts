@@ -46,6 +46,8 @@ interface Pane {
   setTrack(points: [number, number][] | null): void;
   drawTrack(on: boolean): void;
   getView(): number[] | null;
+  depthMax(): number | null;
+  hasLines(): boolean;
   dispose(): void;
 }
 interface PaneOpts {
@@ -58,6 +60,7 @@ interface PaneOpts {
   onChange?: () => void;
   onTrackEdit?: (points: [number, number][], final: boolean) => void;
   moorings?: unknown;
+  levelNote?: HTMLElement;
 }
 
 interface WeekDef {
@@ -115,13 +118,15 @@ const MOORINGS_ABOUT =
 const SEABED =
   "Survey: NOAA NCEI's Coastal Relief Model (3 arc-second), resampled to 150 m, shaded by depth. Model: the model's own seabed, in gray on the survey's depth shading; NECOFS's is faceted between its nodes. DOPPIO's is drawn as the model sees it: ROMS gives each 7 km cell one depth at its center and, between centers, takes the means of the neighbors' depths, so its bed is continuous; each cell is four facets meeting at its center, with the surrounding cells' mean depth at each corner. Its layers and the cells drawn above follow the same corners. Both: the model's bed colored by its depth minus the survey's under each element, blue where the model is shallower and orange where it is deeper, full color at 200 m. Model depths are relative to each model's mean sea level, the survey's to its own datum (close to mean sea level offshore).";
 const LINES =
-  "Long lines traced in 3D through the model's own cells at the record shown, with its vertical velocity w (NECOFS: FVCOM's ww; DOPPIO: ROMS's w at the layer centers), seeded at 15, 50 and 85% of the depth and kept evenly spaced in plan view (Jobard and Lefer 1997, as the 2D page's streamlines): about a thirtieth of the box's width apart at one seed depth, a twentieth with all three. A line grows both ways from its seed until it comes within half that spacing of another line at its seed depth, leaves the box, meets horizontal flow below 0.5 cm/s, or reaches the box's diagonal in length. Each step is a third of the local cell's size (100 to 800 m) and at most an hour of travel. u, v and w are averaged to the cells' corners and interpolated linearly inside each triangle, so a line runs on across cell edges, and linearly in depth between the centers of the layers drawn. Colored by w, blue down and brown up, on a square-root scale to full color at 1 mm/s (or by speed). Streamlets move along the lines at the flow's own speed, 30 minutes of travel per second, evenly spaced in travel time (three line spacings apart at the lines' median speed); each is a head at full opacity with a tail a third of the gap long. Line opacity sets the lines' opacity between streamlets (0.5 by default); Lines at keeps one seed depth. On the dark ground the lines add light, so they brighten where they bunch. A new record's lines fade in over half a second. They are the flow at one instant, not where the water goes over the following hours, and w changes faster than u and v. Depth is exaggerated with the view, so a line's slope on screen is that many times its true slope.";
+  "Long lines traced in 3D through the model's own cells at the record shown, with its vertical velocity w (NECOFS: FVCOM's ww; DOPPIO: ROMS's w at the layer centers), seeded at 15, 50 and 85% of the depth and kept evenly spaced in plan view (Jobard and Lefer 1997, as the 2D page's streamlines): about a thirtieth of the box's width apart at one seed depth, a twentieth with all three. A line grows both ways from its seed until it comes within half that spacing of another line at its seed depth, leaves the box, meets horizontal flow below 0.5 cm/s, or reaches the box's diagonal in length. Each step is a third of the local cell's size (100 to 800 m) and at most an hour of travel. u, v and w are averaged to the cells' corners and interpolated linearly inside each triangle, so a line runs on across cell edges, and linearly in depth between the centers of the layers drawn. Colored by w, blue down and brown up, on a square-root scale to full color at 1 mm/s (or by speed). Streamlets move along the lines at the flow's own speed, 30 minutes of travel per second, evenly spaced in travel time (three line spacings apart at the lines' median speed); each is a head at full opacity with a tail a third of the gap long. Line opacity, under each view's Adjust, sets the lines' opacity between streamlets (0.3 by default); \"at\" keeps one seed depth. With Model cells on Levels or Depth, the lines are traced instead in the plane shown (the band's top face, or the depth plane, which ends at the model's bed) from u and v alone, from one set of seeds, and colored by w there. On the dark ground the lines add light, so they brighten where they bunch. A new record's lines fade in over half a second. They are the flow at one instant, not where the water goes over the following hours, and w changes faster than u and v. Depth is exaggerated with the view, so a line's slope on screen is that many times its true slope.";
 const COMMON = {
   volume: true,
   allLayers: false,
   aboutLines: LINES,
   mast: false,
   curtains: {},
+  panelLayers: false, // the layer choices are the page's (wireLayers); each view's panel keeps Vertical and Adjust
+  lineOpacity: 0.3,
   exag: 8,
   exagMax: 40,
   view: BOX.view,
@@ -228,6 +233,7 @@ function ready(i: number, r: { t0: number; t1: number }): void {
     $("play").addEventListener("click", () => setPlaying($("play").getAttribute("aria-pressed") !== "true"));
   } else track.redraw();
   $("controls").hidden = false;
+  layersReady();
   const now = WEEK ? t0 : Math.min(t1, Math.max(t0, t0 + Math.floor((Date.now() / 1000 - t0) / STEP) * STEP));
   setTime(T !== null && T >= t0 && T <= t1 ? T : now);
 }
@@ -252,12 +258,73 @@ function synced(from: number): void {
   }
   const pick: PaneState = {};
   for (const k of SYNC_KEYS) if (s[k] !== undefined) pick[k] = s[k];
+  showLayers();
   if (s.cam) pick.cam = s.cam;
   const key = JSON.stringify(pick);
   if (key === lastSync) return;
   lastSync = key;
   other.setState(pick);
   if (!s.cam) other.resetView();
+}
+// The layer choices, above the views: one set for both (each view's own panel keeps the vertical exaggeration, the
+// opacities and Reset). The bar shows the first view's state; a choice goes to both views, then to the link.
+const LAYER_BAR = () => $("layers");
+function showLayers(): void {
+  const s = panes[0]?.getState();
+  if (!s) return;
+  const bar = LAYER_BAR();
+  bar.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-k]").forEach((el) => {
+    const v = s[el.dataset.k ?? ""];
+    if (v === undefined) return;
+    if (el instanceof HTMLInputElement && el.type === "checkbox") el.checked = !!v;
+    else el.value = String(v);
+  });
+  bar.querySelectorAll<HTMLElement>("[data-cm]").forEach((x) => (x.hidden = x.dataset.cm !== s.cells));
+  bar.querySelector('[data-v="level"]')!.textContent = String(s.level);
+  bar.querySelector('[data-v="depth"]')!.textContent = String(s.depth);
+  // Under Levels or Depth the streamlines follow the plane shown, so their seed depth has no say.
+  const plane = s.cells === "level" || s.cells === "depth";
+  bar.querySelector<HTMLElement>("[data-sl-at]")!.hidden = plane;
+  const pl = bar.querySelector<HTMLElement>("[data-sl-plane]")!;
+  pl.hidden = !plane;
+  pl.textContent = s.cells === "depth" ? "on the depth plane shown" : "on the level shown";
+}
+function wireLayers(moorings: boolean): void {
+  const bar = LAYER_BAR();
+  bar.querySelector<HTMLElement>('[data-lay="profiles"]')!.hidden = !moorings;
+  const chose = (t: HTMLInputElement | HTMLSelectElement): void => {
+    const k = t.dataset.k;
+    if (!k) return;
+    const v = t instanceof HTMLInputElement && t.type === "checkbox" ? t.checked : t instanceof HTMLInputElement && t.type === "range" ? Number(t.value) : t.value;
+    for (const p of panes) p.setState({ [k]: v });
+    if (k === "secLine") {
+      secShow = !!v;
+      const cb = document.querySelector<HTMLInputElement>("[data-sec-show]");
+      if (cb) cb.checked = secShow;
+    }
+    showLayers();
+    insetSoon();
+    writeViewUrl();
+  };
+  bar.addEventListener("input", (e) => {
+    const t = e.target as HTMLInputElement;
+    if (t.type === "range") chose(t);
+  });
+  bar.addEventListener("change", (e) => {
+    const t = e.target as HTMLInputElement | HTMLSelectElement;
+    if (!(t instanceof HTMLInputElement && t.type === "range")) chose(t);
+  });
+  showLayers();
+}
+/** Once a view knows its data: the Depth slider's top (the deeper model's) and whether streamlines are offered. */
+function layersReady(): void {
+  const bar = LAYER_BAR();
+  const top = Math.max(0, ...panes.map((p) => p.depthMax() ?? 0));
+  const d = bar.querySelector<HTMLInputElement>('[data-k="depth"]')!;
+  if (top) d.max = String(top);
+  bar.querySelector<HTMLElement>('[data-lay="lines"]')!.hidden = !panes.some((p) => p.hasLines());
+  bar.hidden = false;
+  showLayers();
 }
 function wireLeader(el: HTMLElement, i: number): void {
   for (const ev of ["pointerdown", "wheel", "keydown", "touchstart"]) el.addEventListener(ev, () => (leader = i), { capture: true, passive: true });
@@ -910,6 +977,7 @@ function wireSection(): void {
     else if (t.matches("[data-sec-show]")) {
       secShow = t.checked;
       for (const p of panes) p.setState({ secLine: secShow });
+      showLayers();
       return;
     } else return;
     drawSection();
@@ -1112,6 +1180,7 @@ async function main(): Promise<void> {
       title: false,
       place: placeFor(m),
       ...(moorings ? { moorings } : {}),
+      levelNote: $(`lvl-${m.key}`),
       onReady: (r) => ready(i, r),
       onChange: () => { synced(i); insetSoon(); writeViewUrl(); },
       onTrackEdit: (pts, final) => trackEdited(i, pts, final),
@@ -1128,6 +1197,7 @@ async function main(): Promise<void> {
     for (const p of panes) p.setState(shared);
     secShow = shared.secLine === undefined ? secShow : !!shared.secLine;
   }
+  wireLayers(!!moorings);
   const t = readTimeUrl();
   if (t !== null) {
     T = t;

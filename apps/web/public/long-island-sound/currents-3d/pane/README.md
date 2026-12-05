@@ -65,6 +65,12 @@ besides the ones above (without them the pane is the Sound's):
 | `volume: true` | Model cells "Volume", the default: each element over each drawn band one translucent prism in its speed's color, more opaque the faster (clear below 0.05 m/s, 35% at 1 m/s), sides and faces left out between neighbors of one color, sorted back to front as the view moves |
 | `allLayers: false` | no "All layers" choice (the stacked sheets) |
 | `aboutLines` | the About paragraph for the streamlines |
+| `panelLayers: false` | the page draws the layer choices (cells, seabed, mesh, section line, streamlines) and sets them with `setState`; the view's panel keeps Vertical, the Adjust sliders (open) and Reset |
+| `lineOpacity` | the streamlines' default opacity between marks (default 0.5) |
+
+Two mountPane options and two methods go with `panelLayers: false`: `levelNote` (an element the Levels band's note
+is written into), `depthMax()` (the Depth slider's top, m, once the data are in) and `hasLines()` (whether the
+view can draw streamlines).
 
 `demBase` (a mountPane option) points `dem.json` and `dem.bin` at a folder other than `dataBase`, so two models share
 one survey seabed. The window's sigma levels may vary by node (`sigma_uniform: false` and a `siglev` file), as both
@@ -75,7 +81,9 @@ and element in steps of `w_step_um_s`) and `siglay` (`siglay.f32`: per layer and
 center), the panel offers Streamlines and Line color. Lines are traced in 3D at the record shown (`setupLines` in
 `pane.js`): u, v and w averaged to the cells' corners and interpolated linearly in each triangle, linearly in depth
 between the layer centers, midpoint steps of 300 s, 6 h each way from seeds 7 km apart at 15, 50 and 85% of the
-depth. Colored by w on a signed square-root scale to 1 mm/s, or by speed; marks move with the flow (still under
+depth. With Model cells on Levels or Depth, the lines are traced in the plane shown instead (the band's top face,
+or the depth plane, ending where the model's bed rises above it) from u and v alone, from one set of seeds, and
+re-traced 150 ms after the slider rests. Colored by w on a signed square-root scale to 1 mm/s, or by speed; marks move with the flow (still under
 prefers-reduced-motion). Without the files the pane draws none.
 
 ## Curtains

@@ -60,6 +60,8 @@ const SL_STEP_MIN = 100, SL_STEP_MAX = 800; // m: one midpoint step is a third o
 const SL_DT_MAX = 3600;                // s: the longest step in time, so slow water does not carry w far in one step
 const SL_STEPS = 4000;                 // steps per line, both ways together
 const SL_DEPTHS = [0.15, 0.5, 0.85];   // seeds at these fractions of the column's depth
+const SL_PLANE_MS = 150;              // Levels or Depth moved: the lines re-traced this long after the last move
+const SL_LIFT = 0.5;                  // lines in a plane drawn this many meters above it, clear of its faces
 const SL_FLOOR = 0.005;                // m/s: a line stops in slacker horizontal flow
 const SL_W_FULL = 0.001;               // m/s: the up and down colors' full strength, on a signed square-root scale
 const SL_ANIM = 1800;                  // model seconds per second of animation
@@ -401,11 +403,15 @@ export function mountPane(el, opts = {}) {
     // Profile arrows: horizontal meters per m/s, and a factor on their widths, for a box larger than the Sound's.
     const ARROW_M = place.arrowMPerMs || ARROW_M_PER_MS, ARROW_W = place.arrowWidth || 1;
     const PROFILES = HAS.meas || HAS.moor; // a measured profile to compare the model with
+    // panelLayers: false: the page draws the layer choices itself (setState); the panel keeps the vertical
+    // exaggeration, the Adjust sliders and Reset. levelNote: an element the Levels band's note is written into.
+    const PANEL_LAYERS = place.panelLayers !== false;
+    const levelNoteEl = opts.levelNote && opts.levelNote.nodeType === 1 ? opts.levelNote : null;
 
     const state = {
         t: null, light: false, exag: EXAG, disposed: false, ready: false,
         cells: VOLUME ? 'volume' : 'level', layer: 1, level: 0, depth: 100, lines: place.lines !== false, lineColor: 'w', cellOpacity: 0.65, curtain: false, curtainAz: Object.keys(CURTAIN_SET)[0], edges: true,
-        lineOpacity: SL_OPACITY, lineDepth: 'all', meshOpacity: MESH_OPACITY, secLine: true, cellScale: 1, demLight: 1,
+        lineOpacity: place.lineOpacity || SL_OPACITY, lineDepth: 'all', meshOpacity: MESH_OPACITY, secLine: true, cellScale: 1, demLight: 1,
         bed: HAS.dem ? 'dem' : 'necofs', tracers: HAS.tracks, trailH: 3, buoy: MAST, buoyDeep: false,
         showMeas: PROFILES, showModel: true, showDiff: false, opacityTouched: false,
         profiles: PROFILES ? 'both' : 'model', curtainMode: 'off', // the panel's two combined choices (onControl maps them onto the flags above)
@@ -418,6 +424,8 @@ export function mountPane(el, opts = {}) {
         st.textContent = CSS;
         document.head.appendChild(st);
     }
+    const EXAG_ROW = `<div class="pqp-row"><span>Vertical <b data-v="exag">${EXAG}</b>x</span>
+            <input type="range" data-k="exag" min="1" max="${EXAG_MAX}" step="1" value="${EXAG}" aria-label="Vertical exaggeration"></div>`;
     const root = document.createElement('div');
     root.className = showTitle ? 'pqp' : 'pqp pqp-notitle';
     root.innerHTML = `
@@ -427,9 +435,11 @@ export function mountPane(el, opts = {}) {
         <div class="pqp-exag">Vertical exaggeration <b data-v="exagTop">${EXAG}</b>x<span${HAS.dem ? '' : ' hidden'}> (land above 2.5 m MSL <b data-v="landTop">4</b>x)</span></div>
       </div>
       <div class="pqp-hud pqp-panelwrap"${showControls ? '' : ' hidden'}>
-        <button class="pqp-iconbtn pqp-toggle" aria-expanded="false" aria-label="Layers and view" title="Layers and view">
-          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 2 1.5 5.5 8 9l6.5-3.5L8 2Z M1.5 8.5 8 12l6.5-3.5 M1.5 11 8 14.5l6.5-3.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg></button>
+        <button class="pqp-iconbtn pqp-toggle" aria-expanded="false" aria-label="${PANEL_LAYERS ? 'Layers and view' : 'Adjust the view'}" title="${PANEL_LAYERS ? 'Layers and view' : 'Adjust the view'}">
+          ${PANEL_LAYERS ? '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 2 1.5 5.5 8 9l6.5-3.5L8 2Z M1.5 8.5 8 12l6.5-3.5 M1.5 11 8 14.5l6.5-3.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>'
+            : '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="5" cy="4" r="1.6" fill="var(--pqp-panel)" stroke="currentColor" stroke-width="1.3"/><circle cx="11" cy="8" r="1.6" fill="var(--pqp-panel)" stroke="currentColor" stroke-width="1.3"/><circle cx="7" cy="12" r="1.6" fill="var(--pqp-panel)" stroke="currentColor" stroke-width="1.3"/></svg>'}</button>
         <div class="pqp-panel" hidden>
+          <div data-layers${PANEL_LAYERS ? '' : ' hidden'}>
           ${MAST || HAS.moor ? `<div class="pqp-row"><span>${HAS.moor ? 'Moorings' : 'Profile at meter'}</span><select data-k="profiles">
             ${PROFILES ? '<option value="both">Both</option><option value="meas">Measured</option>' : ''}
             <option value="model">Model</option>${PROFILES ? '<option value="diff">Difference</option>' : ''}<option value="none">None</option></select></div>` : ''}
@@ -450,12 +460,13 @@ export function mountPane(el, opts = {}) {
             <label data-trk hidden><input type="checkbox" data-k="secLine" checked>Section line</label></div>
           <p class="pqp-sent" data-sl hidden><label><input type="checkbox" data-k="lines"${state.lines ? ' checked' : ''}>Streamlines</label>,
             colored by <select data-k="lineColor" aria-label="Streamline color"><option value="w">up or down</option><option value="speed">speed</option></select>
-            at <select data-k="lineDepth" aria-label="Streamline seed depth"><option value="all">all depths</option><option value="0">15% of depth</option><option value="1">50% of depth</option><option value="2">85% of depth</option></select></p>
-          <div class="pqp-row"><span>Vertical <b data-v="exag">${EXAG}</b>x</span>
-            <input type="range" data-k="exag" min="1" max="${EXAG_MAX}" step="1" value="${EXAG}" aria-label="Vertical exaggeration"></div>
-          <details class="pqp-adjust"><summary>Adjust</summary>
+            <span data-sl-at>at <select data-k="lineDepth" aria-label="Streamline seed depth"><option value="all">all depths</option><option value="0">15% of depth</option><option value="1">50% of depth</option><option value="2">85% of depth</option></select></span><span data-sl-plane hidden></span></p>
+          </div>
+          ${PANEL_LAYERS ? EXAG_ROW : ''}
+          <details class="pqp-adjust"${PANEL_LAYERS ? '' : ' open'}><summary>Adjust</summary>
+            ${PANEL_LAYERS ? '' : EXAG_ROW}
             <div class="pqp-row" data-sl hidden><span>Line opacity</span>
-              <input type="range" data-k="lineOpacity" min="0.05" max="1" step="0.05" value="${SL_OPACITY}" aria-label="Streamline opacity"></div>
+              <input type="range" data-k="lineOpacity" min="0.05" max="1" step="0.05" value="${state.lineOpacity}" aria-label="Streamline opacity"></div>
             <div class="pqp-row"><span>Mesh opacity</span>
               <input type="range" data-k="meshOpacity" min="0.05" max="1" step="0.05" value="${MESH_OPACITY}" aria-label="Mesh opacity"></div>
             <div class="pqp-row"><span>Cell opacity</span>
@@ -717,6 +728,7 @@ export function mountPane(el, opts = {}) {
         else if (k === 'buoy' || k === 'buoyDeep') updateBuoy();
         else if (k === 'showMeas' || k === 'showModel' || k === 'showDiff') applyTime();
         if (k === 'edges') { updateCurtain(); updateBeds(); } // the bed's mesh lines as well as the cells'
+        if ((k === 'cells' || k === 'level' || k === 'depth') && state.lines && sl) linesSoon();
         needsRender = true;
     }
     onControl('');
@@ -1365,10 +1377,21 @@ export function mountPane(el, opts = {}) {
         const pct = $('[data-v="levelPct"]'), lt = $('[data-v="levelTxt"]'), dt = $('[data-v="depthTxt"]');
         if (pct) pct.textContent = String(state.level);
         if (dt) dt.textContent = String(state.depth);
+        // Under Levels or Depth the streamlines follow the plane shown, so their seed depth has no say.
+        const plane = linePlane();
+        root.querySelectorAll('[data-sl-at]').forEach((x) => { x.hidden = !!plane; });
+        root.querySelectorAll('[data-sl-plane]').forEach((x) => {
+            x.hidden = !plane;
+            x.textContent = plane === 'depth' ? 'on the depth plane shown' : 'on the level shown';
+        });
+        if (levelNoteEl && state.cells !== 'level') levelNoteEl.textContent = '';
         if (!lt || !mesh) return;
         const k = levelBand(), li = mesh.layerIndex, n = mesh.modelLayers || (li ? li[li.length - 1] + 1 : mesh.L);
         lt.textContent = li ? `${MODEL} layer ${li[k] + 1} of ${n} (band ${k + 1} of ${mesh.L})` : `${MODEL} layer ${k + 1} of ${n}`;
+        if (levelNoteEl && state.cells === 'level') levelNoteEl.textContent = lt.textContent;
     }
+    /** The plane the streamlines follow: 'level' or 'depth' with those cells, else '' (3D, from three seed depths). */
+    function linePlane() { return state.cells === 'level' || state.cells === 'depth' ? state.cells : ''; }
     function cellLayers() {
         if (state.cells === 'level') return [levelBand()];
         if (state.cells === 'surface') return [0];
@@ -1704,10 +1727,30 @@ export function mountPane(el, opts = {}) {
         // from the seed per point) and the streamlets' spacing in travel time.
         if (sl.rec !== nec.rec) lineFields(nec.rec);
         const b = mesh.box, bw = b.x1 - b.x0, bh = b.y1 - b.y0, diag = Math.hypot(bw, bh);
-        const all = state.lineDepth === 'all';
-        const depths = all ? SL_DEPTHS : [SL_DEPTHS[Number(state.lineDepth)] ?? 0.5];
+        // Levels: the band shown, its top face as drawn (nec.zl); Depth: the plane at that depth, ending at the bed.
+        // Either way the lines take u and v alone and stay on the plane; w still colors them.
+        const plane = linePlane();
+        const all = !plane && state.lineDepth === 'all';
+        const depths = plane ? [0] : all ? SL_DEPTHS : [SL_DEPTHS[Number(state.lineDepth)] ?? 0.5];
+        const kL = plane === 'level' ? levelBand() : 0, zD = -state.depth;
+        const S = !plane ? sample : (x, y, z, hint, out) => {
+            if (plane === 'depth') {
+                const e = sample(x, y, zD, hint, out);
+                if (e < 0 || out[4] > zD) return -1; // the model's bed above the plane: the plane has a hole here
+                out[5] = zD + SL_LIFT;
+                return e;
+            }
+            const e = locate(x, y, hint, SB);
+            if (e < 0 || !nec.zl) return -1;
+            const { N, tri } = mesh, { id, M, U, V, W } = sl, zl = nec.zl;
+            const n0 = tri[3 * e], n1 = tri[3 * e + 1], n2 = tri[3 * e + 2], m0 = id[n0], m1 = id[n1], m2 = id[n2];
+            const val = (A) => SB[0] * A[kL * M + m0] + SB[1] * A[kL * M + m1] + SB[2] * A[kL * M + m2];
+            out[0] = val(U); out[1] = val(V); out[2] = val(W);
+            out[5] = SB[0] * zl[kL * N + n0] + SB[1] * zl[kL * N + n1] + SB[2] * zl[kL * N + n2] + SL_LIFT;
+            return e;
+        };
         const sep = Math.max(bw, bh) / (all ? SL_SEP_DIV_ALL : SL_SEP_DIV), test = SL_TEST * sep, own = 3 * sep;
-        const o = new Float64Array(5), m = new Float64Array(5), lines = [], speeds = [];
+        const o = new Float64Array(6), m = new Float64Array(6), lines = [], speeds = [];
         let seed = 7;
         const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
         // The fallback seeds: a jittered grid one spacing apart, in a shuffled order (the same for every depth).
@@ -1736,21 +1779,21 @@ export function mountPane(el, opts = {}) {
                 // One way from the seed; returns the path length (m) and the steps taken.
                 let t = 0, s = 0, k = 0;
                 for (; k < steps && s < budget; k++) {
-                    const ec = sample(x, y, z, e, o);
+                    const ec = S(x, y, z, e, o);
                     if (ec < 0) break;
                     e = ec;
                     const sp = Math.hypot(o[0], o[1]);
                     if (sp < SL_FLOOR) break;
                     const dt = Math.min(SL_DT_MAX, sl.ds[e] / sp) * dir, h = 0.5 * dt;
-                    const em = sample(x + o[0] * h, y + o[1] * h, z + o[2] * h, e, m);
+                    const em = S(x + o[0] * h, y + o[1] * h, plane ? z : z + o[2] * h, e, m);
                     if (em < 0) break;
                     const nx = x + m[0] * dt, ny = y + m[1] * dt;
-                    let nz = z + m[2] * dt;
-                    const en = sample(nx, ny, nz, em, o);
+                    let nz = plane ? z : z + m[2] * dt;
+                    const en = S(nx, ny, nz, em, o);
                     if (en < 0) break;
                     const s1 = s + Math.hypot(nx - x, ny - y);
                     if (near(nx, ny, test, line, dir * s1)) break;
-                    nz = Math.min(o[3] - 1, Math.max(o[4] + 1, nz));
+                    nz = plane ? o[5] : Math.min(o[3] - 1, Math.max(o[4] + 1, nz));
                     x = nx; y = ny; z = nz; e = en; s = s1; t += dt;
                     add(x, y, line, dir * s);
                     pts.push(x, y, z, Math.hypot(o[0], o[1]), o[2], t);
@@ -1764,10 +1807,10 @@ export function mountPane(el, opts = {}) {
                 if (!c) break;
                 const [sx, sy] = c;
                 if (near(sx, sy, sep, -1, 0)) continue;
-                const e0 = sample(sx, sy, 0, -1, o);
+                const e0 = S(sx, sy, 0, -1, o);
                 if (e0 < 0) continue;
-                const sz = o[3] - f * (o[3] - o[4]);
-                const e = sample(sx, sy, sz, e0, o);
+                const sz = plane ? o[5] : o[3] - f * (o[3] - o[4]);
+                const e = plane ? e0 : sample(sx, sy, sz, e0, o);
                 if (e < 0 || Math.hypot(o[0], o[1]) < SL_FLOOR) continue;
                 const seedPt = [sx, sy, sz, Math.hypot(o[0], o[1]), o[2], 0];
                 const start = px.length;
@@ -1856,6 +1899,11 @@ export function mountPane(el, opts = {}) {
             root.querySelectorAll('[data-sl]').forEach((x) => { x.hidden = true; });
             showMsg('');
         }).finally(() => { linesLoading = false; });
+    }
+    let linesTimer = 0;
+    function linesSoon() {
+        window.clearTimeout(linesTimer);
+        linesTimer = window.setTimeout(() => { if (!state.disposed) updateLines(); }, SL_PLANE_MS);
     }
     function updateLines() {
         if (state.ready && !sl && state.lines) loadLines();
@@ -2687,6 +2735,13 @@ export function mountPane(el, opts = {}) {
                 else pendingCam = s.cam.slice();
             }
         },
+        /** The Depth slider's top (m), from the model's deepest node; null until the data are in. */
+        depthMax() {
+            const d = root.querySelector('[data-k="depth"]');
+            return state.ready && d ? Number(d.max) : null;
+        },
+        /** Whether the view can draw streamlines (their files are named), drawn or not. */
+        hasLines() { return !!(sl || linesSrc); },
         /** The opening view (the Home key's); the camera is then left out of getState until moved again. */
         resetView() {
             if (state.disposed || !camera) return;

@@ -58,13 +58,35 @@
         </div>
       </div>
 
+      <div class="s3-layers" id="layers" hidden>
+        <label class="s3-box" data-lay="profiles" hidden>Moorings <select data-k="profiles">
+          <option value="both">Both</option><option value="meas">Measured</option><option value="model">Model</option>
+          <option value="diff">Difference</option><option value="none">None</option></select></label>
+        <label class="s3-box">Model cells <select data-k="cells">
+          <option value="volume">Volume</option><option value="level">Levels</option><option value="depth">Depth</option>
+          <option value="none">None</option></select></label>
+        <label class="s3-box s3-range" data-cm="level" hidden>Level <b data-v="level">0</b>%
+          <input type="range" data-k="level" min="0" max="100" step="1" value="0" aria-label="Level, percent of the water column from the surface" /></label>
+        <label class="s3-box s3-range" data-cm="depth" hidden>Depth <b data-v="depth">100</b> m
+          <input type="range" data-k="depth" min="0" max="3000" step="5" value="100" aria-label="Depth of the level plane, meters below mean sea level" /></label>
+        <label class="s3-box">Seabed <select data-k="bed">
+          <option value="dem">Survey</option><option value="necofs">Model</option><option value="both">Both</option>
+          <option value="none">None</option></select></label>
+        <label class="s3-box s3-check"><input type="checkbox" data-k="edges" />Mesh</label>
+        <label class="s3-box s3-check"><input type="checkbox" data-k="secLine" />Section line</label>
+        <span class="s3-box" data-lay="lines" hidden><label class="s3-check"><input type="checkbox" data-k="lines" />Streamlines</label>,
+          colored by <select data-k="lineColor" aria-label="Streamline color"><option value="w">up or down</option><option value="speed">speed</option></select>
+          <span data-sl-at>at <select data-k="lineDepth" aria-label="Streamline seed depth"><option value="all">all depths</option>
+            <option value="0">15% of depth</option><option value="1">50% of depth</option><option value="2">85% of depth</option></select></span><span data-sl-plane hidden></span></span>
+      </div>
+
       <div class="s3-grid">
         <figure>
-          <figcaption><span class="cap-label">NECOFS</span><span class="cap-sub">FVCOM GOM7 triangles</span></figcaption>
+          <figcaption><span class="cap-label">NECOFS</span><span class="cap-sub">FVCOM GOM7 triangles</span><span class="cap-sub" id="lvl-necofs"></span></figcaption>
           <div class="l3-pane" id="pane-necofs" role="region" aria-label="NECOFS in 3D"></div>
         </figure>
         <figure>
-          <figcaption><span class="cap-label">DOPPIO</span><span class="cap-sub">ROMS 7 km cells</span></figcaption>
+          <figcaption><span class="cap-label">DOPPIO</span><span class="cap-sub">ROMS 7 km cells</span><span class="cap-sub" id="lvl-doppio"></span></figcaption>
           <div class="l3-pane" id="pane-doppio" role="region" aria-label="DOPPIO in 3D"></div>
         </figure>
       </div>
@@ -83,8 +105,9 @@
           layers. After a click on a view, the arrow keys or WASD move it, Q and E lower and raise it, and Home returns to
           the opening view; Reset in either view resets both. Cut a section draws a line across either view (on a phone, across the map
           under the views too); the line's ends then drag to move it, its middle to slide it. The plot follows, and
-          the link keeps the line. The layers button (top right of each view) chooses the seabed (survey, the model's own, both,
-          or none) and the layers; the legend and the notes are at the bottom left.</p>
+          the link keeps the line. The choices above the views set the model cells, the seabed (survey, the model's own,
+          both, or none) and the streamlines in both; the button at the top right of each view holds the vertical
+          exaggeration and the opacities. The legend and the notes are at the bottom left.</p>
         <p>With the seabed set to both, each model's bed is colored by its depth minus the survey's: blue where the model's
           seabed is shallower than measured, orange where it is deeper. Model output, not for navigation.</p>
       </div>

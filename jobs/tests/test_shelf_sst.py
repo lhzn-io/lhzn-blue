@@ -143,3 +143,59 @@ def test_an_element_smaller_than_a_pixel_takes_the_pixel_it_lies_in():
     assert res["dsst"][:2].tolist() == [1.0, 2.0] and res["sat"][:2].tolist() == [12.0, 12.0]
     assert np.isnan(res["dsst"][2]) and res["n"].tolist() == [1.0, 1.0, 0.0]
     assert np.isnan(shelf_sst.necofs_compare(night, nodes, tri, times, temp)["dsst"]).all()  # without centers: none
+
+
+def test_podaac_granules_keep_the_night_files(monkeypatch):
+    def item(name):
+        return {"umm": {"GranuleUR": name, "RelatedUrls": [{"URL": f"https://archive.example/{name}.nc"}, {"URL": f"https://opendap.earthdata.nasa.gov/c/granules/{name}"}]}}
+
+    class Resp:
+        def __init__(self, items):
+            self.items = items
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"items": self.items}
+
+    class Session:
+        def get(self, url, params=None, timeout=None):
+            o = "AM" if "AM" in params["short_name"] else "PM"
+            return Resp([item(f"20220811120000-STAR-L3S_GHRSST-SSTsubskin-LEO_{o}_D-ACSPO"), item(f"20220811120000-STAR-L3S_GHRSST-SSTsubskin-LEO_{o}_N-ACSPO")])
+
+    got = shelf_sst.podaac_granules(Session(), pd.Timestamp("2022-08-11"))
+    assert set(got) == {"AM_N", "PM_N"}
+    assert all("_N-" in u and u.startswith("https://opendap.earthdata.nasa.gov/") for u in got.values())
+
+
+def test_index_range_on_either_direction_of_grid():
+    lat = np.round(np.arange(89.99, -90.0, -0.02), 2)  # the archive's descending latitudes
+    i0, i1 = shelf_sst.index_range(lat, 36.0, 37.0)
+    assert lat[i0] > 37.0 and lat[i1] < 36.0 and (lat[i0 + 1] <= 37.0) and (lat[i1 - 1] >= 36.0)
+    lon = np.round(np.arange(-179.99, 180.0, 0.02), 2)
+    j0, j1 = shelf_sst.index_range(lon, -70.0, -69.0)
+    assert lon[j0] < -70.0 and lon[j1] > -69.0
+
+
+def test_podaac_only_when_coastwatch_has_nothing_and_a_login_exists(monkeypatch):
+    called = []
+    monkeypatch.setattr(shelf_sst, "file_path", lambda session, day, orbit: None)
+    monkeypatch.setattr(shelf_sst, "fetch_night_podaac", lambda day, bbox, session=None: called.append(day) or "podaac")
+    monkeypatch.setattr(shelf_sst, "has_earthdata", lambda: False)
+    assert shelf_sst.fetch_night("2022-08-11", (-75, 36, -70, 41), session=object()) is None
+    monkeypatch.setattr(shelf_sst, "has_earthdata", lambda: True)
+    assert shelf_sst.fetch_night("2022-08-11", (-75, 36, -70, 41), session=object()) == "podaac"
+    assert len(called) == 1
+
+
+def test_earthdata_token_from_the_env_file(monkeypatch, tmp_path):
+    monkeypatch.delenv("EARTHDATA_TOKEN", raising=False)
+    f = tmp_path / "earthdata.env"
+    f.write_text("# Earthdata\nexport EARTHDATA_TOKEN='abc.def'\n")
+    monkeypatch.setattr(shelf_sst, "EARTHDATA_ENV", str(f))
+    assert shelf_sst.earthdata_token() == "abc.def"
+    monkeypatch.setattr(shelf_sst, "EARTHDATA_ENV", str(tmp_path / "none.env"))
+    assert shelf_sst.earthdata_token() is None
+    monkeypatch.setenv("EARTHDATA_TOKEN", "xyz")
+    assert shelf_sst.earthdata_token() == "xyz"

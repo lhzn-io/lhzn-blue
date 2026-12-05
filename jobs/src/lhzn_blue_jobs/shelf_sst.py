@@ -4,7 +4,10 @@ The satellite: ACSPO L3S-LEO (NOAA/NESDIS STAR, served by NOAA CoastWatch's THRE
 mid-morning (AM_N) and afternoon (PM_N) polar orbits for each UTC day, 0.02 degrees, with gaps where cloud hid the sea
 (not gap-filled). Pixels kept: quality level 5 (clear sky), water, night (the daytime flag clear). Subsets over
 DOPPIO's domain come through THREDDS's NetCDF subset service, about 1.1 MB a day for the two files. (The same product
-on CoastWatch's ERDDAP returned 404 in December 2026.)
+on CoastWatch's ERDDAP returned 404 in December 2026.) That catalog keeps about a year; an older night comes from NASA
+PO.DAAC's archive of the same product (collections L3S_LEO_AM-STAR-v2.80 and L3S_LEO_PM-STAR-v2.81, found through CMR,
+subset over OPeNDAP), which needs an Earthdata user token (EARTHDATA_TOKEN, from the environment or
+~/.config/lhzn/earthdata.env) or an Earthdata login in ~/.netrc, so it is a backfill path, not the nightly job's.
 
 Each pixel is set against the model hour nearest its own observation time, then averaged per model cell: DOPPIO's
 water cell with the nearest center (within NEAR_DEG, cos-lat scaled), NECOFS's element containing it; an element
@@ -38,6 +41,11 @@ log = logging.getLogger(__name__)
 THREDDS = "https://coastwatch.noaa.gov/thredds"
 CATALOGS = {"AM_N": "gridLEOAMNRTL3SWW00", "PM_N": "gridLEOPMNRTL3SWW00"}  # night files of the two orbits
 SOURCE = "ACSPO L3S-LEO night SST (NOAA/NESDIS STAR), from NOAA CoastWatch"
+SOURCE_PODAAC = "ACSPO L3S-LEO night SST (NOAA/NESDIS STAR), from NASA PO.DAAC"
+CMR = "https://cmr.earthdata.nasa.gov/search/granules.umm_json"
+PODAAC = {"AM_N": "L3S_LEO_AM-STAR-v2.80", "PM_N": "L3S_LEO_PM-STAR-v2.81"}  # the archive's collections, by night file
+EARTHDATA = "urs.earthdata.nasa.gov"
+EARTHDATA_ENV = "~/.config/lhzn/earthdata.env"  # EARTHDATA_TOKEN=..., a user token from urs.earthdata.nasa.gov
 VARIABLES = ("sea_surface_temperature", "quality_level", "l2p_flags", "sst_dtime")
 LAND, DAYTIME = 2, 512  # l2p_flags bits
 CLEAR = 5  # quality level: clear sky
@@ -57,6 +65,7 @@ class Night:
     when: pd.DatetimeIndex  # each pixel's observation time (UTC, naive)
     files: list[str]  # the orbit files read
     water: int  # water pixels in the files (each file counted)
+    source: str = SOURCE
 
 
 def _session():
@@ -121,7 +130,11 @@ def fetch_night(day, bbox, session=None) -> Night | None:
         files.append(path.rsplit("/", 1)[-1])
         water += n_water
     if not parts:
-        return None
+        return fetch_night_podaac(day, bbox) if has_earthdata() else None
+    return _night(parts, files, water, SOURCE)
+
+
+def _night(parts, files: list[str], water: int, source: str) -> Night:
     return Night(
         np.concatenate([p[0] for p in parts]),
         np.concatenate([p[1] for p in parts]),
@@ -129,7 +142,104 @@ def fetch_night(day, bbox, session=None) -> Night | None:
         pd.DatetimeIndex(np.concatenate([p[3].values for p in parts])),
         files,
         water,
+        source,
     )
+
+
+def earthdata_token() -> str | None:
+    """The Earthdata user token: $EARTHDATA_TOKEN, else EARTHDATA_TOKEN= in EARTHDATA_ENV; None without one."""
+    import os
+
+    tok = os.environ.get("EARTHDATA_TOKEN", "").strip()
+    if tok:
+        return tok
+    path = os.path.expanduser(EARTHDATA_ENV)
+    try:
+        with open(path) as f:
+            for line in f:
+                key, _, val = line.strip().removeprefix("export ").partition("=")
+                if key.strip() == "EARTHDATA_TOKEN" and val.strip():
+                    return val.strip().strip("'\"")
+    except FileNotFoundError:
+        pass
+    return None
+
+
+def has_earthdata() -> bool:
+    """Whether an Earthdata token or a ~/.netrc (or $NETRC) login is there; only their presence is checked."""
+    import netrc
+
+    if earthdata_token():
+        return True
+    try:
+        return netrc.netrc().authenticators(EARTHDATA) is not None
+    except (FileNotFoundError, netrc.NetrcParseError):
+        return False
+
+
+def podaac_granules(session, day: pd.Timestamp) -> dict[str, str]:
+    """The day's night granules in the PO.DAAC archive: orbit -> OPeNDAP URL (CMR's record; day granules left out)."""
+    out: dict[str, str] = {}
+    for orbit, short in PODAAC.items():
+        r = session.get(CMR, params={"short_name": short, "temporal": f"{day:%Y-%m-%d}T00:00:00Z,{day:%Y-%m-%d}T23:59:59Z", "page_size": 20}, timeout=TIMEOUT_S)
+        r.raise_for_status()
+        for item in r.json().get("items", []):
+            umm = item.get("umm", {})
+            if f"LEO_{orbit}-" not in umm.get("GranuleUR", ""):
+                continue
+            urls = [u["URL"] for u in umm.get("RelatedUrls", []) if "opendap.earthdata.nasa.gov" in u.get("URL", "")]
+            if urls:
+                out[orbit] = urls[0]
+                break
+    return out
+
+
+_GRID: dict[str, tuple[np.ndarray, np.ndarray]] = {}  # collection -> its lat, lon (fixed 0.02 degree grid)
+
+
+def index_range(coord: np.ndarray, lo: float, hi: float) -> tuple[int, int]:
+    """The first and last index of `coord` (ascending or descending) inside [lo, hi], widened by one cell each way."""
+    inside = np.flatnonzero((coord >= lo) & (coord <= hi))
+    if not inside.size:
+        raise ValueError(f"no grid point in {lo}..{hi}")
+    return max(0, int(inside[0]) - 1), min(len(coord) - 1, int(inside[-1]) + 1)
+
+
+def _dap4(session, url: str, ce: str) -> bytes:
+    tok = earthdata_token()  # sent to the OPeNDAP server only, not to CMR's public search
+    headers = {"Authorization": f"Bearer {tok}"} if tok else None
+    r = session.get(f"{url}.dap.nc4", params={"dap4.ce": ce}, headers=headers, timeout=TIMEOUT_S)
+    r.raise_for_status()
+    return r.content
+
+
+def fetch_night_podaac(day, bbox, session=None) -> Night | None:
+    """As fetch_night, from PO.DAAC's archive: each orbit's night granule subset to `bbox` over OPeNDAP (DAP4)."""
+    import xarray as xr
+
+    day = pd.Timestamp(day).normalize()
+    session = session or _session()  # a token goes in _dap4's header; without one, requests applies ~/.netrc on the
+    # redirect to Earthdata login and keeps its cookie
+    W, S, E, N = (float(x) for x in bbox)
+    parts, files, water = [], [], 0
+    for orbit, url in podaac_granules(session, day).items():
+        coll = PODAAC[orbit]
+        if coll not in _GRID:
+            with xr.open_dataset(io.BytesIO(_dap4(session, url, "/lat;/lon")), engine="h5netcdf") as ds:
+                _GRID[coll] = (np.asarray(ds["lat"].values), np.asarray(ds["lon"].values))
+        lat, lon = _GRID[coll]
+        i0, i1 = index_range(lat, S, N)
+        j0, j1 = index_range(lon, W, E)
+        box = f"[0][{i0}:1:{i1}][{j0}:1:{j1}]"
+        ce = ";".join([f"/lat[{i0}:1:{i1}]", f"/lon[{j0}:1:{j1}]", "/time", *(f"/{v}{box}" for v in VARIABLES)])
+        lon_c, lat_c, sst, when, n_water = read_pixels(_dap4(session, url, ce))
+        keep = (lon_c >= W) & (lon_c <= E) & (lat_c >= S) & (lat_c <= N)  # the one-cell margin back off
+        parts.append((lon_c[keep], lat_c[keep], sst[keep], when[keep]))
+        files.append(url.rsplit("/", 1)[-1])
+        water += n_water
+    if not parts:
+        return None
+    return _night(parts, files, water, SOURCE_PODAAC)
 
 
 def _hours(times: pd.DatetimeIndex, when: pd.DatetimeIndex) -> np.ndarray:
@@ -254,7 +364,7 @@ def add_day(put, rel: str, models: dict, night: Night, doppio=None, necofs=None)
     if not done:
         return None
     return {
-        "source": SOURCE,
+        "source": night.source,
         "files": night.files,
         "night": [f"{night.when.min():%Y-%m-%dT%H:%MZ}", f"{night.when.max():%Y-%m-%dT%H:%MZ}"] if len(night.when) else None,
         "clear": int(night.sst.size),

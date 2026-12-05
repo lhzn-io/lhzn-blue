@@ -136,6 +136,9 @@ Ocean Observatories Initiative (OOI). <a href="https://erddap.dataexplorer.ocean
 (ref-acspo_l3s_leo)=
 NOAA/NESDIS Center for Satellite Applications and Research (STAR). <a href="https://coastwatch.noaa.gov/thredds/socd/coastwatch/acspo/catalog_sst_acspo_l3s_nrt.html">ACSPO L3S-LEO: gridded super-collated SST from low Earth orbiting satellites, 0.02 degrees, night files of the AM and PM orbits, NOAA CoastWatch THREDDS catalog</a>. <span class="ref-accessed">Accessed 2026-12-03</span><br/>Satellite night sea surface temperature on past days of the Northeast U.S. Shelf page: clear-sky pixels (quality level 5) averaged in each model cell, against the models&#x27; surface temperature at the pixels&#x27; own hours.
 
+(ref-acspo_l3s_leo_podaac)=
+NOAA/NESDIS Center for Satellite Applications and Research (STAR). <a href="https://doi.org/10.5067/GHLAM-3SS28">GHRSST NOAA/STAR ACSPO 0.02 degree L3S datasets from mid-morning (v2.80) and afternoon (v2.81) LEO satellites, NASA PO.DAAC</a>. <span class="ref-accessed">Accessed 2026-12-04</span><br/>The archived copy of ACSPO L3S-LEO, for nights older than the CoastWatch catalog keeps: the mid-morning collection (doi:10.5067/GHLAM-3SS28) and the afternoon collection (doi:10.5067/GHLPM-3S281), night granules subset over OPeNDAP.
+
 ### Place names and protected areas
 
 (ref-marineregions_gazetteer)=

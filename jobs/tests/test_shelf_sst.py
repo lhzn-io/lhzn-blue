@@ -6,6 +6,7 @@ import time
 
 import numpy as np
 import pandas as pd
+import pytest
 import xarray as xr
 
 from lhzn_blue_jobs import shelf, shelf_sst, tiles
@@ -122,6 +123,66 @@ def test_a_late_night_is_added_by_a_later_run(tmp_path, monkeypatch):
     assert len(calls) == 1  # 2026-11-16 was never archived
     shelf.sst_fill(ts, ["2026-11-17"], lambda: time.monotonic() + 60)
     assert len(calls) == 1  # already compared: not fetched again
+
+
+def _wide_counts(ts, day):
+    idx = json.loads(ts.get(f"shelf/v1/days/{day}/index.json"))
+    n = idx["models"]["necofs"]
+    return (
+        n["wide_cells"],
+        tiles.decode(ts.get(f"shelf/v1/{n['wide']}"))["elements"],
+        tiles.decode_values(ts.get(f"shelf/v1/{n['ts']['wide']}"))["elements"],
+        tiles.decode_values(ts.get(f"shelf/v1/{n['sst']['wide']}"))["elements"],
+    )
+
+
+def test_redo_rebuilds_necofs_wide_files_written_at_another_count(tmp_path, monkeypatch):
+    # An archive whose wide view came out at another element count (other code or libraries): the redo writes the
+    # wide currents, temperature and salinity again beside the satellite's wide blob, all at one count.
+    _fake_reads(monkeypatch)
+    monkeypatch.setattr(shelf, "containing", _brute_containing)
+    lon, lat, wet = _grid()
+    monkeypatch.setattr(shelf_sst, "fetch_night", lambda day, bbox, session=None: _night_at(lon[wet], lat[wet]))
+    ts = tiles.TileStore(str(tmp_path / "tiles"))
+    shelf.archive_day(ts, "2026-11-17", time.monotonic() + 60)
+    n = _wide_counts(ts, "2026-11-17")[0]
+    assert _wide_counts(ts, "2026-11-17") == (n, n, n, n)
+    key = "shelf/v1/days/2026-11-17/index.json"
+    idx = json.loads(ts.get(key))
+    idx["models"]["necofs"]["wide_cells"] = n + 7
+    ts.put(key, json.dumps(idx).encode(), 60)
+    ts.put(f"shelf/v1/{idx['models']['necofs']['wide']}", b"stale", 60)
+    shelf.sst_fill(ts, ["2026-11-17"], lambda: time.monotonic() + 60)
+    assert ts.get(f"shelf/v1/{idx['models']['necofs']['wide']}") == b"stale"  # no redo: left alone
+    assert shelf.sst_fill(ts, ["2026-11-17"], lambda: time.monotonic() + 60, redo=True) == []
+    assert _wide_counts(ts, "2026-11-17") == (n, n, n, n)
+
+
+def test_redo_refuses_a_mesh_other_than_the_archived_one(tmp_path, monkeypatch):
+    _fake_reads(monkeypatch)
+    monkeypatch.setattr(shelf, "containing", _brute_containing)
+    lon, lat, wet = _grid()
+    monkeypatch.setattr(shelf_sst, "fetch_night", lambda day, bbox, session=None: _night_at(lon[wet], lat[wet]))
+    ts = tiles.TileStore(str(tmp_path / "tiles"))
+    shelf.archive_day(ts, "2026-11-17", time.monotonic() + 60)
+    key = "shelf/v1/days/2026-11-17/index.json"
+    idx = json.loads(ts.get(key))
+    idx["models"]["necofs"]["cells"] += 1
+    ts.put(key, json.dumps(idx).encode(), 60)
+    failed = shelf.sst_fill(ts, ["2026-11-17"], lambda: time.monotonic() + 60, redo=True)
+    assert failed == ["shelf sst 2026-11-17"]
+    assert json.loads(ts.get(key)) == idx
+
+
+def test_add_day_refuses_a_wide_blob_of_another_count(monkeypatch):
+    _fake_reads(monkeypatch)
+    monkeypatch.setattr(shelf, "containing", _brute_containing)
+    lon, lat, wet = _grid()
+    nodes, tri, centers, cells, times, _, _, _, _, scal = shelf.necofs_read(lon, lat, wet, None, time.monotonic() + 60, pd.Timestamp("2026-11-17"), 24, 1)
+    models = {"necofs": {"wide_cells": 1}}
+    nread = ((lon, lat, wet), nodes, tri, centers, cells, times, scal["temp"])
+    with pytest.raises(ValueError, match="wide"):
+        shelf_sst.add_day(lambda name, blob: None, "days/2026-11-17", models, _night_at(lon[wet], lat[wet]), None, nread)
 
 
 def test_pixels_far_from_every_model_hour_are_left_out():

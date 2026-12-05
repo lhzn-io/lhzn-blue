@@ -843,11 +843,33 @@ def _doppio_files(lon, lat, wet, u, v) -> bytes:
 def _necofs_files(grid, nodes, tri, centers, cells, u, v) -> tuple[bytes, dict, bytes, int]:
     """The NECOFS tile pack and its index, and the wide file (wide_view) with its element count."""
     pack, index = _pack(nodes, tri, centers, fields.arrow_levels(centers[:, 0], centers[:, 1]), u, v)
+    return (pack, index, *_necofs_wide(grid, nodes, tri, centers, cells, u, v))
+
+
+def _necofs_wide(grid, nodes, tri, centers, cells, u, v) -> tuple[bytes, int]:
+    """The wide currents file (wide_view) and its element count."""
     w_nodes, w_elems, w_ctr, wu, wv, quiet = wide_view(grid, nodes, tri, centers, cells, u, v)
     levels = np.full(len(w_elems), NO_ARROW, dtype=np.int16)
     levels[~quiet] = fields.arrow_levels(w_ctr[~quiet, 0], w_ctr[~quiet, 1])
-    wide = tiles.encode(w_nodes, w_elems, levels, wu, wv)
-    return pack, index, wide, int(w_elems.shape[0])
+    return tiles.encode(w_nodes, w_elems, levels, wu, wv), int(w_elems.shape[0])
+
+
+def _realign_necofs(model: dict, grid, nodes, tri, centers, cells, u, v, scal) -> tuple[list[tuple[str, bytes]], int]:
+    """The surface wide files to write again beside a satellite comparison made by a later run, and their element
+    count. The page draws a wide value blob only over a currents file with the same element count, and wide_view's
+    count depends on the code and the libraries that wrote the archive (16,883 against 16,987 cells for the same
+    read). When this run's count differs from the archived ``wide_cells``, the wide currents and the wide temperature
+    and salinity are rebuilt from this run's read: [(file name, blob)], else []. The tile packs keep the mesh's
+    element order and stay as they are; a mesh with another element count than the archive's is refused."""
+    if model.get("cells") != int(tri.shape[0]):
+        raise ValueError(f"NECOFS mesh has {tri.shape[0]} elements, the archived day {model.get('cells')}")
+    wide, n = _necofs_wide(grid, nodes, tri, centers, cells, u, v)
+    if n == model.get("wide_cells"):
+        return [], n
+    out = [(model["wide"].rsplit("/", 1)[1], wide)]
+    if "ts" in model:
+        out.append((model["ts"]["wide"].rsplit("/", 1)[1], _necofs_values(grid, nodes, tri, centers, cells, scal)[2]))
+    return out, n
 
 
 def _simplify(xy: np.ndarray, tol: float) -> np.ndarray:
@@ -1144,17 +1166,18 @@ def _sst_day(put, rel: str, models: dict, start: pd.Timestamp, dread, nread, fai
         return None
 
 
-def sst_fill(ts: tiles.TileStore, keys: list[str], deadline_of) -> list[str]:
-    """Archived days in `keys` without the satellite comparison (its files came out after the day was archived):
-    the satellite first, then each archived model's surface temperature read again (hourly, the top layer: about
-    30 seconds a day), into the day's files and index."""
+def sst_fill(ts: tiles.TileStore, keys: list[str], deadline_of, redo: bool = False) -> list[str]:
+    """Archived days in `keys` without the satellite comparison (its files came out after the day was archived), or
+    with `redo` every archived day: the satellite first, then each archived model's surface read again (hourly, the
+    top layer: about 30 seconds a day), into the day's files and index. NECOFS's wide files are rebuilt from the same
+    read where the archive's wide view has another element count (_realign_necofs)."""
     from . import shelf_sst
 
     failed: list[str] = []
     for key in keys:
         raw = ts.get(f"{BASE}/days/{key}/index.json")
         entry = json.loads(raw) if raw else None
-        if not entry or not entry.get("models") or "sst" in entry:
+        if not entry or not entry.get("models") or ("sst" in entry and not redo):
             continue
         deadline = deadline_of()
         if time.monotonic() > deadline:
@@ -1167,14 +1190,20 @@ def sst_fill(ts: tiles.TileStore, keys: list[str], deadline_of) -> list[str]:
             if night is None:
                 continue
             lon, lat, wet, times, _, _, _, _, scal = doppio_read(None, deadline, start, 24, 1)
-            dread, nread = (lon, lat, wet, times, scal["temp"]), None
+            dread, nread, rewrite, n_wide = (lon, lat, wet, times, scal["temp"]), None, [], None
             if "necofs" in entry["models"]:
-                nodes, tri, centers, cells, ntimes, _, _, _, _, nscal = necofs_read(lon, lat, wet, None, deadline, start, 24, 1)
+                nodes, tri, centers, cells, ntimes, nu, nv, _, _, nscal = necofs_read(lon, lat, wet, None, deadline, start, 24, 1)
                 nread = ((lon, lat, wet), nodes, tri, centers, cells, ntimes, nscal["temp"])
+                rewrite, n_wide = _realign_necofs(entry["models"]["necofs"], (lon, lat, wet), nodes, tri, centers, cells, nu, nv, nscal)
+                entry["models"]["necofs"]["wide_cells"] = n_wide  # add_day checks its wide blob against it
             sst = shelf_sst.add_day(put, rel, entry["models"], night, dread, nread)
         except Exception as exc:
             outages.record(failed, f"shelf sst {key}", exc, log)
             continue
+        for name, blob in rewrite:
+            put(name, blob)
+        if rewrite:
+            log.info("shelf sst %s: NECOFS wide files rebuilt at %d cells", key, n_wide)
         if sst:
             entry["sst"] = sst
             ts.put(f"{BASE}/{rel}/index.json", json.dumps(entry, separators=(",", ":")).encode(), LATEST_S, "application/json")
@@ -1182,8 +1211,9 @@ def sst_fill(ts: tiles.TileStore, keys: list[str], deadline_of) -> list[str]:
     return failed
 
 
-def sst_backfill(store: Store, first: str, last: str, ts: tiles.TileStore | None = None) -> list[str]:
-    """The satellite comparison for archived days `first` to `last` (inclusive) that lack it."""
+def sst_backfill(store: Store, first: str, last: str, ts: tiles.TileStore | None = None, redo: bool = False) -> list[str]:
+    """The satellite comparison for archived days `first` to `last` (inclusive) that lack it; with `redo`, for every
+    archived day in the span."""
     ts = ts or tiles.store_for(store.root)
     if ts is None:
         return ["shelf sst: no tile store configured (LHZN_BLUE_TILES)"]
@@ -1191,7 +1221,7 @@ def sst_backfill(store: Store, first: str, last: str, ts: tiles.TileStore | None
     if b < a or (b - a).days + 1 > BACKFILL_MAX_DAYS:
         raise ValueError(f"shelf sst: {first} to {last} is not 1 to {BACKFILL_MAX_DAYS} days")
     keys = [f"{d:%Y-%m-%d}" for d in pd.date_range(a, b, freq="D")]
-    return sst_fill(ts, keys, lambda: time.monotonic() + BACKFILL_DAY_S)
+    return sst_fill(ts, keys, lambda: time.monotonic() + BACKFILL_DAY_S, redo)
 
 
 def _fill_days(ts: tiles.TileStore, keys: list[str], deadline_of, grid=None, depths: bool = False) -> list[str]:

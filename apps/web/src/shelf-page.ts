@@ -1468,7 +1468,7 @@ function caption(p: Panel): string {
   else if (!m) sub = depth ? `no data at ${depth} m for this ${period.kind === "days" ? "day" : "run"}` : "no data for this period";
   else if (field === "sst" && !valsOf(m))
     sub = depth ? "satellite comparison at the surface only" : period.kind === "days" ? "no satellite night for this day" : "satellite comparison on past days only";
-  else if (field !== "currents" && !m.ts) sub = `no ${FIELD_NAME[field]} for this ${period.kind === "days" ? "day" : "run"}${depth ? ` at ${depth} m` : ""}`;
+  else if (field !== "currents" && field !== "sst" && !m.ts) sub = `no ${FIELD_NAME[field]} for this ${period.kind === "days" ? "day" : "run"}${depth ? ` at ${depth} m` : ""}`;
   else if (stepOf(p) < 0) {
     const end = Date.parse(m.t0) / 1000 + (m.steps - 1) * m.step;
     sub = period.kind === "forecast" && frames[frame].t > end ? `forecast ends ${eastern(new Date(end * 1000))}` : "no data for this hour";

@@ -322,10 +322,10 @@ def doppio_files(res: dict) -> bytes:
     return _blob(res["dsst"], res["sat"])
 
 
-def necofs_files(grid, nodes, tri, centers, cells, res: dict) -> tuple[bytes, dict, bytes]:
+def necofs_files(grid, nodes, tri, centers, cells, res: dict) -> tuple[bytes, dict, bytes, int]:
     """The NECOFS value pack by the currents' tiles (same keys and element order), its index, and the wide blob. The
     wide view averages over the elements with pixels only: wide_view's area-weighted means of the value times "has
-    pixels" and of "has pixels", divided."""
+    pixels" and of "has pixels", divided. The fourth value is the wide blob's element count."""
     d, s = res["dsst"], res["sat"]
     blobs, index, off = [], {}, 0
     for key, members in sorted(tiles.pyramid(centers[:, 0], centers[:, 1]).items()):
@@ -339,7 +339,7 @@ def necofs_files(grid, nodes, tri, centers, cells, res: dict) -> tuple[bytes, di
     wa, wb = shelf.wide_view(grid, nodes, tri, centers, cells, a, b)[3:5]
     with np.errstate(invalid="ignore", divide="ignore"):
         wd, ws = (np.where(wb[k] > 0, wa[k] / wb[k], np.nan) for k in (0, 1))
-    return b"".join(blobs), index, _blob(wd, ws)
+    return b"".join(blobs), index, _blob(wd, ws), int(wd.size)
 
 
 def add_day(put, rel: str, models: dict, night: Night, doppio=None, necofs=None) -> dict | None:
@@ -356,7 +356,10 @@ def add_day(put, rel: str, models: dict, night: Night, doppio=None, necofs=None)
     if necofs is not None and "necofs" in models:
         grid, nodes, tri, centers, cells, times, temp = necofs
         res = necofs_compare(night, nodes, tri, times, temp, centers)
-        pack, index, wide = necofs_files(grid, nodes, tri, centers, cells, res)
+        pack, index, wide, n_wide = necofs_files(grid, nodes, tri, centers, cells, res)
+        if models["necofs"].get("wide_cells") not in (None, n_wide):
+            # The page draws the wide blob only over a currents file with as many elements.
+            raise ValueError(f"NECOFS wide view has {n_wide} cells, the day's wide currents {models['necofs']['wide_cells']}")
         put("necofs-sst.bin", pack)
         put("necofs-wide-sst.bin", wide)
         models["necofs"]["sst"] = {"wide": f"{rel}/necofs-wide-sst.bin", "pack": f"{rel}/necofs-sst.bin", "tiles": index, **summary(res)}

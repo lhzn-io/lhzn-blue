@@ -26,6 +26,7 @@ def _main() -> None:
         help="local directory or gs://bucket[/prefix] (env LHZN_BLUE_OUT)",
     )
     parser.add_argument("--with-depths", action="store_true", help="shelf-days: also at the shelf's fixed depths (at most 7 days)")
+    parser.add_argument("--redo", action="store_true", help="shelf-sst: compare again the days that already have the satellite comparison")
     parser.add_argument(
         "--span",
         help="shelf-days, shelf-prov, shelf-sst, shelf-obs, shelf-week: past UTC days FIRST:LAST (YYYY-MM-DD:YYYY-MM-DD, inclusive) for the shelf's day archive",
@@ -161,7 +162,7 @@ def _main() -> None:
         if not args.span or ":" not in args.span:
             parser.error("shelf-sst needs --span FIRST:LAST")
         first, last = args.span.split(":", 1)
-        _failed.extend(shelf.sst_backfill(store, first, last))
+        _failed.extend(shelf.sst_backfill(store, first, last, redo=args.redo))
     elif args.command == "shelf-pane":
         from . import shelf_pane, tiles  # the 3D boxes alone (the shelf job runs them after the 2D files)
 

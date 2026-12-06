@@ -15,7 +15,6 @@
 /* The seabed section (shelf-section.css has the plot's rules). */
 .s3-sec { margin: 22px 0 0; min-width: 0; }
 .s3-sec figcaption { margin-bottom: 6px; }
-.l3-notes { margin-top: 18px; }
 
 /* The Box menu at the end of the time bar; on a phone, its own row under the time. */
 #controls { grid-template-columns: auto minmax(0, 1fr) auto auto; }
@@ -62,3 +61,13 @@
 .s3-inset { display: none; margin: 0 0 10px; }
 .s3-inset canvas { display: block; width: 100%; height: clamp(220px, 72vw, 320px); touch-action: none; border: 1px solid var(--rule); border-radius: 3px; background: var(--panel); }
 @media (max-width: 699px) { .s3-inset { display: block; } }
+
+/* The (i) dialog's help rows: a label column and its text, one column on a phone. */
+.s3-pick .fig-info { margin: 0; }
+.s3-help { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; margin: 0; font: 14px/1.5 var(--sans); }
+.s3-help dt { font: 600 11px/1.9 var(--sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); }
+.s3-help dd { margin: 0; color: var(--ink); }
+@media (max-width: 560px) {
+  .s3-help { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .s3-help dd { margin-bottom: 8px; }
+}

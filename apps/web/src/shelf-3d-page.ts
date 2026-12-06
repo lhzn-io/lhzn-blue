@@ -87,7 +87,7 @@ const BOXES: BoxDef[] = [
     key: "veatch",
     label: "Veatch Canyon",
     lede: "NECOFS and DOPPIO currents at <a href=\"/northeast-shelf/ocean-models/?bbox=-70.78,39.15,-68.38,40.65\">Veatch Canyon</a>, on the models' native grids. Each model's seabed is drawn against NOAA NCEI's Coastal Relief Model; <a href=\"#section\">the seabed section</a> plots each model's depth against the survey depth along a configurable line.",
-    boxNote: "The box: about 54 by 53 km of the New England shelf break around Veatch Canyon, 39.66 to 40.14 N, 69.89 to 69.26 W.",
+    boxNote: "Box: 54 by 53 km, 39.66 to 40.14 N, 69.89 to 69.26 W.",
     origin: [-69.575, 39.9],
     view: { bearing: 250, horiz: 84000, height: 46500, ty: -9500, far: 400000, narrow: 1.9, fitAspect: 1, cx: 0, cy: 0 },
   },
@@ -95,7 +95,7 @@ const BOXES: BoxDef[] = [
     key: "pioneer",
     label: "Pioneer moorings",
     lede: "NECOFS and DOPPIO currents around the <a href=\"/northeast-shelf/ocean-models/?bbox=-72.0,39.4,-69.6,40.9\">OOI Pioneer Array</a>, on the models' native grids. Each model's seabed is drawn against NOAA NCEI's Coastal Relief Model; <a href=\"#section\">the seabed section</a> plots each model's depth against the survey depth along a configurable line.",
-    boxNote: "The box: about 100 by 100 km of the New England shelf break, 39.7 to 40.6 N, 71.4 to 70.2 W, around the OOI Pioneer Array's moorings (2013 to 2022).",
+    boxNote: "Box: 100 by 100 km, 39.7 to 40.6 N, 71.4 to 70.2 W.",
     origin: [-70.8, 40.15],
     view: { bearing: 250, horiz: 155000, height: 86000, ty: -9500, far: 700000, narrow: 1.9, fitAspect: 1, cx: 0, cy: 0 },
     weeks: [
@@ -114,11 +114,11 @@ const WEEK = BOX.weeks?.find((w) => w.key === new URLSearchParams(location.searc
 /** The models' files: the box's latest forecast, or an archived week's. The survey seabed is the box's either way. */
 const DATA = WEEK ? `${TILES}3d/${BOX.key}/weeks/${WEEK.key}/` : `${TILES}3d/${BOX.key}/`;
 const MOORINGS_ABOUT =
-  "The OOI Coastal Pioneer Array's moored current profilers (ADCPs) with data that week, each at its own position: one gold arrow per bin, the hourly mean centered on the hour shown, on the measured scale (0 to 0.5 m/s). Inshore profilers' bins are 4 m apart, offshore ones' 8 m; where the bins would crowd at the exaggeration shown, every second or fourth is drawn. Bins within reach of the surface reflection (6% of the profiler's depth plus one bin: the top 8 to 12 m inshore, about 33 m offshore), faster than 2.5 m/s or with an error velocity over 0.15 m/s are left out. Model: the model's u and v at each drawn layer of the element holding the mooring, on the tracers' teal scale. Difference: each bin drawn less the model's band holding its depth, at the model's hour, on the rose scale. Arrows: 0.5 m/s is 10 km long. Four of the array's ten profilers hold no data that week (their records end between April and June 2022).";
+  "OOI Pioneer Array current profilers (ADCPs): one gold arrow per bin, hourly mean, 0 to 0.5 m/s (0.5 m/s draws 10 km long). Bins near the surface or failing quality checks are left out. Model: the model's u and v at the mooring. Difference: measured minus model. Four of the ten profilers have no data that week.";
 const SEABED =
-  "Survey: NOAA NCEI's Coastal Relief Model (3 arc-second), resampled to 150 m, shaded by depth. Model: the model's own seabed, in gray on the survey's depth shading; NECOFS's is faceted between its nodes. DOPPIO's is drawn as the model sees it: ROMS gives each 7 km cell one depth at its center and, between centers, takes the means of the neighbors' depths, so its bed is continuous; each cell is four facets meeting at its center, with the surrounding cells' mean depth at each corner. Its layers and the cells drawn above follow the same corners. Both: the model's bed colored by its depth minus the survey's under each element, blue where the model is shallower and orange where it is deeper, full color at 200 m. Model depths are relative to each model's mean sea level, the survey's to its own datum (close to mean sea level offshore).";
+  "Survey: NOAA NCEI Coastal Relief Model at 150 m. Model: the model's own bed, in gray. Both: model depth minus survey depth, blue where the model is shallower, orange where deeper, full color at 200 m.";
 const LINES =
-  "Long lines traced in 3D through the model's own cells at the record shown, with its vertical velocity w (NECOFS: FVCOM's ww; DOPPIO: ROMS's w at the layer centers), seeded at 15, 50 and 85% of the depth and kept evenly spaced in plan view (Jobard and Lefer 1997, as the 2D page's streamlines): about a thirtieth of the box's width apart at one seed depth, a twentieth with all three. A line grows both ways from its seed until it comes within half that spacing of another line at its seed depth, leaves the box, meets horizontal flow below 0.5 cm/s, or reaches the box's diagonal in length. Each step is a third of the local cell's size (100 to 800 m) and at most an hour of travel. u, v and w are averaged to the cells' corners and interpolated linearly inside each triangle, so a line runs on across cell edges, and linearly in depth between the centers of the layers drawn. Colored by w, blue down and brown up, on a square-root scale to full color at 1 mm/s (or by speed). Streamlets move along the lines at the flow's own speed, 30 minutes of travel per second, evenly spaced in travel time (three line spacings apart at the lines' median speed); each is a head at full opacity with a tail a third of the gap long. Line opacity, under each view's Adjust, sets the lines' opacity between streamlets (0.3 by default); \"at\" keeps one seed depth. With Model cells on Levels or Depth, the lines are traced instead in the plane shown (the band's top face, or the depth plane, which ends at the model's bed) from u and v alone, from one set of seeds, and colored by w there. On the dark ground the lines add light, so they brighten where they bunch. A new record's lines fade in over half a second. They are the flow at one instant, not where the water goes over the following hours, and w changes faster than u and v. Depth is exaggerated with the view, so a line's slope on screen is that many times its true slope.";
+  "Traced in 3D from u, v and w at the hour shown, seeded at 15, 50 and 85% of depth, evenly spaced in plan view. Colored by w (blue down, brown up) or by speed. Streamlets travel 30 minutes of flow per second. On Levels or Depth, lines follow the plane shown. A snapshot of the flow, not paths over time.";
 const COMMON = {
   volume: true,
   allLayers: false,
@@ -147,7 +147,7 @@ const MODELS = [
       aria: "3D view of NECOFS model currents and seabed on the New England shelf break",
       credit: "Currents model: NECOFS/UMASSD (FVCOM GOM7, UMass Dartmouth SMAST). Seabed: NOAA NCEI.",
       aboutCells:
-        "NECOFS (FVCOM GOM7) currents on the model's own triangles. Volume (the default): each element over each band of layers one translucent prism, colored by horizontal speed on a log scale after cmocean's tempo, as on the site's maps, and more opaque the faster the water (clear below 0.05 m/s, 35% opaque at 1 m/s), so the slack water stays clear. The bands: every fourth of the 45 sigma layers and the bottom layer, each down to the next one shown. Levels: one band alone, following the terrain as the model's layers do; its slider moves it from the surface (0%) to the bed (100%) by fraction of the water column, and each view shows its band holding that fraction. Depth: a level plane at a fixed depth below mean sea level, each cell in the color of the band holding that depth there (nothing interpolated). The plane ends at the model's seabed: it has holes where the model is shallower than the plane and runs through surveyed rock where the model is deeper than the survey (Seabed: Both shows where). 2-hourly records from the latest forecast, each held until the next.",
+        "FVCOM GOM7 currents on the model's own triangles, colored by horizontal speed (log scale, cmocean tempo); slow water is clear. Volume: every fourth of the 45 sigma layers. Levels: one band, surface (0%) to bed (100%). Depth: a flat plane at a set depth, ending at the model's bed. 2-hourly records from the latest forecast.",
     },
   },
   {
@@ -162,7 +162,7 @@ const MODELS = [
       aria: "3D view of DOPPIO model currents and seabed on the New England shelf break",
       credit: "Currents model: DOPPIO (ROMS, Rutgers University for MARACOOS). Seabed: NOAA NCEI.",
       aboutCells:
-        "DOPPIO (ROMS) currents on the model's own 7 km cells, each drawn as two triangles that share the cell's value. Volume (the default): each cell over each band of layers one translucent prism, colored by horizontal speed on a log scale after cmocean's tempo, as on the site's maps, and more opaque the faster the water (clear below 0.05 m/s, 35% opaque at 1 m/s), so the slack water stays clear. The bands: every fourth of the 40 s-levels and the bottom one, each down to the next one shown. Levels: one band alone, following the terrain as the model's layers do; its slider moves it from the surface (0%) to the bed (100%) by fraction of the water column, and each view shows its band holding that fraction. Depth: a level plane at a fixed depth below mean sea level, each cell in the color of the band holding that depth there (nothing interpolated). The plane ends at the model's seabed: it has holes where the model is shallower than the plane and runs through surveyed rock where the model is deeper than the survey (Seabed: Both shows where). 2-hourly records from the latest forecast, each held until the next.",
+        "ROMS currents on the model's own 7 km cells, colored by horizontal speed (log scale, cmocean tempo); slow water is clear. Volume: every fourth of the 40 s-levels. Levels: one band, surface (0%) to bed (100%). Depth: a flat plane at a set depth, ending at the model's bed. 2-hourly records from the latest forecast.",
     },
   },
 ] as const;
@@ -1153,7 +1153,16 @@ function writeViewUrl(): void {
   }, 400);
 }
 
+/** The (i) dialog: how to use the views. */
+function wireHelp(): void {
+  const about = $("about-dialog") as HTMLDialogElement;
+  $("s3-info").addEventListener("click", () => about.showModal());
+  $("about-close").addEventListener("click", () => about.close());
+  about.addEventListener("click", (e) => e.target === about && about.close()); // a click on the backdrop
+}
+
 async function main(): Promise<void> {
+  wireHelp();
   wireBox();
   wireWeek();
   wireUnits();

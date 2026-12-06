@@ -66,10 +66,6 @@
         <label class="s3-box">Model cells <select data-k="cells">
           <option value="volume">Volume</option><option value="level">Levels</option><option value="depth">Depth</option>
           <option value="none">None</option></select></label>
-        <label class="s3-box s3-range" data-cm="level" hidden>Level <b data-v="level">0</b>%
-          <input type="range" data-k="level" min="0" max="100" step="1" value="0" aria-label="Level, percent of the water column from the surface" /></label>
-        <label class="s3-box s3-range" data-cm="depth" hidden>Depth <b data-v="depth">100</b> m
-          <input type="range" data-k="depth" min="0" max="3000" step="5" value="100" aria-label="Depth of the level plane, meters below mean sea level" /></label>
         <label class="s3-box">Seabed <select data-k="bed">
           <option value="dem">Survey</option><option value="necofs">Model</option><option value="both">Both</option>
           <option value="none">None</option></select></label>
@@ -79,6 +75,10 @@
           colored by <select data-k="lineColor" aria-label="Streamline color"><option value="w">up or down</option><option value="speed">speed</option></select>
           <span data-sl-at>at <select data-k="lineDepth" aria-label="Streamline seed depth"><option value="all">all depths</option>
             <option value="0">15% of depth</option><option value="1">50% of depth</option><option value="2">85% of depth</option></select></span><span data-sl-plane hidden></span></span>
+        <label class="s3-box s3-range" data-cm="level" hidden>Level <b data-v="level">0</b>%
+          <input type="range" data-k="level" min="0" max="100" step="1" value="0" aria-label="Level, percent of the water column from the surface" /></label>
+        <label class="s3-box s3-range" data-cm="depth" hidden>Depth <b data-v="depth">100</b> m
+          <input type="range" data-k="depth" min="0" max="3000" step="5" value="100" aria-label="Depth of the level plane, meters below mean sea level" /></label>
       </div>
 
       <div class="s3-grid">

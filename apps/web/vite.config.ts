@@ -63,7 +63,18 @@ function localData(stationPages: string[]): Plugin {
             res.end(body.subarray(a, b + 1));
           } else res.end(body);
         } catch {
-          next();
+          // With LHZN_DEV_TILES=remote, a file missing from the local copy comes from the live tile store.
+          if (process.env.LHZN_DEV_TILES !== "remote") return next();
+          try {
+            const path = (req.url ?? "").replace(/^\/+/, "");
+            const r = await fetch(`https://tiles.lhzn.blue/${path}`, { headers: req.headers.range ? { range: String(req.headers.range) } : {} });
+            if (!r.ok) return next();
+            res.statusCode = r.status;
+            for (const h of ["content-type", "content-range"]) if (r.headers.get(h)) res.setHeader(h, r.headers.get(h)!);
+            res.end(Buffer.from(await r.arrayBuffer()));
+          } catch {
+            next();
+          }
         }
       });
       server.middlewares.use("/data/", async (req, res, next) => {

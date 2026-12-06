@@ -3,7 +3,9 @@
 /* Compound selectors (.mg-x.sh-x): the build may load models-page.css after this file, and these must win. */
 .mg-main.sh-main { max-width: none; }
 .mg-map.sh-map { height: clamp(420px, calc(100svh - 230px), 1100px); }
-.sh-keyrow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 24px; margin: 0 0 10px; }
+/* The controls first, in one place whatever the field; the key under them, as wide as it needs. */
+.sh-keyrow { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 0 0 10px; }
+.sh-ctrls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 24px; }
 .mg-key.sh-key { margin: 0; transition: opacity 0.2s; }
 .sh-key.sh-off { opacity: 0.35; }
 .sh-depth { display: inline-flex; align-items: center; gap: 6px; font: 700 9.5px/1.2 var(--sans); letter-spacing: 0.2em; text-transform: uppercase; color: var(--dim); }

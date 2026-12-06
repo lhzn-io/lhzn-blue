@@ -34,6 +34,7 @@
 .s3-layers { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin-top: 12px; }
 .s3-layers[hidden], .s3-layers [hidden] { display: none; }
 .s3-layers b { font-weight: 400; color: var(--ink); }
+.s3-layers b[data-v] { display: inline-block; min-width: 4ch; text-align: right; font-variant-numeric: tabular-nums; } /* the slider reading keeps its width as it changes */
 .s3-layers input[type="checkbox"] { accent-color: var(--accent); margin: 0 5px 0 0; vertical-align: -2px; }
 .s3-layers input[type="range"] { width: 110px; margin-left: 6px; accent-color: var(--accent); vertical-align: middle; }
 .s3-layers .s3-check { cursor: pointer; }

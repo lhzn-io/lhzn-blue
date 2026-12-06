@@ -52,7 +52,7 @@ const STYLES = BASEMAP_STYLES;
 type Theme = keyof typeof STYLES;
 const ARROW = { light: "#1c2a48", dark: "#f4f1e8" };
 const PLAY_MS = 900;
-const OPEN_BOUNDS: [number, number, number, number] = [-76.5, 35.0, -64.5, 45.3]; // Cape Hatteras to Nova Scotia
+const OPEN_BOUNDS: [number, number, number, number] = [-71.654, 39.257, -68.864, 42.275]; // Cape Cod and Nantucket Shoals to the shelf break, close enough for NECOFS's own triangles
 const NATIVE_MIN_ZOOM = 7; // below this, NECOFS's cells are a pixel or less: the averaged view
 const MAX_NATIVE = window.matchMedia("(pointer: coarse)").matches ? 25_000 : 50_000; // NECOFS cells drawn at once
 const CACHE_CELLS = 250_000; // NECOFS tile cells kept in memory, oldest dropped first
@@ -1184,6 +1184,8 @@ function makeMap(p: Panel, bounds: [number, number, number, number]): void {
     pitchWithRotate: false,
   });
   p.map = map;
+  // The opening view keeps NECOFS's own triangles in a narrow panel too: no farther out than they are drawn.
+  if (bounds === OPEN_BOUNDS && map.getZoom() < NATIVE_MIN_ZOOM) map.setZoom(NATIVE_MIN_ZOOM);
   map.touchZoomRotate.disableRotation();
   map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
   const collapse = () => box.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");

@@ -50,8 +50,8 @@ flowchart LR
 | `/long-island-sound/forecasts/scores/` | forecast scores against the buoys |
 | `/long-island-sound/models/` | wind models compared |
 | `/long-island-sound/tides/` | reading the tides |
-| `/about/`, `/references/`, `/terms/` | credits and limitations, the sources cited, terms of use |
-| `/docs/` | methods and sources: each layer, the data and their processing, design principles (`docs/src/`) |
+| `/about/`, `/terms/` | credits and limitations, terms of use |
+| `/docs/` | methods and sources: each layer, the comfort index, the ocean models and 3D views, the data and their processing, design principles, references (`docs/src/`) |
 | `/data/v1/*` | the pages' data files (same-origin, throttled) |
 
 Source types on a waterway page:

@@ -33,6 +33,15 @@ interface PaneOpts {
   onReady?: (range: { t0: number; t1: number }) => void;
 }
 
+/** Each About section's full method in the docs. */
+const DOCS = {
+  cells: "/docs/ocean-models/3d/#s3d-cells",
+  profile: "/docs/ocean-models/3d/#s3d-profile",
+  curtains: "/docs/ocean-models/3d/#s3d-curtains",
+  bed: "/docs/ocean-models/3d/#s3d-sound",
+  exag: "/docs/ocean-models/3d/#s3d-exag",
+};
+
 /** The places: where each one's data are, and what the pane needs to know before they load. */
 const PLACES = {
   sound: {
@@ -48,9 +57,9 @@ const PLACES = {
       curtains: {
         axis: { section: true, name: "Along the Sound", pos: "flood", neg: "ebb", posTo: "toward Throgs Neck", negTo: "toward The Race" },
       },
-      curtainNote:
-        "Along the Sound: every layer of the elements on a line from Throgs Neck through the western, central and eastern basins to The Race, coloured by the current along the line.",
+      curtainNote: "Along the Sound: Throgs Neck to The Race.",
       boxNote: "The map's box, from Throgs Neck to Block Island Sound and 20 km of the ocean.",
+      docs: DOCS,
     },
   },
   east: {
@@ -61,9 +70,9 @@ const PLACES = {
       title: "Eastern Long Island Sound, 3D",
       exag: 40,
       exagMax: 80,
-      curtainNote:
-        "Across The Race: a line at 19 deg through its middle, coloured by the flow toward 289 deg. Along the Thames: a line at 337 deg through the meter. Each bearing is the model's principal axis of depth-mean flow over the window at the line's middle element.",
+      curtainNote: "Across The Race, and along the Thames through the meter.",
       boxNote: "Box 21 by 28 km, from New London to The Race and Plum Gut.",
+      docs: DOCS,
     },
   },
 } as const;

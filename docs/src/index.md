@@ -13,6 +13,16 @@ layers/index
 layers/map
 layers/plots
 layers/drawing-flow
+layers/comfort-index
+```
+
+```{toctree}
+:maxdepth: 2
+:caption: Ocean models
+
+ocean-models/index
+ocean-models/3d
+ocean-models/seabed
 ```
 
 ```{toctree}
@@ -22,6 +32,7 @@ layers/drawing-flow
 sources
 processing/observations
 processing/forecasts
+processing/measured-currents
 conventions
 ```
 

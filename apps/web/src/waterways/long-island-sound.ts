@@ -48,7 +48,7 @@ export const LONG_ISLAND_SOUND: StationDataWaterway = {
       "window lifts them all. This is a working rule, to be checked against the operator's servicing dates; early in a fouling climb it can " +
       "miss days. The river input beside it, the USGS sensor on the Connecticut River, is serviced and reviewed. NTU (these buoys) and FNU (the USGS " +
       "sensor) are close but not identical units. This view will carry the turbidity field as it comes: a surface map first, then a modelled field. " +
-      `Nearshore, in the Sound's bays and harbors, <a href="/references/#sts_monitoring">Save the Sound</a>'s Unified Water Study measures turbidity, oxygen and chlorophyll.`,
+      `Nearshore, in the Sound's bays and harbors, <a href="/docs/references/#sts_monitoring">Save the Sound</a>'s Unified Water Study measures turbidity, oxygen and chlorophyll.`,
   outage: {
     // What UConn reported about the outage (by email, Oct 16, 2026); shown only while the server is unreachable.
     operator: "UConn reports its data server is being upgraded, expected back by mid-November 2026; the Western Sound buoy has a hardware fault awaiting ship time (as of Oct 16).",

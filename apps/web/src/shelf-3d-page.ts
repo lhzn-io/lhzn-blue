@@ -134,6 +134,13 @@ const COMMON = {
   bedDiff: 200,
   aboutBed: SEABED,
   boxNote: BOX.boxNote,
+  docs: {
+    cells: "/docs/ocean-models/3d/#s3d-cells",
+    lines: "/docs/layers/drawing-flow/#lines-3d",
+    moorings: "/docs/processing/measured-currents/#meas-pioneer-3d",
+    bed: "/docs/ocean-models/seabed/",
+    exag: "/docs/ocean-models/3d/#s3d-exag",
+  },
 };
 const MODELS = [
   {

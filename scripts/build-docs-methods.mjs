@@ -94,7 +94,9 @@ function entry(key) {
   for (const [k, v] of Object.entries(m.byVariable ?? {})) rows.push([`For ${VARIABLE_NAMES[k]}`, v]);
   let out = `(method-${key})=\n### ${m.title}\n\n`;
   out += rows.map(([label, v]) => `${label}\n: ${text(v, refs)}\n`).join("\n");
-  if (m.more) out += `\n[${m.more.text}](${SITE}${m.more.href})\n`;
+  // A page in the docs links as a docs page (a relative link Sphinx checks); any other as an address on the site.
+  const docsPage = m.more?.href.match(/^\/docs\/([a-z0-9/-]+?)\/?$/);
+  if (m.more) out += `\n[${m.more.text}](${docsPage ? `/${docsPage[1]}.md` : `${SITE}${m.more.href}`})\n`;
   if (refs.length) out += `\nReferences: ${refs.map((k, i) => `[${i + 1}] {ref}\`${REF_LABELS[k] ?? k} <ref-${k}>\``).join("; ")}.\n`;
   return out;
 }

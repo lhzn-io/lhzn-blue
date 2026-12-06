@@ -52,7 +52,7 @@ export function stationAboutHtml(d: StationData, page: { recordLine(d: StationDa
     const parts = [["Topside", s.topside], ["Surface", s.surface], ["Mid-depth", s.mid], ["Bottom", s.bottom]].filter(([, v]) => v);
     rows += row(
       "Sensors",
-      `${escHtml(s.platform)}, as LISICOS lists its 2019 configuration (<a href="/references/#lisicos">reference</a>).` +
+      `${escHtml(s.platform)}, as LISICOS lists its 2019 configuration (<a href="/docs/references/#lisicos">reference</a>).` +
         `<ul class="about-sensors">${parts.map(([l, v]) => `<li><b>${l}:</b> ${escHtml(v!)}</li>`).join("")}</ul>`,
     );
   }

@@ -522,9 +522,9 @@ function render(): void {
       <dt>NECOFS minus survey</dt><dd>${summary(sec.necofs, sec.survey)}</dd>
       <dt>DOPPIO minus survey</dt><dd>${summary(sec.doppio, sec.survey)}</dd>
     </dl>
-    <p class="sh-sec-note">Depths positive down. NECOFS (UMass Dartmouth; NECOFS/UMASSD): its depth at the mesh's nodes, interpolated in each
-      triangle${layers ? "; gray lines, its 45 sigma layers at rest" : ""}. DOPPIO (Rutgers): its depth at each 7 km cell's center, with the means of the neighbors' at the corners between (as ROMS's grid interpolates)${hasD && dlayers ? "; dashed lines, every fourth of its 40 s-levels at rest" : ""}. Survey: ${sec.sources.join("; ")}.
-      Model depths are relative to each model's mean sea level, the survey's to its own datum. Not for navigation.</p>`;
+    <p class="sh-sec-note">Depths positive down. NECOFS (UMass Dartmouth; NECOFS/UMASSD): its depth at the mesh's nodes${layers ? "; gray lines, its 45 sigma layers at rest" : ""}.
+      DOPPIO (Rutgers): its depth at each 7 km cell's center${hasD && dlayers ? "; dashed lines, every fourth of its 40 s-levels at rest" : ""}. Survey: ${sec.sources.join("; ")}.
+      Not for navigation. <a href="/docs/ocean-models/seabed/">Docs</a></p>`;
 }
 
 /** Open the dialog for a point; the data load on first use. */

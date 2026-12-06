@@ -1,18 +1,26 @@
-/** The comfort index's methodology page (/about/comfort-index/): the formula for the boat chosen, and a worked example
- * from one hour's model values at WLIS. Both are built from the index's own constants and rules (comfort-thresholds.ts),
- * so the page's arithmetic is the index's: the example's result is comfortLevel's, and its steps are drawn from the
- * same branches. The (i) on the comfort entry stays short and links here. */
-import "./landing";
-import { BOATS, BOAT_ORDER, COMFORT_WORDS, boatPickerHtml, comfortLevel, stepLevel, stepScore, type Boat } from "./comfort-thresholds";
+#!/usr/bin/env node
+/**
+ * Write the docs site's comfort index page (docs/src/layers/comfort-index.md) from the index's own constants and
+ * rules in apps/web/src/comfort-thresholds.ts: the formula for each boat, and one hour at WLIS worked through it. The
+ * example's result lines are comfortLevel's own, so the page and the map cannot disagree. Run after editing
+ * comfort-thresholds.ts (Node 22.18 or later reads the .ts file directly):
+ *
+ *     node scripts/build-docs-comfort.mjs
+ *
+ * The page is committed, so the docs build needs no Node. /about/comfort-index/ redirects to it (worker/src/index.ts).
+ */
+import { writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { BOATS, BOAT_ORDER, COMFORT_WORDS, comfortLevel, stepLevel, stepScore } from "../apps/web/src/comfort-thresholds.ts";
 
+const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const OUT = "docs/src/layers/comfort-index.md";
 const FT = 3.28084;
-const r2 = (v: number) => (Math.round(v * 100) / 100).toFixed(2);
-const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-/** One block per line, each wrapping under its own hanging indent on a narrow screen. */
-const pre = (lines: string[]) => `<pre class="ci-pre">${lines.map((s) => `<span>${s ? esc(s) : "&nbsp;"}</span>`).join("")}</pre>`;
+const r2 = (v) => (Math.round(v * 100) / 100).toFixed(2);
 
 /** The formula for a boat: inputs, the step score, its factors with their steps, and how they combine. */
-function formulaLines(boat: Boat): string[] {
+function formulaLines(boat) {
   const b = BOATS[boat];
   const kayak = boat === "kayak";
   const breakH = (0.3 * b.loa) / 1.8; // the Hs at which 1.8 Hs reaches 30% of the length
@@ -72,14 +80,14 @@ const EX = {
     ["L", "0", "the 21Z wind-against-tide frame: no wind against tide in the WLIS cell"],
     ["A", "0", "no advisory in force for zone ANZ335 (the last small craft advisory ended Nov 13, 23Z)"],
     ["Ta", "46.5 F", "HRRR air temperature at 2 m (a kayak's input only)"],
-  ] as [string, string, string][],
+  ],
 };
 
 /** One factor's step score, with the branch it falls in and the arithmetic. */
-function stepLine(label: string, sym: string, v: number, s: number[], unit: string): string {
+function stepLine(label, sym, v, s, unit) {
   const f = stepScore(v, s);
   const lv = stepLevel(v, s);
-  const fmt = (x: number) => `${+x.toFixed(2)}`;
+  const fmt = (x) => `${+x.toFixed(2)}`;
   const arith =
     v < s[0] ? `${sym} < s1: f = ${fmt(v)} / ${fmt(s[0])}`
     : v < s[1] ? `s1 <= ${sym} < s2: f = 1 + (${fmt(v)} - ${fmt(s[0])}) / (${fmt(s[1])} - ${fmt(s[0])})`
@@ -89,10 +97,10 @@ function stepLine(label: string, sym: string, v: number, s: number[], unit: stri
 }
 
 /** The example worked through for one boat, step by step; the result line is comfortLevel's own. */
-function exampleLines(boat: Boat): string[] {
+function exampleLines(boat) {
   const b = BOATS[boat];
-  const out: string[] = [`${b.name.toUpperCase()}`];
-  const scores: [string, number, number][] = [];
+  const out = [`${b.name.toUpperCase()}`];
+  const scores = [];
   out.push(stepLine("wind", "W", EX.W, b.wind, "kt"));
   scores.push(["wind", stepScore(EX.W, b.wind), stepLevel(EX.W, b.wind)]);
   out.push(stepLine("waves", "H", EX.H, b.hs, "m"));
@@ -109,46 +117,60 @@ function exampleLines(boat: Boat): string[] {
   out.push(`  advisory: A = ${EX.A}: no floor`);
   if (boat === "kayak") out.push(K >= 3 ? `  cold (120 rule): K is already 3: no step, whatever the air and water` : `  cold (120 rule): needs Tw (not read for this example)`);
   else out.push(`  water temperature: not an input for this boat`);
-  // The index's own function, on the same inputs: the line below is its result, not this page's.
+  // The index's own function, on the same inputs: the line below is its result, not this script's.
   const c = comfortLevel({ kt: EX.W, hs: EX.H, curKt: NaN, wl: EX.L, sst: NaN, airF: EX.airF }, boat);
   if (c) out.push(``, `  index = ${r2(c.score)}:  ${COMFORT_WORDS[c.level]}, set by the ${scores.reduce((a, x) => (x[1] > a[1] ? x : a))[0]}`);
   return out;
 }
 
-function render(root: HTMLElement, boat: Boat): void {
-  const b = BOATS[boat];
-  root.innerHTML = `
-    <h2 id="formula">The formula</h2>
-    <p class="prose">For the boat chosen; the steps are judgements for typical boats of each length, not a standard.</p>
-    <div class="ci-boats">${boatPickerHtml(boat)}</div>
-    ${pre(formulaLines(boat))}
-    <h2 id="example">Worked example: a marginally uncomfortable hour</h2>
-    <p class="prose">${EX.where}, ${EX.when}. A wind just past 15 kt with a short, low chop: for a center console, the
-    wind sits just over its Uncomfortable step and the waves in Moderate. The inputs, as the index read them at that hour:</p>
-    <table class="ci-inputs"><tbody>${EX.sources.map(([k, v, s]) => `<tr><th>${k}</th><td>${v}</td><td>${s}</td></tr>`).join("")}</tbody></table>
-    ${pre(exampleLines("console"))}
-    <p class="prose">The same hour for a kayak: the wind alone is past its Discomfort step (15 kt), so the index is Discomfort before the
-    current or the cold is looked at. A current would raise the score only above 2 kt, and the 120 rule adds a level only below
-    Discomfort, so neither is read here.</p>
-    ${pre(exampleLines("kayak"))}
-    ${boat !== "console" && boat !== "kayak" ? `<p class="prose">For a ${b.name.toLowerCase()} the same hour reads:</p>${pre(exampleLines(boat))}` : ""}
-    <p class="prose">The result lines are computed by the index's own rules on these inputs, so the page and the map cannot disagree.
-    The code is open source: <a href="https://github.com/lhzn-io/lhzn-blue/blob/main/apps/web/src/comfort-thresholds.ts">comfort-thresholds.ts</a>.</p>`;
-}
+const block = (lines) => ["```text", ...lines, "```"].join("\n");
+const feet = (k) => Math.round(BOATS[k].loa * FT);
 
-const root = document.getElementById("ci-root");
-if (root) {
-  let boat: Boat = "console";
-  try {
-    const s = localStorage.getItem("lhzn-blue-boat");
-    if (s && (BOAT_ORDER as string[]).includes(s)) boat = s as Boat;
-  } catch {
-    /* private mode */
-  }
-  render(root, boat);
-  root.addEventListener("click", (e) => {
-    const btn = (e.target as Element).closest<HTMLButtonElement>("button[data-boat]");
-    if (btn) render(root, btn.dataset.boat as Boat);
-  });
-  if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
-}
+const md = [
+  "<!-- Generated by scripts/build-docs-comfort.mjs from apps/web/src/comfort-thresholds.ts; edit that file, not this one. -->",
+  "",
+  "# How the comfort index is computed",
+  "",
+  "The comfort index places an hour on the water between Comfortable and Discomfort for a type of boat, from forecast " +
+    "wind, waves, wind against tide and, for kayaks, the current and the cold. This page gives the formula for each " +
+    "boat and works one hour through it. The short version: {ref}`Comfort for small craft <method-comfort>`. The " +
+    "site's [limitations](https://longhorizon.blue/about/#limits) apply: an indicative index derived from forecasts, " +
+    "not a determination of whether to go.",
+  "",
+  "(formula)=",
+  "## The formula",
+  "",
+  "The steps are judgments for typical boats of each length, not a standard.",
+  "",
+  ...BOAT_ORDER.flatMap((k) => [`(formula-${k})=`, `### ${BOATS[k].name}, about ${feet(k)} ft`, "", block(formulaLines(k)), ""]),
+  "(example)=",
+  "## Worked example: a marginally uncomfortable hour",
+  "",
+  `${EX.where}, ${EX.when}. A wind just past 15 kt with a short, low chop: for a center console, the wind sits just ` +
+    "over its Uncomfortable step and the waves in Moderate. The inputs, as the index read them at that hour:",
+  "",
+  "| Input | Value | Source |",
+  "| :--- | :--- | :--- |",
+  ...EX.sources.map(([k, v, s]) => `| ${k} | ${v} | ${s} |`),
+  "",
+  block(exampleLines("console")),
+  "",
+  "The same hour for a kayak: the wind alone is past its Discomfort step (15 kt), so the index is Discomfort before the " +
+    "current or the cold is looked at. A current would raise the score only above 2 kt, and the 120 rule adds a level " +
+    "only below Discomfort, so neither is read here.",
+  "",
+  block(exampleLines("kayak")),
+  "",
+  "The same hour for the other two boats:",
+  "",
+  block(exampleLines("skiff")),
+  "",
+  block(exampleLines("big")),
+  "",
+  "The result lines are computed by the index's own rules on these inputs, so the page and the map cannot disagree. " +
+    "Code: [comfort-thresholds.ts](https://github.com/lhzn-io/lhzn-blue/blob/main/apps/web/src/comfort-thresholds.ts).",
+  "",
+].join("\n");
+
+writeFileSync(resolve(REPO, OUT), md);
+console.log(`wrote ${OUT}`);

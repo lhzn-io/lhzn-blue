@@ -15,7 +15,7 @@ Method
 Caveats
 : An indicative index derived from forecasts, not a determination of whether to go. Excludes gusts, visibility and thunderstorms. More than 24 hours back it rests on wind alone. The thresholds are judgments for typical boats of each length, not a standard; the code is open source (github.com/lhzn-io/lhzn-blue), so anyone can set their own and build an index on the same method.
 
-[How the index is computed, with a worked example](https://longhorizon.blue/about/comfort-index/)
+[How the index is computed, with a worked example](/layers/comfort-index.md)
 
 (method-map-comfort)=
 ### Comfort index (map)

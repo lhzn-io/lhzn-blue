@@ -64,11 +64,15 @@ Context for AI developer agents working in `lhzn-io/lhzn-blue`. Human entry poin
     `docs/references.bib`), `waterway/prompt.ts` (the prompt, and Collect wired to `@lhzn-io/collect`), `hints.ts`,
     `suggest.ts`, `site.css` (layout; imports the tokens and Collect's styles from the packages).
 - `docs/src/`: the methods and sources site (Sphinx, MyST, `lhzn-sphinx-theme`), served at `/docs/`. `layers/map.md`,
-  `layers/plots.md` and `references.md` are generated (`scripts/build-docs-methods.mjs` from `methods.ts`,
-  `scripts/build-references.py` from the .bib): rerun them after editing either source. Build:
-  `scripts/build-docs.sh` (dirhtml, `-W`). Public: methods and sources only, no runbooks, quotas or budgets.
+  `layers/plots.md`, `layers/comfort-index.md` and `references.md` are generated (`scripts/build-docs-methods.mjs`
+  from `methods.ts`, `scripts/build-docs-comfort.mjs` from `comfort-thresholds.ts`, `scripts/build-references.py`
+  from the .bib): rerun them after editing a source. `ocean-models/` (the shelf pages and both 3D views) is
+  hand-written; the pages' short About texts link into it. Build: `scripts/build-docs.sh` (dirhtml, `-W`), then
+  `scripts/check-docs-links.mjs` checks every `/docs/...#anchor` the app links. Public: methods and sources only, no
+  runbooks, quotas or budgets. `/references/` and `/about/comfort-index/` redirect into the docs (the Worker's
+  `MOVED_PAGES`).
 - `apps/web/` pages: `/` (landing), `/long-island-sound/` with `forecast/`, `models/` and `tides/`, `/about/`,
-  `/references/`, `/terms/`, and unlisted pages (any page not in `public/sitemap.xml`). `public/` holds
+  `/terms/`, and unlisted pages (any page not in `public/sitemap.xml`). `public/` holds
   `basins.geojson`, `references.bib`, `_headers`, `robots.txt` and `sitemap.xml`.
 - `worker/src/index.ts`: static assets plus the files listed in `FILES` under `/data/v1/`, from the `DATA` KV
   binding, same-origin (no CORS) and throttled per client by the `LIMITER` binding. It does no data processing.

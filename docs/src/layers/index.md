@@ -22,4 +22,8 @@ A script collects the site's (i) notes from `apps/web/src/methods.ts`, the site'
 - [Station plots and readouts](plots.md)
 
 [Drawing flow and waves](drawing-flow.md) covers streamlines and crests. The comfort index formula, with a worked
-example: [How the comfort index is computed](https://longhorizon.blue/about/comfort-index/).
+example: [How the comfort index is computed](comfort-index.md).
+
+## Northeast U.S. Shelf views
+
+The shelf's model pages, their 3D views and the seabed sections: [Ocean models](../ocean-models/index.md).

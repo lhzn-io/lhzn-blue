@@ -65,6 +65,7 @@ besides the ones above (without them the pane is the Sound's):
 | `volume: true` | Model cells "Volume", the default: each element over each drawn band one translucent prism in its speed's color, more opaque the faster (clear below 0.05 m/s, 35% at 1 m/s), sides and faces left out between neighbors of one color, sorted back to front as the view moves |
 | `allLayers: false` | no "All layers" choice (the stacked sheets) |
 | `aboutLines` | the About paragraph for the streamlines |
+| `docs` | `{ cells, lines, profile, moorings, curtains, bed, exag }`: each About section's full method in the site's docs, linked as "Docs" at the section's end; a section without one has no link |
 | `panelLayers: false` | the page draws the layer choices (cells, seabed, mesh, section line, streamlines) and sets them with `setState`; the view's panel keeps Vertical, the Adjust sliders (open) and Reset |
 | `lineOpacity` | the streamlines' default opacity between marks (default 0.5) |
 

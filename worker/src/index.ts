@@ -181,10 +181,14 @@ const MOVED_PATH = /^\/(?:piscataqua|portsmouth-harbor)(\/currents)?(?:\/.*)?$/;
 const SHELF_PATH = /^\/northeast-shelf\/?$/;
 const SHELF_MODELS = "/northeast-shelf/ocean-models/";
 
-/** Pages that moved within a waterway: the old address (any case, with or without its trailing slash) to the new,
- * permanently, the query along. "Forecast verification" became "Forecast scores" under Forecasts (2026-12). */
+/** Pages that moved on the site: the old address (any case, with or without its trailing slash) to the new,
+ * permanently, the query along; the browser keeps a #hash. "Forecast verification" became "Forecast scores" under
+ * Forecasts (2026-12). The references and the comfort index method moved into the docs (2026-12); the docs'
+ * references page keeps each entry's anchor by key, so /references/#key still lands on the entry. */
 const MOVED_PAGES: Record<string, string> = {
   "/long-island-sound/forecast": "/long-island-sound/forecasts/scores/",
+  "/references": "/docs/references/",
+  "/about/comfort-index": "/docs/layers/comfort-index/",
 };
 
 /** A page: a station's address serves its waterway's page; anything else, the static assets. */

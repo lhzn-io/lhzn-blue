@@ -15,6 +15,39 @@ fixed screen distance ({ref}`Ware, Kelley and Pilar, 2014 <ref-ware2014improving
   times one common factor: 1 m/s crosses the view in 20 s.
 - Lines show the flow at the selected hour, not a water parcel's path over the tide.
 
+(lines-3d)=
+## Streamlines in 3D
+
+The [3D views](../ocean-models/3d.md) of the shelf trace long lines through each model's own cells at the record
+shown, with its vertical velocity w (NECOFS: FVCOM's `ww`; DOPPIO: ROMS's w at the layer centers).
+
+- **Seeds** at 15, 50 and 85% of the depth, kept evenly spaced in plan view by the same
+  {ref}`Jobard and Lefer (1997) <ref-jobard1997evenly>` method as the maps: about a thirtieth of the box's width
+  apart at one seed depth, a twentieth with all three.
+- **Growth:** a line grows both ways from its seed until it comes within half that spacing of another line at its
+  seed depth, leaves the box, meets horizontal flow below 0.5 cm/s, or reaches the box's diagonal in length.
+- **Steps:** a third of the local cell's size (100 to 800 m), at most an hour of travel each.
+- **Interpolation:** u, v and w are averaged to the cells' corners and interpolated linearly inside each triangle, so
+  a line runs on across cell edges; in depth, linearly between the centers of the layers drawn. A line keeps 1 m
+  inside the water.
+- **Color:** by w, blue down and brown up, on a square-root scale to full color at 1 mm/s; or by speed.
+- **Streamlets** move along the lines at the flow's own speed, 30 minutes of travel per second, evenly spaced in
+  travel time (three line spacings apart at the lines' median speed). Each is a head at full opacity with a tail a
+  third of the gap long. Between streamlets a line is drawn at the Line opacity set under each view's Adjust (0.3 by
+  default). On the dark ground the lines add light, so they brighten where they bunch. A new record's lines fade in
+  over half a second.
+- A line's slope on screen is the vertical exaggeration times its true slope.
+
+(lines-plane)=
+## Lines in a plane
+
+With Model cells on Levels or Depth, the lines are traced in the plane shown instead: the band's top face, or the
+depth plane, which ends at the model's bed. They follow u and v alone, from one set of seeds, and are colored by w
+there. Full 3D lines go with Volume.
+
+Both kinds show the flow at one instant, not where the water goes over the following hours; w changes faster than u
+and v.
+
 ## Crests (waves)
 
 - Crest lines run across the travel direction, with a short tick on the downwave side. They follow the NWPS cells

@@ -326,6 +326,7 @@ const CSS = `
 .pqp-about-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px; color: var(--pqp-ink); font-size: 13px; }
 .pqp-about h5 { margin: 10px 0 2px; font-size: 8.5px; font-weight: 700; letter-spacing: 0.22em; text-transform: uppercase; color: var(--pqp-faint); }
 .pqp-about p { margin: 0; max-width: 72ch; }
+.pqp-about .pqp-docs { color: var(--pqp-accent); white-space: nowrap; }
 .pqp-legend[data-collapsed="true"] { padding: 0; background: none; border: 0; }
 .pqp-legend[data-collapsed="true"] .pqp-legbody { display: none; }
 .pqp-exag { font-size: 11px; color: var(--pqp-dim); pointer-events: none; }
@@ -406,6 +407,10 @@ export function mountPane(el, opts = {}) {
     // panelLayers: false: the page draws the layer choices itself (setState); the panel keeps the vertical
     // exaggeration, the Adjust sliders and Reset. levelNote: an element the Levels band's note is written into.
     const PANEL_LAYERS = place.panelLayers !== false;
+    // docs: { cells, lines, profile, moorings, curtains, bed, exag }: the address of each About section's full method,
+    // added as a "Docs" link at the section's end; a section without one has no link.
+    const DOCS = place.docs || {};
+    const docsLink = (k) => (DOCS[k] ? ` <a class="pqp-docs" href="${DOCS[k]}">Docs</a>` : '');
     const levelNoteEl = opts.levelNote && opts.levelNote.nodeType === 1 ? opts.levelNote : null;
 
     const state = {
@@ -513,30 +518,24 @@ export function mountPane(el, opts = {}) {
       <div class="pqp-hud pqp-about" role="dialog" aria-modal="false" aria-label="About the 3D view" hidden>
         <div class="pqp-about-head"><b>About the 3D view</b><button class="pqp-btn" data-act="about-close">Close</button></div>
         <h5>Model cells</h5>
-        ${place.aboutCells ? `<p>${place.aboutCells}</p>` : `<p>NECOFS (FVCOM GOM7) currents on the model's own triangles, each element-layer one flat colour by horizontal
-        speed on a log scale after cmocean's tempo, as on the site's maps (on the dark ground navy at slack through teal
-        to near white at 3 m/s; on the light ground the reverse). ${ALL_LAYERS ? 'Levels: one sigma layer, the surface by default; its slider moves it down the column. Depth: a level plane at a fixed depth, each element in the color of the layer holding it there. All 45 sigma layers on request.'
-        : 'The surface layer.'} Hourly records, each held until the next. Element
-        sides are about 160 m in the Thames and at the Race's edges and 1 to 1.5 km in open water, coarser than the
-        model's harbour meshes.</p>`}
+        <p>${place.aboutCells || `FVCOM GOM7 currents on the model's own triangles, colored by horizontal speed (log scale, cmocean
+        tempo). ${ALL_LAYERS ? 'Levels: one sigma layer. Depth: a flat plane at a set depth. All layers: all 45.' : 'The surface layer.'}
+        Hourly records.`}${docsLink('cells')}</p>
         <h5 data-sl hidden>Streamlines</h5>
-        <p data-sl hidden>${place.aboutLines || ''}</p>
+        <p data-sl hidden>${place.aboutLines || ''}${docsLink('lines')}</p>
         ${MAST ? `<h5>Model profile</h5>
-        <p>NECOFS u, v at the layer centres of the element that holds the Groton current meter (NOAA CO-OPS nl0101,
-        Thames River), every third of its 45 layers (1, 4, ... 43), at the current hourly record; directions true.
-        Coloured on the tracers' teal scale. The meter's own readings are not drawn yet.</p>` : ''}
+        <p>NECOFS u, v at the Groton current meter (NOAA CO-OPS nl0101), every third of its 45 layers, on the teal
+        scale.${docsLink('profile')}</p>` : ''}
         ${HAS.moor && place.aboutMoorings ? `<h5>Moorings</h5>
-        <p>${place.aboutMoorings}</p>` : ''}
+        <p>${place.aboutMoorings}${docsLink('moorings')}</p>` : ''}
         ${HAS_CURTAINS ? `<h5>Curtains</h5>
-        <p>A vertical slice of the model cells along a line, each element-layer one flat colour by the current toward
-        the flood (u sin a + v cos a for the flood bearing a), on a fixed symmetric scale of plus or minus 1.25 m/s,
-        clamped beyond (the Race section's 99th percentile is 1.21 m/s), drawn at 0.8 opacity. ${place.curtainNote || ''}</p>` : ''}
+        <p>A vertical slice of the model cells, colored by the current toward the flood, plus or minus 1.25 m/s.
+        ${place.curtainNote || ''}${docsLink('curtains')}</p>` : ''}
         <h5>Seabed and heights</h5>
-        ${place.aboutBed ? `<p>${place.aboutBed}</p>` : `<p>The model's own faceted bed, shaded, in gray that lightens with depth. NECOFS bed and surface are
-        relative to the model's own mean sea level. No survey seabed is drawn yet.</p>`}
+        <p>${place.aboutBed || `The model's own bed, in gray, relative to its mean sea level.`}${docsLink('bed')}</p>
         <h5>Exaggeration</h5>
         <p>Water and seabed at <span data-v="exag2">${EXAG}</span>x<span${HAS.dem ? '' : ' hidden'}>, land above 2.5 m MSL at <span data-v="landx2">4</span>x</span>.
-        ${place.boxNote || ''}</p>
+        ${place.boxNote || ''}${docsLink('exag')}</p>
       </div>
       <div class="pqp-hud pqp-tip" role="tooltip" hidden></div>
       <div class="pqp-hud pqp-credits">${place.credit || 'Currents model: NECOFS/UMASSD (FVCOM GOM7, UMass Dartmouth SMAST).'}</div>

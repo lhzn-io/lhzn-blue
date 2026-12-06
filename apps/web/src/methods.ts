@@ -2,7 +2,7 @@
  * What each plot and map layer shows, how it is computed, and where it comes from: the text behind every (i) on the
  * page, and (with Collect) the method notes in the "Ask your AI" prompt, so the two never drift apart.
  *
- * Text conventions: `[[key]]` marks a citation of an entry on /references/ (numbered per dialog, in order of first
+ * Text conventions: `[[key]]` marks a citation of an entry on /docs/references/ (numbered per dialog, in order of first
  * use); `{variable}` and `{station}` are filled in from the page.
  */
 
@@ -542,7 +542,7 @@ METHODS.comfort = {
     "An indicative index derived from forecasts, not a determination of whether to go. Excludes gusts, visibility and " +
     "thunderstorms. More than 24 hours back it rests on wind alone. The thresholds are judgments for typical boats of each length, not a standard; the code is open " +
     "source (github.com/lhzn-io/lhzn-blue), so anyone can set their own and build an index on the same method.",
-  more: { href: "/about/comfort-index/", text: "How the index is computed, with a worked example", on: ["/"] },
+  more: { href: "/docs/layers/comfort-index/", text: "How the index is computed, with a worked example", on: ["/"] },
 };
 
 METHODS["map-comfort"] = {
@@ -593,7 +593,7 @@ METHODS.trends = {
 /** Readout labels open the entry for the plot they summarize. */
 export const READOUT_METHOD: Record<string, string> = { level: "tide", tendency: "pressure", stratification: "sb" };
 
-/** Short labels for the references a dialog cites (full entries on /references/). */
+/** Short labels for the references a dialog cites (full entries on /docs/references/). */
 export const REF_LABELS: Record<string, string> = {
   lisicos: "LISICOS, University of Connecticut",
   odonnell2013physical: "O'Donnell et al. (2013), The Physical Oceanography of Long Island Sound",
@@ -669,7 +669,7 @@ export function methodHtml(key: string, ctx: { variable: string; varKey: string;
   const fill = (text: string) =>
     esc(filled(text)).replace(/\[\[([a-z0-9_]+)\]\]/g, (_, k: string) => {
       if (!refs.includes(k)) refs.push(k);
-      return `<sup class="cite"><a href="/references/#${k}">${refs.indexOf(k) + 1}</a></sup>`;
+      return `<sup class="cite"><a href="/docs/references/#${k}">${refs.indexOf(k) + 1}</a></sup>`;
     });
   const caveats = [m.caveats, m.byVariable?.[ctx.varKey as "temp" | "salinity" | "oxygen"]].filter(Boolean).join(" ");
   const rows: [string, string | undefined][] = [
@@ -696,7 +696,7 @@ export function methodHtml(key: string, ctx: { variable: string; varKey: string;
       `<ul class="about-sensors">${parts.map(([l, v]) => `<li><b>${l}:</b> ${esc(v!)}</li>`).join("")}</ul></dd>`;
   }
   const refList = refs.length
-    ? `<ol class="about-refs">${refs.map((k) => `<li><a href="/references/#${k}">${esc(REF_LABELS[k] ?? k)}</a></li>`).join("")}</ol>`
+    ? `<ol class="about-refs">${refs.map((k) => `<li><a href="/docs/references/#${k}">${esc(REF_LABELS[k] ?? k)}</a></li>`).join("")}</ol>`
     : "";
   const more =
     m.more && m.more.on.some((p) => location.pathname.startsWith(p))

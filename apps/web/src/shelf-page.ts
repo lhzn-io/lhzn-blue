@@ -1093,8 +1093,15 @@ function wireField(): void {
   sel.value = field;
   sel.addEventListener("change", async () => {
     field = sel.value as Field;
+    // The satellite comparison is a surface field on archived days: go to the surface, and off the forecast to the
+    // latest day that has a satellite night.
+    if (field === "sst" && depth) {
+      depth = 0;
+      ($("depth") as HTMLSelectElement).value = "0";
+    }
     legend();
     writeUrl();
+    if (field === "sst" && period.kind === "forecast" && (await showSatelliteNight())) return;
     if (!frames.length) return;
     const k = frame;
     frame = -1;
@@ -1102,6 +1109,17 @@ function wireField(): void {
     await setFrame(k);
     void drawSeries();
   });
+}
+
+/** Show the latest archived day with a satellite night: the last day, or the one before when that night's files
+ * came out late (a later run adds them). False when neither has one. */
+async function showSatelliteNight(): Promise<boolean> {
+  for (const d of Object.keys(archived).sort().slice(-2).reverse()) {
+    if (!(await getJson<DayIndex>(`days/${d}/index.json`))?.sst) continue;
+    userTime = false;
+    return showPeriod({ kind: "days", from: d, to: d });
+  }
+  return false;
 }
 
 /** The depth menu: redraw both maps from that depth's files, at the same hour and view. */
@@ -1784,9 +1802,9 @@ async function main(): Promise<void> {
   shownBox = want.bbox?.join(",") ?? null;
   if (want.layers) shown = want.layers;
   wireLayers();
-  depth = want.depth;
-  wireDepth();
   field = want.field;
+  depth = field === "sst" ? 0 : want.depth; // the satellite comparison is at the surface only
+  wireDepth();
   wireField();
   legend(); // the key names the depth
   const [l, d, ...isos] = await Promise.all([
@@ -1841,6 +1859,8 @@ async function main(): Promise<void> {
     e.hidden = false;
     e.textContent = `Nothing archived for ${asked}; showing the latest forecast.`;
   }
+  // The satellite comparison with no period asked for: the latest day that has a satellite night, not the forecast.
+  if (!ok && !want.period && want.t === null && field === "sst") ok = await showSatelliteNight();
   if (!ok) ok = await showPeriod({ kind: "forecast" });
   if (!ok) failed();
 

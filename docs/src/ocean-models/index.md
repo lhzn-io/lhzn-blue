@@ -59,7 +59,7 @@ Scales are fixed: a color means one value every day.
 | Current speed | the site's currents scale: cmocean tempo, logarithmic |
 | Temperature | 0 to 30 °C, cmocean thermal |
 | Salinity | 29 to 37, cmocean haline |
-| Model minus satellite | -3 to +3 °C, blue through gray to red |
+| Model minus satellite | -3 to +3 °C, teal through pale butter to plum; seven one-degree steps, or blended |
 
 cmocean: {ref}`Thyng et al., 2016 <ref-thyng2016cmocean>`. Show: color, streamlines, arrows, grid (cell outlines) and
 depth lines, each on or off on both maps; with the color off, the two grids and their depths compare alone.
@@ -97,12 +97,31 @@ On past days, the field "vs satellite SST" sets each model's surface temperature
 sea surface temperature ({ref}`NOAA/NESDIS STAR <ref-acspo_l3s_leo>`, from NOAA CoastWatch; nights more than a year
 old from {ref}`NASA PO.DAAC's archive <ref-acspo_l3s_leo_podaac>` of the same product).
 
-- Night passes of two polar orbits, 2 km, clear-sky pixels only. Cloud gaps stay gaps.
+- Night passes of two polar orbits, 2 km, clear-sky pixels only. A cell with no clear pixel gets a flat gray cloud tint.
 - Each pixel is compared with the model hour nearest its own time, then averaged in the model cell holding it
   (DOPPIO's nearest cell; NECOFS's triangle). A NECOFS element smaller than a pixel takes the pixel it lies in.
-- Color: model minus satellite, blue where the model is cooler, red where it is warmer, -3 to +3 °C. Under each
+- Color: model minus satellite, teal where the model is cooler, plum where it is warmer, -3 to +3 °C. Seven flat
+  classes by default, the zero from -0.5 to +0.5 °C; **Steps** (in Show) off blends between them. Under each
   map: the mean and RMS of the difference over the night's clear pixels.
 - DOPPIO assimilates satellite SST, so its fit is not an independent test.
+
+(om-satellite-nights)=
+### Cloud and missing nights
+
+Cloud and missing data look different on the page:
+
+| State | Strip bar | Maps | Note |
+| :--- | :--- | :--- | :--- |
+| Clear night | tall bar | colored cells, some cloud tint | none |
+| Mostly cloud: under 40% of the shelf's water clear | short bar | mostly cloud tint | "Mostly cloud", with the clear share |
+| No satellite night on file | x at the baseline, data-problem color | no cells; label "missing data, not cloud" | none |
+| Newest day, night not processed yet | baseline only | no cells; label "not in yet" | none |
+
+- **Strip:** "Clear sky by night", one bar per archived day within 7 days of the day shown. Bar height: the night's
+  clear pixels as a share of the shelf's water pixels. Hairline: 40%. A click opens that day.
+- **Clear share:** over the whole satellite box, not the map's view; a clear night can still be cloudy in view.
+- **Record:** nights are held from 2025-12-05, and for some earlier days only. Earlier days without one show as
+  missing.
 - The satellite reads the top millimeter or so (subskin); the models' top layer is 1 to 5 m thick. At night the two
   differ by about 0.1 to 0.2 °C.
 

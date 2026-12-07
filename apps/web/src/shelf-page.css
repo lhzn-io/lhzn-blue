@@ -110,5 +110,32 @@
 /* Animate, faint while the streamlines are off. */
 .sh-layers label.sh-off { opacity: 0.45; cursor: default; }
 
-/* The satellite comparison's key: a cell with no clear pixel is not filled (the map shows through). */
-.mg-key .sq.sh-sq-none { background: none; box-shadow: inset 0 0 0 1px var(--dim); }
+/* The satellite comparison key: the cloud tint, as on the maps. */
+.mg-key .sq.sh-sq-none { background: rgba(255, 255, 255, 0.28); box-shadow: inset 0 0 0 1px var(--rule); }
+:root[data-theme="light"] .mg-key .sq.sh-sq-none { background: rgba(91, 107, 120, 0.22); }
+
+/* Satellite nights: one bar per archived night near the day shown, its height the clear share, on a faint track.
+   A hairline marks 40%. A day with no night on file: an x at the baseline in the data-problem color (--delayed);
+   brick (--advisory) stays reserved for NWS advisories. */
+.sh-sat { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px 14px; margin: 0 0 10px; }
+.sh-sat-label { align-self: center; font: 700 9.5px/1.2 var(--sans); letter-spacing: 0.2em; text-transform: uppercase; color: var(--dim); }
+.sh-nights { position: relative; display: flex; gap: 3px; }
+.sh-nights::after { content: ""; position: absolute; left: 0; right: 0; bottom: calc(14px + 30px * 0.4); border-top: 1px solid var(--rule); pointer-events: none; }
+.sh-night { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 22px; padding: 0; border: 0; background: none; color: var(--dim); cursor: pointer; }
+.sh-night-bar { position: relative; display: block; width: 10px; height: 30px; background: var(--rule); }
+.sh-night-bar i { position: absolute; left: 0; right: 0; bottom: 0; background: var(--ink-soft); }
+.sh-night-d { font: 10px/12px var(--mono); }
+.sh-night[aria-pressed="true"] { color: var(--ink); }
+.sh-night[aria-pressed="true"] .sh-night-bar i { background: var(--accent); }
+.sh-night:hover .sh-night-d, .sh-night:focus-visible .sh-night-d { color: var(--accent); }
+.sh-night-none .sh-night-bar, .sh-night-wait .sh-night-bar { background: none; }
+.sh-night-none .sh-night-bar::after { content: "\00d7"; position: absolute; left: 0; right: 0; bottom: -2px; text-align: center; font: 600 12px/1 var(--mono); color: var(--delayed); }
+.sh-night-wait .sh-night-bar::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; border-top: 1px solid var(--faint); }
+.sh-sat-note { align-self: center; margin: 0; font: 12px/1.4 var(--mono); color: var(--ink-soft); }
+/* A day with no satellite night: the reason written on each map, framed like the site's outage notes. */
+.sh-nosat.mg-map::after {
+  content: attr(data-nosat); white-space: pre-line; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 3;
+  padding: 6px 10px; border-left: 3px solid var(--delayed); background: var(--pop-bg); font: 12px/1.4 var(--sans); color: var(--ink);
+  text-align: left; pointer-events: none;
+}
+.sh-nosat-wait.mg-map::after { border-left-color: var(--faint); color: var(--dim); }

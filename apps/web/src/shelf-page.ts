@@ -29,6 +29,9 @@
  * the model's surface temperature minus the night's satellite SST (ACSPO L3S-LEO, clear pixels averaged in the cell),
  * one value per cell for the whole day, from value files of one step (fields dsst and sat) beside the day's others;
  * each caption gives its model's mean and RMS difference over the night's clear pixels, each against its cell.
+ * Cells with no clear pixel get a flat cloud tint. A strip of the nights near the day shows each one's clear
+ * share of the shelf's water; a short note beside it says when the night is mostly cloud. A day with no night on file
+ * is labeled on the maps in the data-problem color, so cloud never reads as a gap in the archive.
  */
 import "./site.css";
 import "./away-links";
@@ -397,16 +400,22 @@ function scalarColor(f: "temp" | "salt", x: number): string {
   return mix(r.stops[k], r.stops[k + 1], t - k);
 }
 
-/** Model minus satellite, -DIFF_MAX to +DIFF_MAX deg C: blue (model cooler) through a gray midpoint to red (warmer).
- * On the dark theme the midpoint is dark and the ends light, so a larger difference stands further from the map. */
+/** Model minus satellite, -DIFF_MAX to +DIFF_MAX deg C, one stop per degree: teal (model cooler) through a pale butter
+ * zero to plum (warmer). The zero stands apart from the land and the cloud tint; the teal side runs a little lighter
+ * than the plum side, so the sign holds for red-green colorblind readers. No red: brick is kept for NWS advisories.
+ * On the dark theme the zero is navy and the ends light, so a larger difference stands further from the map. Stepped
+ * by default (seven flat classes, the zero from -0.5 to +0.5 deg C); "Steps" off blends between the stops. */
 const DIFF_MAX = 3;
 const DIFF_RAMPS: Record<Theme, string[]> = {
-  light: ["#1f4e9a", "#6f9fd0", "#d9d6cf", "#e0896a", "#a8282f"],
-  dark: ["#8ab4ff", "#4a76bd", "#55555b", "#c0624a", "#ff9277"],
+  light: ["#2a8582", "#67b3ae", "#aedfda", "#fbf4c5", "#c9b6e0", "#9a83b8", "#644d82"],
+  dark: ["#6bd6cd", "#1d968e", "#144945", "#1f2433", "#352947", "#7d63a2", "#ba9fe3"],
 };
+let diffSteps = new URLSearchParams(location.search).get("smooth") !== "1";
 function diffColor(x: number): string {
   const stops = DIFF_RAMPS[theme()];
-  const t = ((Math.max(-DIFF_MAX, Math.min(DIFF_MAX, x)) / DIFF_MAX + 1) / 2) * (stops.length - 1);
+  const v = Math.max(-DIFF_MAX, Math.min(DIFF_MAX, x));
+  if (diffSteps) return stops[Math.sign(v) * Math.round(Math.abs(v)) + DIFF_MAX];
+  const t = ((v / DIFF_MAX + 1) / 2) * (stops.length - 1);
   const k = Math.min(stops.length - 2, Math.floor(t));
   return mix(stops[k], stops[k + 1], t - k);
 }
@@ -462,7 +471,7 @@ const LAYERS: Layer[] = ["color", "lines", "arrows", "grid", "depth", "names", "
 // A link from before the streamlines lists its layers, arrows among them and lines not, so it opens as it did.
 const DEFAULT_LAYERS: Layer[] = ["color", "lines", "grid", "depth", "obs"];
 const LAYER_IDS: Record<Layer, string[]> = {
-  color: ["cells"],
+  color: ["cells", "cloud"],
   lines: [], // a canvas over the map (streamlets.ts), not a map layer
   arrows: ["arrows"],
   grid: ["cell-lines"],
@@ -529,11 +538,12 @@ function stepOf(p: Panel): number {
 }
 
 /** The panel's cells and arrows at the current frame (empty where its model does not reach). */
-function features(p: Panel): { cells: FeatureCollection; arrows: FeatureCollection } {
+function features(p: Panel): { cells: FeatureCollection; arrows: FeatureCollection; cloud: FeatureCollection } {
   const j = stepOf(p);
-  if (j < 0) return { cells: EMPTY, arrows: EMPTY };
+  if (j < 0) return { cells: EMPTY, arrows: EMPTY, cloud: EMPTY };
   const cells: Feature[] = [];
   const arrows: Feature[] = [];
+  const cloud: Feature[] = []; // satellite comparison: the cells with no clear pixel that night
   for (const [b, { c, v: vals }] of drawn(p).entries()) {
     if (j >= c.steps) continue;
     const jv = field === "sst" ? 0 : j; // the satellite comparison is one night, the same at every hour of its day
@@ -546,7 +556,10 @@ function features(p: Panel): { cells: FeatureCollection; arrows: FeatureCollecti
       let y: number | null = null; // the satellite's own value, for the readout
       if (vf) {
         const q = vf.q[jv * c.m + i];
-        if (q === 255) continue;
+        if (q === 255) {
+          if (field === "sst") cloud.push({ type: "Feature", properties: {}, geometry: { type: "Polygon", coordinates: [ringOf(c, i)] } });
+          continue;
+        }
         x = vf.offset + q * vf.scale;
         const qs = sat ? sat.q[i] : 255;
         if (sat && qs !== 255) y = sat.offset + qs * sat.scale;
@@ -554,12 +567,7 @@ function features(p: Panel): { cells: FeatureCollection; arrows: FeatureCollecti
       const u = c.q[base + i] * c.k;
       const v = c.q[base + c.m + i] * c.k;
       const ms = Math.hypot(u, v) / 100;
-      const ring: [number, number][] = [];
-      for (let t = 0; t < c.verts; t++) {
-        const nd = c.elems[i * c.verts + t];
-        ring.push([c.nodes[2 * nd], c.nodes[2 * nd + 1]]);
-      }
-      ring.push(ring[0]);
+      const ring = ringOf(c, i);
       const dir = ((Math.atan2(u, v) * 180) / Math.PI + 360) % 360;
       const color = x === null ? speedColor(ms) : field === "sst" ? diffColor(x) : scalarColor(field as "temp" | "salt", x);
       // b and i find the cell's blob and element again for the readout (its centroid and the model's depth).
@@ -572,7 +580,22 @@ function features(p: Panel): { cells: FeatureCollection; arrows: FeatureCollecti
         });
     }
   }
-  return { cells: { type: "FeatureCollection", features: cells }, arrows: { type: "FeatureCollection", features: arrows } };
+  return {
+    cells: { type: "FeatureCollection", features: cells },
+    arrows: { type: "FeatureCollection", features: arrows },
+    cloud: { type: "FeatureCollection", features: cloud },
+  };
+}
+
+/** A cell's outline, closed. */
+function ringOf(c: Cells, i: number): [number, number][] {
+  const ring: [number, number][] = [];
+  for (let t = 0; t < c.verts; t++) {
+    const nd = c.elems[i * c.verts + t];
+    ring.push([c.nodes[2 * nd], c.nodes[2 * nd + 1]]);
+  }
+  ring.push(ring[0]);
+  return ring;
 }
 
 // ---------- Streamlines ----------
@@ -895,6 +918,7 @@ function writeUrl(): void {
   if (depth) q.set("depth", String(depth));
   if (field !== "currents") q.set("field", field);
   if (!animate) q.set("anim", "0");
+  if (!diffSteps) q.set("smooth", "1");
   const s = q.toString().replace(/%2C/g, ",");
   const url = `${location.pathname}${s ? `?${s}` : ""}${location.hash}`;
   if (url !== location.pathname + location.search + location.hash) history.replaceState(null, "", url);
@@ -931,6 +955,7 @@ function addLayers(p: Panel): void {
   if (!map.hasImage("sh-arrow")) map.addImage("sh-arrow", arrowImage(), { sdf: true });
   // No simplification: at a wide zoom it drops NECOFS's smallest triangles (canyon heads) and leaves holes.
   map.addSource("cells", { type: "geojson", data: data.cells, tolerance: 0 });
+  map.addSource("cloud", { type: "geojson", data: data.cloud, tolerance: 0 });
   map.addSource("arrows", { type: "geojson", data: data.arrows });
   map.addSource("isobaths", { type: "geojson", data: p.iso ?? EMPTY });
   map.addSource("names", { type: "geojson", data: overlay.names ?? EMPTY });
@@ -945,6 +970,10 @@ function addLayers(p: Panel): void {
   const before = layers.slice(last + 1).find((l) => l.type === "symbol")?.id;
   const ink = theme() === "light" ? "#1c2a48" : "#ffffff";
   map.addLayer({ id: "cells", type: "fill", source: "cells", paint: { "fill-color": ["get", "c"], "fill-opacity": 0.8, "fill-antialias": false } }, before);
+  // Cloud: a flat tint, away from the difference ramp gray midpoint (so it never reads as "no difference") and from
+  // the land: in light a cool gray a step darker than the water, in dark a light veil.
+  const cloud = theme() === "light" ? { c: "#5b6b78", o: 0.22 } : { c: "#ffffff", o: 0.28 };
+  map.addLayer({ id: "cloud", type: "fill", source: "cloud", paint: { "fill-color": cloud.c, "fill-opacity": cloud.o, "fill-antialias": false } }, before);
   map.addLayer(
     {
       id: "cell-lines",
@@ -1101,6 +1130,7 @@ function wireField(): void {
     }
     legend();
     writeUrl();
+    satRow();
     if (field === "sst" && period.kind === "forecast" && (await showSatelliteNight())) return;
     if (!frames.length) return;
     const k = frame;
@@ -1146,6 +1176,14 @@ function wireLayers(): void {
   anim.addEventListener("change", () => {
     animate = anim.checked;
     for (const p of panels) p.flow?.setAnimate(animate);
+    writeUrl();
+  });
+  const steps = $("steps") as HTMLInputElement;
+  steps.checked = diffSteps;
+  steps.addEventListener("change", () => {
+    diffSteps = steps.checked;
+    legend();
+    for (const p of panels) drawPanel(p);
     writeUrl();
   });
   const show = () => {
@@ -1381,6 +1419,7 @@ function drawPanel(p: Panel): void {
   const d = features(p);
   cells.setData(d.cells);
   arrows.setData(d.arrows);
+  (p.map.getSource("cloud") as maplibregl.GeoJSONSource | undefined)?.setData(d.cloud);
   drawFlow(p);
   (p.map.getSource("obs") as maplibregl.GeoJSONSource | undefined)?.setData(obsFeatures());
   refreshValues(p);
@@ -1556,6 +1595,7 @@ async function setFrame(i: number): Promise<void> {
     if (next) void ensureWide(next).then(() => ensureVals(next));
   }
   for (const p of panels) drawPanel(p);
+  satRow();
   markAsOf(frames[frame].t);
   seriesRead();
 }
@@ -1715,16 +1755,90 @@ function wirePeriod(): void {
   });
 }
 
+// ---------- Satellite nights ----------
+
+/** Each archived night's clear share of the shelf's water, percent; null where no night is on file. */
+const nightClear = new Map<string, number | null>();
+const CLOUDY = 40; // percent clear below which the note calls the night mostly cloud
+const NIGHTS_SPAN = 7; // days each side of the day shown
+
+const clearOf = (s: SstNight | undefined): number | null => (s && s.water ? Math.round((100 * s.clear) / s.water) : null);
+async function nightOf(d: string): Promise<number | null> {
+  if (!nightClear.has(d)) nightClear.set(d, clearOf((await getJson<DayIndex>(`days/${d}/index.json`))?.sst));
+  return nightClear.get(d)!;
+}
+
+let satShown = "";
+/** The strip of nights and the note, for the satellite comparison on archived days; hidden otherwise. */
+function satRow(): void {
+  const row = $("sh-sat");
+  const src = cur();
+  const day = field === "sst" && period.kind === "days" && src ? src.key.slice(5) : "";
+  // The newest day's night may not be in yet (a later daily run adds it): waiting, not missing.
+  const newest = Object.keys(archived).sort().pop();
+  // No night: a label on each map, in the data-problem color (or neutral while the newest night is pending).
+  const nosat = !!day && !src?.sst;
+  for (const p of panels) {
+    p.box.classList.toggle("sh-nosat", nosat);
+    p.box.classList.toggle("sh-nosat-wait", nosat && day === newest);
+    if (nosat) p.box.dataset.nosat = day === newest ? "Satellite night not in yet" : "No satellite night on file\nmissing data, not cloud";
+    else delete p.box.dataset.nosat;
+  }
+  row.hidden = !day;
+  if (!day || !src) {
+    satShown = "";
+    return;
+  }
+  nightClear.set(day, clearOf(src.sst));
+  const near = Object.keys(archived)
+    .filter((d) => Math.abs(dayMs(d) - dayMs(day)) <= NIGHTS_SPAN * DAY_MS)
+    .sort();
+  const key = `${day}|${near.map((d) => `${d}:${nightClear.get(d)}`).join(",")}`;
+  if (key === satShown) return;
+  satShown = key;
+  const fmt = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
+  $("sh-nights").innerHTML = near
+    .map((d) => {
+      const v = nightClear.get(d);
+      const name = fmt.format(new Date(dayMs(d)));
+      const what = v === undefined ? "" : v === null ? (d === newest ? "satellite night not in yet" : "no satellite night") : `${v}% clear`;
+      const cls = v === undefined || (v === null && d === newest) ? " sh-night-wait" : v === null ? " sh-night-none" : "";
+      return (
+        `<button type="button" class="sh-night${cls}" data-d="${d}" aria-pressed="${d === day}" title="${name}: ${what}" aria-label="${name}, ${what}">` +
+        `<span class="sh-night-bar"><i style="height:${v ?? 0}%"></i></span><span class="sh-night-d">${Number(d.slice(8))}</span></button>`
+      );
+    })
+    .join("");
+  // Mostly cloud: a short label beside the strip. A missing night is labeled on the maps instead.
+  const note = $("sh-sat-note");
+  const v = nightClear.get(day);
+  note.hidden = !(typeof v === "number" && v < CLOUDY);
+  note.textContent = typeof v === "number" ? `Mostly cloud: ${v}% clear` : "";
+  // The neighbors' shares come from their own index files; draw again once they are in.
+  const wanted = near.filter((d) => !nightClear.has(d));
+  if (wanted.length) void Promise.all(wanted.map(nightOf)).then(() => satRow());
+}
+
+function wireNights(): void {
+  $("sh-nights").addEventListener("click", (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLButtonElement>(".sh-night");
+    if (!b || b.getAttribute("aria-pressed") === "true") return;
+    userTime = false;
+    void showPeriod({ kind: "days", from: b.dataset.d!, to: b.dataset.d! });
+  });
+}
+
 // ---------- Page ----------
 
 function legend(): void {
+  $("layer-steps").hidden = field !== "sst"; // Steps belongs to the satellite comparison's colors
   const steps = [0.05, 0.1, 0.25, 0.5, 1, 1.5, 2, 3]; // kt
   if (field === "sst") {
     const label = (v: number) => (v === 0 ? "0" : `${Math.abs(v) === DIFF_MAX ? (v < 0 ? "&le;" : "&ge;") : ""}${signed(v, 0)}`);
     $("key").innerHTML =
       `<span>model minus satellite night SST, &deg;C:</span>` +
       [-3, -2, -1, 0, 1, 2, 3].map((v) => `<span><i class="sq" style="background:${diffColor(v)}"></i>${label(v)}</span>`).join("") +
-      `<span><i class="sq sh-sq-none"></i>cloud, no clear pixel</span>`;
+      `<span><i class="sq sh-sq-none"></i>cloud</span>`;
     return;
   }
   if (field !== "currents") {
@@ -1806,6 +1920,7 @@ async function main(): Promise<void> {
   depth = field === "sst" ? 0 : want.depth; // the satellite comparison is at the surface only
   wireDepth();
   wireField();
+  wireNights();
   legend(); // the key names the depth
   const [l, d, ...isos] = await Promise.all([
     getJson<Latest>("latest.json", { cache: "no-cache" }),

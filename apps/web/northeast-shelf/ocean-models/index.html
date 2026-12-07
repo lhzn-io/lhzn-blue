@@ -95,6 +95,7 @@
         <fieldset class="sh-layers" id="layers">
           <legend>Show</legend>
           <label><input type="checkbox" value="color" checked /> Color</label>
+          <label id="layer-steps" title="Color in seven flat classes, one per degree; off blends between them" hidden><input type="checkbox" id="steps" checked /> Steps</label>
           <label><input type="checkbox" value="lines" checked /> Streamlines</label>
           <label title="Move the marks along the streamlines at the flow's own speed"><input type="checkbox" id="anim" checked /> Animate</label>
           <label><input type="checkbox" value="arrows" /> Arrows</label>
@@ -106,6 +107,11 @@
         </fieldset>
         </div>
         <div class="legend mg-key sh-key" id="key"></div>
+      </div>
+      <div class="sh-sat" id="sh-sat" hidden>
+        <span class="sh-sat-label" id="sh-nights-label">Clear sky by night</span>
+        <div class="sh-nights" id="sh-nights" role="group" aria-labelledby="sh-nights-label"></div>
+        <p class="sh-sat-note" id="sh-sat-note" role="status" hidden></p>
       </div>
       <div class="mg-grid sh-grid" id="panels"></div>
       <figure class="sh-ts" id="sh-ts" hidden>

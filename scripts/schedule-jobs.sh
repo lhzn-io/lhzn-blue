@@ -18,7 +18,7 @@ trigger() { # name, cron, job
 }
 
 for job in lhzn-blue-live lhzn-blue-latest lhzn-blue-history lhzn-blue-fields lhzn-blue-snapshot lhzn-blue-forecast lhzn-blue-panels \
-  lhzn-blue-region-live lhzn-blue-region-daily lhzn-blue-region-wind lhzn-blue-shelf lhzn-blue-shelf-wind; do
+  lhzn-blue-region-live lhzn-blue-region-daily lhzn-blue-region-wind lhzn-blue-shelf lhzn-blue-shelf-wind lhzn-blue-reliability; do
   gcloud run jobs describe "$job" --project "$GCP_PROJECT" --region "$GCP_REGION" >/dev/null 2>&1 || continue  # shelf: only with R2
   gcloud run jobs add-iam-policy-binding "$job" --project "$GCP_PROJECT" --region "$GCP_REGION" \
     --member "serviceAccount:$SCHEDULER_SA" --role roles/run.invoker >/dev/null
@@ -57,3 +57,6 @@ fi
 if gcloud run jobs describe lhzn-blue-shelf-wind --project "$GCP_PROJECT" --region "$GCP_REGION" >/dev/null 2>&1; then
   trigger lhzn-blue-shelf-wind "15 0,6,12,18 * * *" lhzn-blue-shelf-wind
 fi
+# The receipt ledger folded into per-source, per-day reliability measures (reliability.py), after the night's
+# history, fields, region-daily and shelf runs have written their polls.
+trigger lhzn-blue-reliability "30 9 * * *" lhzn-blue-reliability

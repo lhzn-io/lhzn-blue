@@ -66,10 +66,10 @@ SECRETS="CLOUDFLARE_API_TOKEN=${CF_TOKEN_SECRET}:latest"
 # The two daily jobs that read CoastWatch get an hour: a server that stops answering is skipped after one short
 # question (coastwatch_guard.py), and the hour is the backstop.
 declare -A TIMEOUT=([live]=10m [latest]=5m [history]=30m [fields]=60m [snapshot]=45m [forecast]=30m [panels]=8m
-  [region-live]=15m [region-daily]=60m [region-wind]=15m)
+  [region-live]=15m [region-daily]=60m [region-wind]=15m [reliability]=30m)
 declare -A MEMORY=([live]=1Gi [latest]=1Gi [history]=1Gi [fields]=2Gi [snapshot]=1Gi [forecast]=2Gi [panels]=1Gi
-  [region-live]=1Gi [region-daily]=2Gi [region-wind]=2Gi)
-for mode in live latest history fields snapshot forecast panels region-live region-daily region-wind; do
+  [region-live]=1Gi [region-daily]=2Gi [region-wind]=2Gi [reliability]=2Gi)
+for mode in live latest history fields snapshot forecast panels region-live region-daily region-wind reliability; do
   gcloud run jobs deploy "lhzn-blue-${mode}" \
     --project "$GCP_PROJECT" --region "$GCP_REGION" --image "$IMAGE" \
     --service-account "$JOB_SA" --args "$mode" \

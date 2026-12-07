@@ -32,8 +32,8 @@ def test_hash_stable_and_rounded():
     a = ledger.describe(frame([10.0, 10.5, np.nan]))
     b = ledger.describe(frame([10.00001, 10.5, np.nan]))  # below DECIMALS: the same record
     assert a["h"] == b["h"] and a["n"] == 3 and a["st"] == "ok"
-    assert a["t0"] == "2026-12-01T00:00:00Z" and a["dt"] == [0, 900, 1800]
-    assert a["newest"] == "2026-12-01T00:30:00Z"
+    assert a["t0"] == "2026-12-01T00:00:00Z" and a["dt"] == [0, 900] and a["nv"] == 2  # the empty row is not a record
+    assert a["newest"] == "2026-12-01T00:15:00Z"
 
 
 def test_restated_value_changes_hash():
@@ -44,7 +44,7 @@ def test_restated_value_changes_hash():
 
 def test_negative_zero_and_nan_hash_alike():
     assert ledger.describe(frame([-0.0]))["h"] == ledger.describe(frame([0.0]))["h"]
-    assert ledger.describe(frame([np.nan]))["h"] == ledger.describe(frame([float("nan")]))["h"]
+    assert ledger.describe(frame([np.nan]))["st"] == "empty"  # a time with no value was not delivered
 
 
 def test_records_keyed_by_depth_in_time_order():
@@ -64,7 +64,7 @@ def test_series_and_empty():
     s = pd.Series([1.0, 2.0], index=pd.to_datetime([T0, T0 + timedelta(minutes=5)], utc=True))
     d = ledger.describe(s)
     assert d["n"] == 2 and "k" not in d
-    assert ledger.describe(frame([])) == {"n": 0, "st": "empty"}
+    assert ledger.describe(frame([])) == {"n": 0, "nv": 0, "st": "empty"}
 
 
 def test_disabled_records_nothing(monkeypatch):

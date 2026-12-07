@@ -13,12 +13,15 @@ One line per poll:
 - ``t``: when the poll started (UTC); ``s``: seconds it took; ``win``: the time window asked for, when there is one.
 - ``st``: ``ok`` (records came back), ``empty`` (the source answered with none) or ``error``; ``err``, ``outage`` and
   ``http`` describe an error (``outage`` as in outages.is_outage: the source had no data, rather than a fault).
-- ``n``: records received; ``newest``: the latest record's time.
+- ``n``: rows returned; ``nv``: records received, the rows with at least one value (a server that lists a time with
+  every value missing has not delivered that record); ``newest``: the latest such record's time.
 - For a window of up to HASH_WINDOW: every record, as ``t0`` (the first record's time), ``dt`` (each record's offset
   from ``t0`` in seconds), ``k`` (a key such as depth, when the source has one) and ``h`` (an 8-hex-digit hash of the
   record's values, rounded to DECIMALS). The same record received later with another hash was restated; a record first
   seen after an earlier poll covered its time without it was filled late.
-- For a longer window (the nightly whole-record refetches): ``days``, the records per UTC day, instead of hashes.
+- For a longer window (the nightly whole-record refetches, the reliability audit): ``days``, the records per UTC day,
+  and ``dh``, a hash per day over its records' times, keys and values (order-free). Night over night, a day whose count
+  rose was filled late and one whose hash changed at the same count was restated.
 - Model and file sources record a run (``record_run``): ``run`` (the cycle's time) and ``n`` (files found).
 """
 
@@ -81,6 +84,15 @@ def _hashes(values: np.ndarray) -> list[str]:
     return [hashlib.blake2b(row.tobytes(), digest_size=4).hexdigest() for row in np.ascontiguousarray(a)]
 
 
+def _row_hashes32(epoch_s: np.ndarray, keys: np.ndarray | None, values: np.ndarray) -> np.ndarray:
+    """A 32-bit hash per record over its time, key and rounded values, as int64 so a day's sum cannot overflow."""
+    a = np.round(values.astype(float), DECIMALS) + 0.0
+    cols = {"t": epoch_s, "k": np.zeros(len(epoch_s)) if keys is None else np.where(np.isnan(keys), _NAN, keys)}
+    cols.update({f"v{i}": np.where(np.isnan(a[:, i]), _NAN, a[:, i]) for i in range(a.shape[1])})
+    h = pd.util.hash_pandas_object(pd.DataFrame(cols), index=False).to_numpy(dtype=np.uint64)
+    return (h & np.uint64(0xFFFFFFFF)).astype(np.int64)
+
+
 def describe(data, time_col: str = "time", key_col: str | None = "depth", value_cols: list[str] | None = None,
              window: tuple | None = None) -> dict:
     """The record part of a poll entry, from a frame with a time column or a Series indexed by time."""
@@ -97,17 +109,23 @@ def describe(data, time_col: str = "time", key_col: str | None = "depth", value_
         value_cols = [c for c in (value_cols or frame.columns) if c in frame.columns and c not in skip]
     keep = ~times.isna()
     frame, times = frame[keep], times[keep]
-    out: dict = {"n": int(len(frame)), "st": "ok" if len(frame) else "empty"}
-    if not len(frame):
+    vals = frame[value_cols].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float) if value_cols else np.zeros((len(frame), 0))
+    valid = ~np.isnan(vals).all(axis=1) if vals.shape[1] else np.ones(len(frame), dtype=bool)
+    out: dict = {"n": int(len(frame)), "nv": int(valid.sum())}
+    out["st"] = "ok" if out["nv"] else "empty"
+    if not out["nv"]:
         return out
+    frame, times, vals = frame[valid], times[valid], vals[valid]
     out["newest"] = _iso(times.max())
+    keys = np.round(pd.to_numeric(frame[key_col], errors="coerce").to_numpy(dtype=float), KEY_DECIMALS) if key_col else None
     span = (pd.Timestamp(window[1]) - pd.Timestamp(window[0])).total_seconds() if window else (times.max() - times.min()).total_seconds()
     if span > HASH_WINDOW_S:
-        days = pd.Series(1, index=times).groupby(times.strftime("%Y-%m-%d")).sum()
-        out["days"] = {d: int(c) for d, c in days.items()}
+        days = times.strftime("%Y-%m-%d")
+        h = _row_hashes32(((times - pd.Timestamp(0, tz="UTC")) // pd.Timedelta(seconds=1)).to_numpy(dtype=np.int64), keys, vals)
+        g = pd.Series(h, index=days).groupby(level=0)
+        out["days"] = {d: int(c) for d, c in g.size().items()}
+        out["dh"] = {d: f"{int(s) % 2**32:08x}" for d, s in g.sum().items()}
         return out
-    vals = frame[value_cols].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float) if value_cols else np.zeros((len(frame), 0))
-    keys = np.round(pd.to_numeric(frame[key_col], errors="coerce").to_numpy(dtype=float), KEY_DECIMALS) if key_col else None
     secs = ((times - times.min()) // pd.Timedelta(seconds=1)).to_numpy(dtype=np.int64)  # any datetime64 resolution
     order = np.lexsort((keys, secs) if keys is not None else (secs,))
     out["t0"] = _iso(times.min())

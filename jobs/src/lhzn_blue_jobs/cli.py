@@ -19,7 +19,7 @@ from . import build, ledger, merlin, outages, rivers, shore, tides, turbidity, u
 
 def _main() -> None:
     parser = argparse.ArgumentParser(prog="lhzn-blue-jobs")
-    parser.add_argument("command", choices=["history", "live", "latest", "fields", "shelf", "shelf-wind", "waves-days", "shelf-days", "shelf-prov", "shelf-sst", "shelf-obs", "shelf-pane", "shelf-week", "snapshot", "forecast", "forecast-backfill", "gfs-backfill", "hrdps-backfill", "hrrr-history-seed", "hrrr-wind-backfill", "panels", "region-live", "region-daily", "region-wind", "import-verification", "import-archive", "import-waves", "import-weather", "hfradar"])
+    parser.add_argument("command", choices=["history", "live", "latest", "fields", "shelf", "shelf-wind", "waves-days", "shelf-days", "shelf-prov", "shelf-sst", "shelf-obs", "shelf-pane", "shelf-week", "snapshot", "forecast", "forecast-backfill", "gfs-backfill", "hrdps-backfill", "hrrr-history-seed", "hrrr-wind-backfill", "panels", "region-live", "region-daily", "region-wind", "import-verification", "import-archive", "import-waves", "import-weather", "hfradar", "reliability"])
     parser.add_argument(
         "--out",
         default=os.environ.get("LHZN_BLUE_OUT", "out"),
@@ -76,6 +76,7 @@ def _main() -> None:
     parser.add_argument("--since", help="waves-days: fold in the archived runs from this day on (YYYY-MM-DD; default 9 days back)")
     parser.add_argument("--vintage", help="import-archive: fallback snapshot folder when stations.json names none")
     parser.add_argument("--full", action="store_true", help="live: refetch the whole 45-day window")
+    parser.add_argument("--fold-only", action="store_true", help="reliability: fold the ledger without reading the archives")
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args()
     ledger.start(args.command)
@@ -285,6 +286,12 @@ def _main() -> None:
             _shore(lambda: _hfradar(args.hfradar), "hfradar")
     elif args.command == "hfradar":  # without --hfradar, into forcingkit's cache (FORCINGKIT_CACHE_DIR/hfradar)
         _shore(lambda: _hfradar(args.hfradar, args.start, args.end), "hfradar")
+    elif args.command == "reliability":
+        from . import reliability  # the receipt ledger folded into per-source, per-day measures (LEDGER_STORE)
+
+        if not os.environ.get(ledger.ENV):
+            parser.error(f"reliability needs {ledger.ENV}")
+        _failed.extend(reliability.run(build.now_utc(), audit_sources=not args.fold_only))
     elif args.command == "import-weather":
         if not args.archive_dir:
             parser.error("import-weather needs --archive-dir")

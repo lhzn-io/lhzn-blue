@@ -42,7 +42,8 @@ MIN_INTERVAL = 1.0  # seconds between the starts of two requests
 # Requests (attempts) a job may make. Normal runs: latest about 13, live about 30, history about 250,
 # snapshot about 230. Jobs that do not read the server get 0, so a stray call fails instead of sending.
 BUDGETS = {"latest": 40, "live": 80, "history": 800, "snapshot": 800, "import-archive": 0, "import-waves": 0,
-           "import-weather": 400, "import-verification": 0, "fields": 0, "forecast": 0, "forecast-backfill": 0}
+           "import-weather": 400, "import-verification": 0, "fields": 0, "forecast": 0, "forecast-backfill": 0,
+           "reliability": 0}
 DEFAULT_BUDGET = 50
 # Seconds of server time a quick job may spend in all (normal runs: latest about 20, live about 45), and the read
 # timeout of each of its attempts. Jobs not listed keep the client's 120 s read timeout and no cap: history and

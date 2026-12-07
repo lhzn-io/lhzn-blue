@@ -45,6 +45,10 @@ Context for AI developer agents working in `lhzn-io/lhzn-blue`. Human entry poin
     `ledger.run` for model cycles): when it ran, what came back, a hash per record over windows up to 8 days, the
     error if any. `cli.main` writes the run's polls as one gzipped object under `LEDGER_STORE`; unset, nothing is
     recorded. A new fetch site gets a `ledger.poll` around its request.
+  - `sources_registry.py` (every upstream series, built from `stations/*.json`: its provider's cadence, the day we
+    began reading it, how its archive is counted) and `reliability.py` (the nightly `reliability` job: reads the
+    CO-OPS, USGS, NERACOOS and IEM archives as ledger polls, then folds every poll into per-series, per-day counts
+    under `LEDGER_STORE`: `state/`, `reliability.json`). A day is complete only when it holds every expected record.
 - `apps/web/src/`:
   - The waterway pages run on one engine, `waterway/page.ts`: the overview (map, time bar, status table, outlook, wind
     strip), a section per station with its readouts and figures for the view, station pages
@@ -118,6 +122,7 @@ uv run lhzn-blue-jobs forecast --out ../out --forecasts ../out/hrrr             
 scripts/seed-kv.sh out                                           # push local output to KV (wrangler login)
 scripts/deploy-web.sh                                            # build site and deploy the Worker
 scripts/setup-gcp.sh && scripts/deploy-jobs.sh && scripts/schedule-jobs.sh
+LEDGER_STORE=../out/ledger uv run lhzn-blue-jobs reliability --fold-only           # fold a local ledger
 cd jobs && uv run pytest                                          # job tests
 scripts/release-package.sh timecharts 0.2.0                      # build and pack; --publish for npm (npm login)
 uv run scripts/build-basemap.py                                  # rebuild the coast basemap styles (public/basemap)

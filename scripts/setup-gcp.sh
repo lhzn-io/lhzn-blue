@@ -94,6 +94,17 @@ JSON
 gcloud storage buckets add-iam-policy-binding "gs://$SNAP_BUCKET" "${P[@]}" \
   --member "serviceAccount:$JOB_SA" --role roles/storage.objectUser --condition-from-file "$LEDGER_COND" >/dev/null
 rm -f "$LEDGER_COND"
+# The reliability job also reads the snapshot job's saved copies (SNAPSHOT_STORE) to count the LISICOS archive per
+# day. Read and list only, on that prefix.
+SNAP_PREFIX="${SNAPSHOT_STORE#gs://$SNAP_BUCKET}"; SNAP_PREFIX="${SNAP_PREFIX#/}"; SNAP_PREFIX="${SNAP_PREFIX%/}"
+SNAP_COND="$(mktemp)"
+cat > "$SNAP_COND" <<JSON
+{"title": "snapshots-read", "description": "Read and list the saved LISICOS copies (reliability.py)",
+ "expression": "(resource.type == \"storage.googleapis.com/Object\" && resource.name.startsWith(\"$O$SNAP_PREFIX/\")) || (resource.type == \"storage.googleapis.com/Bucket\" && ${LP//\"/\\\"}.startsWith(\"$SNAP_PREFIX/\"))"}
+JSON
+gcloud storage buckets add-iam-policy-binding "gs://$SNAP_BUCKET" "${P[@]}" \
+  --member "serviceAccount:$JOB_SA" --role roles/storage.objectViewer --condition-from-file "$SNAP_COND" >/dev/null
+rm -f "$SNAP_COND"
 # Copies older than 30 days move to Coldline (read rarely, kept indefinitely). The second prefix covers the
 # notebook's earlier copies, whose object names begin with a slash.
 LIFECYCLE="$(mktemp)"

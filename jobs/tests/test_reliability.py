@@ -215,3 +215,62 @@ def test_real_time_starts_the_day_after_the_first_poll():
     days = st["days"]
     assert "rt" not in days.get("2026-11-29", {}) and "rt" not in days.get("2026-11-30", {}) and "rt" not in days["2026-12-01"]
     assert days["2026-12-02"]["rt"] == 4 and days["2026-12-02"]["lat50"] < 60
+
+
+# --- snapshots: the snapshot job's saved copies, folded as archive counts
+
+
+def save_snapshot(root, stamp, df):
+    """A snapshot folder as the snapshot job writes it: manifest plus an ERDDAP CSV (units row) per dataset."""
+    import gzip as gz
+    import json
+
+    folder = root / f"download_time={stamp:%Y%m%d-%H%M%S}"
+    folder.mkdir(parents=True)
+    out = df.assign(station="WLIS_WQ_SFC", depth=1.0)[["station", "depth", "time", "sea_water_temperature"]].copy()
+    out["time"] = out["time"].dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    text = "station,depth,time,sea_water_temperature\n,m,UTC,celsius\n" + out.to_csv(index=False, header=False)
+    (folder / "WLIS_WQ_SFC.csv.gz").write_bytes(gz.compress(text.encode()))
+    (folder / "manifest.json").write_text(json.dumps({"downloaded_at": ledger._iso(stamp),
+                                                      "files": [{"dataset": "WLIS_WQ_SFC", "published": True}]}))
+
+
+def test_snapshots_count_fill_and_restate(tmp_path):
+
+    store, snaps = tmp_path / "ledger", tmp_path / "snaps"
+    store.mkdir()
+    first = datetime(2026, 11, 20, 9, 46, tzinfo=UTC)
+    second = datetime(2026, 11, 25, 9, 46, tzinfo=UTC)
+    full = frame(datetime(2026, 11, 1, tzinfo=UTC), 96 * 23)  # Nov 1 to 23, every 15 min
+    save_snapshot(snaps, first, full[(full["time"] < datetime(2026, 11, 20, tzinfo=UTC))].drop(index=range(96 * 15, 96 * 15 + 10)))
+    later = full.copy()
+    later.loc[5, "sea_water_temperature"] = 99.0  # a Nov 1 value restated between the copies
+    save_snapshot(snaps, second, later)
+    files = reliability.Files(str(store))
+    out = reliability.fold(files, all_sources(), datetime(2026, 12, 7, 14, tzinfo=UTC), reliability.Files(str(snaps)))
+    assert out["snapshots_folded"] == 2 and out["polls_folded"] == 0
+    days = next(s for s in out["sources"] if s["key"] == "lisicos/WLIS_WQ_SFC")["days"]
+    nov16 = days["2026-11-16"]
+    assert (nov16["up0"], nov16["up"], nov16["filled"], nov16["n"]) == (86, 96, 10, 2)
+    assert days["2026-11-01"]["restated"] == 1 and days["2026-11-02"].get("restated") is None
+    assert days["2026-11-21"]["n"] == 1 and days["2026-11-21"]["up"] == 96  # only the second copy holds it
+    assert not any("polls" in x for x in days.values())  # copies are not polls
+    assert "hk" not in nov16 and "h" not in nov16
+    again = reliability.fold(files, all_sources(), datetime(2026, 12, 7, 15, tzinfo=UTC), reliability.Files(str(snaps)))
+    assert again["snapshots_folded"] == 0  # each copy once
+    assert files.read_json("fold.json")["snapshots"] == [f"download_time={first:%Y%m%d-%H%M%S}", f"download_time={second:%Y%m%d-%H%M%S}"]
+
+
+def test_snapshot_and_fetch_hashes_are_not_compared():
+    st = reliability.new_state()
+    a, b = D0, D0 + timedelta(days=10)
+    snap = long_entry(frame(a, 960), a, b, b + timedelta(hours=8))
+    snap["job"] = "snapshot"
+    reliability.apply(st, snap, 900)
+    vals = np.arange(960, dtype=float)
+    vals[0] = 99.0  # the same count with a different hash, from a fetch
+    reliability.apply(st, long_entry(frame(a, 960, values=vals), a, b, b + timedelta(days=1, hours=8)), 900)
+    x = st["days"]["2026-12-01"]
+    assert x["n"] == 2 and "restated" not in x and x["hk"] == "f"
+    reliability.apply(st, long_entry(frame(a, 960), a, b, b + timedelta(days=2, hours=8)), 900)
+    assert st["days"]["2026-12-01"]["restated"] == 1  # fetch against fetch is compared

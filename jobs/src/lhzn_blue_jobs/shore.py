@@ -29,6 +29,7 @@ import pandas as pd
 
 from insitukit import coops
 
+from . import ledger
 from .build import c_to_f, decode, decode_frame, encode, encode_frame, iso, now_utc
 
 log = logging.getLogger(__name__)
@@ -115,7 +116,9 @@ def readings(st: dict, start: datetime, end: datetime) -> tuple[pd.DataFrame, li
         if product not in st["products"]:
             continue
         try:
-            df = coops.fetch(product, st["coops_id"], start, end, datum=DATUM)
+            with ledger.poll("coops", f"{st['coops_id']}/{product}", start, end) as p:
+                df = coops.fetch(product, st["coops_id"], start, end, datum=DATUM)
+                p.received(df, key_col=None)
         except Exception as exc:  # keep going; the caller keeps the previous values for this product
             log.warning("%s %s fetch failed: %s", st["id"], product, exc)
             errors.append(f"{product}: {exc.__class__.__name__}: {str(exc)[:160]}")
@@ -313,7 +316,10 @@ def history(prev: dict | None, end: datetime | None = None, first_year: int | No
         stop = end + timedelta(hours=1)
         for lo, hi in coops.spans(fetch_start.to_pydatetime(), stop, hourly=True):
             try:
-                parts.append(water_hourly(coops.fetch("water_temperature", st["coops_id"], lo, hi, interval="h")))
+                with ledger.poll("coops", f"{st['coops_id']}/water_temperature-h", lo, hi) as p:
+                    raw = coops.fetch("water_temperature", st["coops_id"], lo, hi, interval="h")
+                    p.received(raw, key_col=None)
+                parts.append(water_hourly(raw))
             except Exception as exc:
                 log.warning("%s history fetch failed for %d: %s", st["id"], lo.year, exc)
                 errors.append(f"{lo.year}: {exc.__class__.__name__}: {str(exc)[:160]}")

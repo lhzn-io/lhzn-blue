@@ -17,6 +17,8 @@
 #   PANELS_STORE     optional: gs://bucket/prefix for the LISICOS panel images as fetched (default: lisicos-panels beside it)
 #   HFRADAR_STORE    optional: gs://bucket/prefix for the Sound's HF radar surface currents, kept by the snapshot job
 #                    (default: hfradar-usegc beside FORECAST_STORE)
+#   LEDGER_STORE     optional: gs://bucket/prefix for the receipt ledger, one object per job run (ledger.py; default:
+#                    ledger beside FORECAST_STORE). Private: never KV, never the public tile bucket
 #   TILES_R2_BUCKET, TILES_R2_ENDPOINT  optional: the R2 bucket and S3 endpoint for the `shelf` job's tiles (shelf.py, tiles.py);
 #                    without them the `shelf` job is not deployed. Its keys are in Secret Manager (setup-gcp.sh).
 # `shelf` (daily): the Northeast U.S. Shelf's currents to the R2 tile store, only when R2 is configured;
@@ -53,6 +55,8 @@ NWPS_STORE="${NWPS_STORE:-${FORECAST_STORE%/*}/nwps-okx}"
 NECOFS_WAVES_STORE="${NECOFS_WAVES_STORE:-${FORECAST_STORE%/*}/necofs-waves}"
 PANELS_STORE="${PANELS_STORE:-${FORECAST_STORE%/*}/lisicos-panels}"
 HFRADAR_STORE="${HFRADAR_STORE:-${FORECAST_STORE%/*}/hfradar-usegc}"
+LEDGER_STORE="${LEDGER_STORE:-${FORECAST_STORE%/*}/ledger}"
+case "$LEDGER_STORE" in gs://*) ;; *) echo "LEDGER_STORE must be a gs:// prefix: $LEDGER_STORE" >&2; exit 1 ;; esac
 SECRETS="CLOUDFLARE_API_TOKEN=${CF_TOKEN_SECRET}:latest"
 [ -n "${USGS_KEY_SECRET:-}" ] && SECRETS="${SECRETS},USGS_API_KEY=${USGS_KEY_SECRET}:latest"
 
@@ -69,7 +73,7 @@ for mode in live latest history fields snapshot forecast panels region-live regi
   gcloud run jobs deploy "lhzn-blue-${mode}" \
     --project "$GCP_PROJECT" --region "$GCP_REGION" --image "$IMAGE" \
     --service-account "$JOB_SA" --args "$mode" \
-    --set-env-vars "LHZN_BLUE_OUT=${DATA_STORE},LHZN_BLUE_SNAPSHOTS=${SNAPSHOT_STORE},LHZN_BLUE_FORECASTS=${FORECAST_STORE},LHZN_BLUE_NWPS=${NWPS_STORE},LHZN_BLUE_NECOFS_WAVES=${NECOFS_WAVES_STORE},LHZN_BLUE_PANELS_ARCHIVE=${PANELS_STORE},LHZN_BLUE_HFRADAR=${HFRADAR_STORE}" \
+    --set-env-vars "LHZN_BLUE_OUT=${DATA_STORE},LHZN_BLUE_SNAPSHOTS=${SNAPSHOT_STORE},LHZN_BLUE_FORECASTS=${FORECAST_STORE},LHZN_BLUE_NWPS=${NWPS_STORE},LHZN_BLUE_NECOFS_WAVES=${NECOFS_WAVES_STORE},LHZN_BLUE_PANELS_ARCHIVE=${PANELS_STORE},LHZN_BLUE_HFRADAR=${HFRADAR_STORE},LEDGER_STORE=${LEDGER_STORE}" \
     --set-secrets "$SECRETS" \
     --tasks 1 --max-retries 1 --task-timeout "${TIMEOUT[$mode]}" \
     --cpu 1 --memory "${MEMORY[$mode]}"
@@ -81,7 +85,7 @@ if [ -n "${TILES_R2_BUCKET:-}" ] && [ -n "${TILES_R2_ENDPOINT:-}" ]; then
   gcloud run jobs deploy "lhzn-blue-shelf" \
     --project "$GCP_PROJECT" --region "$GCP_REGION" --image "$IMAGE" \
     --service-account "$JOB_SA" --args "shelf" \
-    --set-env-vars "LHZN_BLUE_OUT=${DATA_STORE},LHZN_BLUE_TILES=r2://${TILES_R2_BUCKET},TILES_R2_ENDPOINT=${TILES_R2_ENDPOINT}" \
+    --set-env-vars "LHZN_BLUE_OUT=${DATA_STORE},LHZN_BLUE_TILES=r2://${TILES_R2_BUCKET},TILES_R2_ENDPOINT=${TILES_R2_ENDPOINT},LEDGER_STORE=${LEDGER_STORE}" \
     --set-secrets "${SECRETS},TILES_R2_ACCESS_KEY_ID=lhzn-blue-r2-key-id:latest,TILES_R2_SECRET_ACCESS_KEY=lhzn-blue-r2-secret:latest" \
     --tasks 1 --max-retries 1 --task-timeout 60m \
     --cpu 1 --memory 4Gi
@@ -91,7 +95,7 @@ if [ -n "${TILES_R2_BUCKET:-}" ] && [ -n "${TILES_R2_ENDPOINT:-}" ]; then
   gcloud run jobs deploy "lhzn-blue-shelf-wind" \
     --project "$GCP_PROJECT" --region "$GCP_REGION" --image "$IMAGE" \
     --service-account "$JOB_SA" --args "shelf-wind" \
-    --set-env-vars "LHZN_BLUE_OUT=${DATA_STORE},LHZN_BLUE_TILES=r2://${TILES_R2_BUCKET},TILES_R2_ENDPOINT=${TILES_R2_ENDPOINT},LHZN_BLUE_NWPS=${NWPS_STORE},LHZN_BLUE_NECOFS_WAVES=${NECOFS_WAVES_STORE}" \
+    --set-env-vars "LHZN_BLUE_OUT=${DATA_STORE},LHZN_BLUE_TILES=r2://${TILES_R2_BUCKET},TILES_R2_ENDPOINT=${TILES_R2_ENDPOINT},LHZN_BLUE_NWPS=${NWPS_STORE},LHZN_BLUE_NECOFS_WAVES=${NECOFS_WAVES_STORE},LEDGER_STORE=${LEDGER_STORE}" \
     --set-secrets "${SECRETS},TILES_R2_ACCESS_KEY_ID=lhzn-blue-r2-key-id:latest,TILES_R2_SECRET_ACCESS_KEY=lhzn-blue-r2-secret:latest" \
     --tasks 1 --max-retries 1 --task-timeout 30m \
     --cpu 1 --memory 2Gi

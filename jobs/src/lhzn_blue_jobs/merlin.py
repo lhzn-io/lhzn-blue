@@ -29,6 +29,8 @@ import pandas as pd
 import requests
 from insitukit import erddap
 
+from . import ledger
+
 BASE_URL = "https://merlin.dms.uconn.edu/erddap"
 USER_AGENT = "lhzn-blue-ingest/0.2 (+https://longhorizon.blue; hello@longhorizon.blue)"
 OBS_COLUMNS = ["sea_water_temperature", "sea_water_salinity", "oxygen_concentration_in_sea_water"]
@@ -96,13 +98,20 @@ def get(url: str, retries: int | None = None, timeout: float | None = None) -> r
 
 
 def variables(dataset_id: str) -> list[str]:
-    """Variable names the dataset publishes."""
-    return _timed(_server.variables, dataset_id)
+    """Variable names the dataset publishes (a poll of its info page in the receipt ledger)."""
+    with ledger.poll("lisicos", f"{dataset_id}/info") as p:
+        names = _timed(_server.variables, dataset_id)
+        p.count(len(names))
+    return names
 
 
 def fetch(dataset_id: str, start: datetime, end: datetime, columns: list[str]) -> pd.DataFrame:
-    """Rows for ``start <= time < end`` with a UTC ``time`` column, ``depth`` and the requested columns."""
-    return _timed(_server.fetch, dataset_id, start, end, ["depth", *columns])
+    """Rows for ``start <= time < end`` with a UTC ``time`` column, ``depth`` and the requested columns; each call is
+    a poll in the receipt ledger (ledger.py)."""
+    with ledger.poll("lisicos", dataset_id, start, end) as p:
+        df = _timed(_server.fetch, dataset_id, start, end, ["depth", *columns])
+        p.received(df, value_cols=columns)
+    return df
 
 
 def fetch_years(dataset_id: str, first_year: int, end: datetime, columns: list[str]) -> pd.DataFrame:

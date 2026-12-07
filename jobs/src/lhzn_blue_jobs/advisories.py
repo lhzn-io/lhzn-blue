@@ -30,6 +30,7 @@ from pathlib import Path
 
 import requests
 
+from . import ledger
 from .build import SCHEMA, Store, iso, load_stations, now_utc
 
 log = logging.getLogger(__name__)
@@ -198,8 +199,10 @@ def now(zones: dict[str, str] | None = None, office: str = "NWS New York (OKX)")
     (`publish`) comes from the IEM archive."""
     labels = zones or ZONE_LABELS
     ids = list(labels)
-    r = requests.get(NWS_ACTIVE, params={"zone": ",".join(ids)}, headers={**UA, "Accept": "application/geo+json"}, timeout=60)
-    r.raise_for_status()
+    with ledger.poll("nws-alerts", ",".join(ids)) as p:
+        r = requests.get(NWS_ACTIVE, params={"zone": ",".join(ids)}, headers={**UA, "Accept": "application/geo+json"}, timeout=60)
+        r.raise_for_status()
+        p.count(len(r.json().get("features", [])))
     names = set(KINDS.values())
     alerts = []
     for f in r.json().get("features", []):

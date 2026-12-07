@@ -28,7 +28,7 @@ import numpy as np
 import pandas as pd
 import requests
 
-from . import shore
+from . import ledger, shore
 from .build import SCHEMA, Store, decode_frame, encode_frame, iso, now_utc
 
 log = logging.getLogger(__name__)
@@ -51,6 +51,14 @@ def load(registry: dict | None = None) -> dict:
 
 
 def fetch(iem_id: str, start: datetime, end: datetime) -> pd.DataFrame:
+    """``_fetch``, recorded as one poll in the receipt ledger (ledger.py)."""
+    with ledger.poll("iem-asos", iem_id, start, end) as p:
+        df = _fetch(iem_id, start, end)
+        p.received(df, key_col=None, value_cols=["air_c", "wind_kt", "gust_kt", "dir_deg", "pressure_mb"])
+    return df
+
+
+def _fetch(iem_id: str, start: datetime, end: datetime) -> pd.DataFrame:
     """The station's reports between start and end, in the shore stations' working columns (temperature in C)."""
     params = [("station", iem_id), ("tz", "Etc/UTC"), ("format", "onlycomma"), ("latlon", "no"), ("missing", "M"),
               ("trace", "T"), ("direct", "no"), ("report_type", "3"), ("report_type", "4")]

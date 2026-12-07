@@ -31,6 +31,7 @@ from pathlib import Path
 import pandas as pd
 import requests
 
+from . import ledger
 from .build import SCHEMA, _num, decode_frame, encode_frame, iso, now_utc
 
 log = logging.getLogger(__name__)
@@ -94,6 +95,14 @@ def _csv(resp: requests.Response) -> pd.DataFrame:
 
 
 def continuous(usgs_id: str, parameter: str, start: datetime, end: datetime, chunk_days: int = CHUNK_DAYS) -> pd.Series:
+    """``_continuous``, recorded as one poll in the receipt ledger (ledger.py)."""
+    with ledger.poll("usgs", f"{usgs_id}/{parameter}", start, end) as p:
+        s = _continuous(usgs_id, parameter, start, end, chunk_days)
+        p.received(s)
+    return s
+
+
+def _continuous(usgs_id: str, parameter: str, start: datetime, end: datetime, chunk_days: int = CHUNK_DAYS) -> pd.Series:
     """Instantaneous values for ``start <= time < end``, in chunks of ``chunk_days``; a chunk whose page fills (series
     logged every few minutes) is read on, page by page."""
     parts = []

@@ -31,7 +31,7 @@ from datetime import datetime
 import numpy as np
 import pandas as pd
 
-from . import forecast, hrrr_grid
+from . import forecast, hrrr_grid, ledger
 from .build import SCHEMA, Store, iso, now_utc
 
 log = logging.getLogger(__name__)
@@ -233,7 +233,9 @@ def archive(store: Store, root: str, lookback: int = LOOKBACK_CYCLES) -> list[st
     pts = forecast.points()
     frames, grids = [], {}
     for cycle in todo:
-        df, grid = read_cycle(cycle, LEADS, pts, box=True)
+        with ledger.run("noaa-gfs", "points", cycle) as r:
+            df, grid = read_cycle(cycle, LEADS, pts, box=True)
+            r.found(0 if df.empty else 1)
         if df.empty:
             log.warning("GFS %s: no rows", cycle)
             continue

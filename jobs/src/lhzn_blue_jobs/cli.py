@@ -14,7 +14,7 @@ import os
 from datetime import datetime
 from pathlib import Path
 
-from . import build, merlin, outages, rivers, shore, tides, turbidity, usgs_tidal, waves, weather
+from . import build, ledger, merlin, outages, rivers, shore, tides, turbidity, usgs_tidal, waves, weather
 
 
 def _main() -> None:
@@ -78,6 +78,7 @@ def _main() -> None:
     parser.add_argument("--full", action="store_true", help="live: refetch the whole 45-day window")
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args()
+    ledger.start(args.command)
     # The region jobs and hfradar never read the Sound's LISICOS server: a budget of 0 makes a stray call fail instead of sending.
     merlin.set_budget(0 if args.command.startswith("region-") or args.command == "hfradar" else merlin.BUDGETS.get(args.command, merlin.DEFAULT_BUDGET))
     merlin.set_job(args.command)
@@ -339,6 +340,7 @@ def main() -> None:
         _main()
     finally:
         logging.getLogger("lhzn_blue_jobs.merlin").warning(merlin.summary())
+        ledger.flush()  # the run's polls (ledger.py); never raises
 
 
 if __name__ == "__main__":

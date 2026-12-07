@@ -24,6 +24,7 @@ import pandas as pd
 
 from insitukit import coops
 
+from . import ledger
 from .build import iso
 
 log = logging.getLogger(__name__)
@@ -51,7 +52,9 @@ def _frame(obj: dict | None) -> pd.DataFrame:
 def readings(station: str, start: datetime, end: datetime, bin: int | None = None) -> list[dict]:
     """A current meter's 6-minute readings in ``[start, end)`` as ``{t, s, d}``: speed in cm/s as NOAA publishes it
     (insitukit returns m/s) and direction toward, degrees true; a missing value is None."""
-    df = coops.fetch("currents", station, start, end, bin=bin)
+    with ledger.poll("coops", f"{station}/currents", start, end) as p:
+        df = coops.fetch("currents", station, start, end, bin=bin)
+        p.received(df, key_col="bin")
     return [{"t": t, "s": None if pd.isna(s) else round(float(s) * 100, 2), "d": None if pd.isna(d) else float(d)}
             for t, s, d in zip(df["time"], df["speed"], df["direction"])]
 

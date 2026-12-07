@@ -27,7 +27,7 @@ from pathlib import Path
 import numpy as np
 import requests
 
-from . import fields, wat
+from . import fields, ledger, wat
 from .build import SCHEMA, Store, iso, load_stations, now_utc
 
 log = logging.getLogger(__name__)
@@ -307,13 +307,16 @@ def publish(store: Store, root: str | None) -> list[str]:
         key = f"{run:%Y-%m-%dT%HZ}"
         if key in kept:  # read and archived on an earlier run
             continue
-        data = fetch(run)
+        with ledger.run("nws-nwps", "okx-cg1", run) as r:  # an absent run is recorded too: the first find dates it
+            data = fetch(run)
+            r.found(0 if data is None else 1)
         if data is None:
             continue
         try:
             pts_run = read_points(data, pts)
         except Exception as exc:  # still being written, or damaged: try again next run
             log.warning("NWPS %s: not taken (%s)", key, exc)
+            ledger.record_run("nws-nwps", "okx-cg1-decode", run, error=exc)
             continue
         if arch is not None:
             log.info("NWPS %s: %s", key, "archived" if arch.put(run, data) else "already archived")

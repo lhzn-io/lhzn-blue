@@ -38,7 +38,7 @@ import pandas as pd
 
 from insitukit.erddap import NERACOOS_URL, Erddap
 
-from . import advisories, asos, fields, hrrr_grid, meters, outages, piscataqua, rivers, shore, tides as tide_predictions, wat, wave_grids
+from . import advisories, asos, fields, hrrr_grid, ledger, meters, outages, piscataqua, rivers, shore, tides as tide_predictions, wat, wave_grids
 from .build import Store, decode_frame, encode_frame, iso, now_utc
 
 log = logging.getLogger(__name__)
@@ -123,7 +123,10 @@ def levels(prev: dict, end: datetime, reg: dict, server: Erddap) -> dict:
         cols = [g["column"], qc_col] + ([g["water_temp_column"]] if g.get("water_temp_column") else [])
         last_obs, error, rows = before.get("last_obs"), None, None
         try:
-            df = server.fetch(g["dataset"], _fetch_start(held, end), end + timedelta(minutes=1), cols)
+            a, b = _fetch_start(held, end), end + timedelta(minutes=1)
+            with ledger.poll("neracoos", g["dataset"], a, b) as p:
+                df = server.fetch(g["dataset"], a, b, cols)
+                p.received(df, value_cols=[g["column"]] + ([g["water_temp_column"]] if g.get("water_temp_column") else []))
             rows = len(df)
             df = df[~df[qc_col].isin(BAD_FLAGS)].set_index("time")
             fresh = pd.DataFrame({"level_ft": df[g["column"]] * M_TO_FT})
@@ -161,7 +164,10 @@ def buoys(prev: dict, end: datetime, reg: dict, server: Erddap) -> dict:
         last_obs, error, rows = before.get("last_obs"), None, None
         try:
             want = [src for src, _, _ in BUOY_VARS] + [flag for _, _, flag in BUOY_VARS if flag]
-            df = server.fetch(b["dataset"], _fetch_start(held, end), end + timedelta(minutes=1), want)
+            a, z = _fetch_start(held, end), end + timedelta(minutes=1)
+            with ledger.poll("neracoos", b["dataset"], a, z) as p:
+                df = server.fetch(b["dataset"], a, z, want)
+                p.received(df, value_cols=[src for src, _, _ in BUOY_VARS])
             rows = len(df)
             for src, _, flag in BUOY_VARS:  # QARTOD: drop suspect and failed values, variable by variable
                 if flag and flag in df:

@@ -41,6 +41,10 @@ Context for AI developer agents working in `lhzn-io/lhzn-blue`. Human entry poin
     `hfradar.py` (the Sound's HF radar surface currents through forcingkit's `hfradar` fetcher, one create-only
     NetCDF file per day, kept by the snapshot job; `hfradar --start all` saves every day the server still holds),
     `cli.py`.
+  - `ledger.py` (the receipt ledger): each fetch site records its poll (`ledger.poll` for observation series,
+    `ledger.run` for model cycles): when it ran, what came back, a hash per record over windows up to 8 days, the
+    error if any. `cli.main` writes the run's polls as one gzipped object under `LEDGER_STORE`; unset, nothing is
+    recorded. A new fetch site gets a `ledger.poll` around its request.
 - `apps/web/src/`:
   - The waterway pages run on one engine, `waterway/page.ts`: the overview (map, time bar, status table, outlook, wind
     strip), a section per station with its readouts and figures for the view, station pages
@@ -89,7 +93,8 @@ Context for AI developer agents working in `lhzn-io/lhzn-blue`. Human entry poin
 - **Cost guards.** `build.Store.write_json` (insitukit's store, held to `WRITABLE`) writes only the allow-listed object
   names under a size cap.
   Keep it that way: no per-run or timestamped object names in KV. (The forecast archive's per-cycle files go to its
-  own create-only store, not KV.)
+  own create-only store, not KV.) The receipt ledger writes one object per job run to `LEDGER_STORE`, a private
+  `gs://` prefix: never KV, never the public tile bucket. It never fails a job.
 - **Numbers as text.** The AI prompt is built from the same values the charts use (`promptData` and the Collect
   prompt in `waterway/prompt.ts`); the templates are `configs/prompts/visitor_prompt.txt` (the Sound) and
   `region_visitor_prompt.txt` (the region). The Collect image is for

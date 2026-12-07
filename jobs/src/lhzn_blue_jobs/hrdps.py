@@ -28,7 +28,7 @@ from datetime import datetime
 
 import pandas as pd
 
-from . import forecast
+from . import forecast, ledger
 from .build import SCHEMA, Store, iso, now_utc
 
 log = logging.getLogger(__name__)
@@ -160,7 +160,9 @@ def archive(store: Store, root: str, lookback: int = LOOKBACK_CYCLES) -> list[st
         pts = forecast.points()
         frames = []
         for cycle in todo:
-            df = fetch_cycle(cycle, LEADS, pts, server=server)
+            with ledger.run("eccc-hrdps", "points", cycle) as r:
+                df = fetch_cycle(cycle, LEADS, pts, server=server)
+                r.found(0 if df.empty else 1)
             if df.empty:
                 log.warning("HRDPS %s: no rows", cycle)
                 continue

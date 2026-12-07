@@ -41,7 +41,7 @@ from datetime import date, datetime, time, timedelta, timezone
 import numpy as np
 import pandas as pd
 
-from . import coastwatch_guard, outages
+from . import coastwatch_guard, ledger, outages
 from .build import SCHEMA, Store, iso, now_utc
 
 log = logging.getLogger(__name__)
@@ -384,7 +384,9 @@ def publish(store: Store) -> list[str]:
     # Currents first: their mesh is the coastline every raster is cut to (the stored mesh if today's read fails).
     water = None
     try:
-        mesh, data = currents(end)
+        with ledger.poll("necofs", "gom7-forecast") as p:
+            mesh, data = currents(end)
+            p.count(1)
         store.write_json("v1/fields/currents-mesh.json", mesh, max_age=86400)
         store.write_bytes("v1/fields/currents.bin", encode_currents(data), max_age=3600)
         water = mesh
@@ -408,7 +410,10 @@ def publish(store: Store) -> list[str]:
         outages.record(failed, "lis-pane", exc, log)
     for name in RASTERS:
         try:
-            store.write_json(f"v1/fields/{name}.json", raster(name, end, water), max_age=3600)
+            with ledger.poll("coastwatch", name) as p:
+                obj = raster(name, end, water)
+                p.count(1)
+            store.write_json(f"v1/fields/{name}.json", obj, max_age=3600)
         except Exception as exc:
             outages.record(failed, name, exc, log)
     for name in RASTERS:

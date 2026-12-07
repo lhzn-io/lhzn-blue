@@ -30,6 +30,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from . import ledger
 from .build import SCHEMA, Store, iso, load_stations, now_utc
 
 log = logging.getLogger(__name__)
@@ -165,7 +166,9 @@ def archive(store: Store, root: str, lookback_hours: int = LOOKBACK_HOURS) -> li
     pts = points()
     frames = []
     for cycle in todo:
-        df = fetch_points([cycle], LEADS, pts, FIELDS, max_km=MAX_KM)
+        with ledger.run("noaa-hrrr", "points", cycle) as r:
+            df = fetch_points([cycle], LEADS, pts, FIELDS, max_km=MAX_KM)
+            r.found(0 if df.empty else 1)
         if df.empty:
             log.warning("HRRR %s: no rows", cycle)
             continue

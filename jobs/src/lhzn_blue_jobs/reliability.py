@@ -15,7 +15,8 @@ Two steps, both under ``LEDGER_STORE``:
      hash. Latency is first seen minus the record's time. A record is ``late`` when an earlier poll had already returned
      a record at least one cadence after it (so this one was missing then). A record received again with another hash
      was restated (``rr``). Each fold writes these per record day: ``rt`` (records received in real time), ``lat50``
-     and ``lat95`` (minutes), ``late``, ``rr``.
+     and ``lat95`` (minutes), ``late``, ``rr``. Only from the day after the series' first poll: a first poll's window
+     reaches back days, and records from before it were not waited for, so their latency would mean nothing.
    - per day of polling: ``polls``, ``err`` (errors) and ``out`` (errors that were outages: no data, not a fault).
    Then ``reliability.json`` gathers every registered series' days from its ``began`` day.
 
@@ -241,14 +242,21 @@ def apply(state: dict, e: dict, cadence_s: int | None, began: str = "") -> None:
 
 
 def summarize_records(state: dict, now: datetime) -> None:
-    """Per record day (days already ended): received in real time, latency, late and restated records; then prune."""
+    """Per record day (days already ended, from the day after the series' first poll): received in real time,
+    latency, late and restated records; then prune."""
     by_day: dict[str, list] = {}
     today = now.strftime("%Y-%m-%d")
+    polled = [d for d, x in state["days"].items() if "polls" in x]
+    rt_from = (date.fromisoformat(min(polled)) + timedelta(days=1)).isoformat() if polled else today
+    for d, x in state["days"].items():  # figures an earlier fold wrote before this rule
+        if d < rt_from:
+            for k in ("rt", "lat50", "lat95", "late", "rr"):
+                x.pop(k, None)
     for kk, (first, _, late, restated) in state["rec"].items():
         ep = int(kk.split("|", 1)[0])
         by_day.setdefault(_day(ep), []).append((first - ep, late, restated))
     for d, rows in by_day.items():
-        if d >= today:
+        if d >= today or d < rt_from:
             continue
         lat = np.array([r[0] for r in rows], dtype=float) / 60
         x = state["days"].setdefault(d, {})

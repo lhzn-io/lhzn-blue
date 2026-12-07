@@ -109,8 +109,14 @@ def test_error_polls_count_toward_uptime_only():
 # --- fold: real-time records
 
 
+def polled_before(st, day=D0 - timedelta(days=1)):
+    """A poll on an earlier day, so record days from ``day`` + 1 are measured in real time."""
+    reliability.apply(st, {"src": "lisicos", "ds": "WLIS_WQ_SFC", "t": ledger._iso(day), "st": "error", "outage": True}, 900)
+
+
 def test_latency_late_and_restated_records():
     st = reliability.new_state()
+    polled_before(st)
     t1 = D0 + timedelta(hours=3, minutes=10)
     first = frame(D0, 12).drop(index=[5])  # 01:15 missing at the first poll
     reliability.apply(st, short_entry(first, D0, D0 + timedelta(hours=3), t1), 900)
@@ -127,6 +133,7 @@ def test_latency_late_and_restated_records():
 
 def test_records_pruned_after_record_days():
     st = reliability.new_state()
+    polled_before(st)
     reliability.apply(st, short_entry(frame(D0, 4), D0, D0 + timedelta(hours=1), D0 + timedelta(hours=2)), 900)
     reliability.summarize_records(st, D0 + timedelta(days=reliability.RECORD_DAYS + 2))
     assert st["rec"] == {} and st["days"]["2026-12-01"]["rt"] == 4  # the day's figures stay
@@ -150,7 +157,7 @@ def test_fold_reads_each_object_once(tmp_path, monkeypatch):
     out = reliability.fold(files, srcs, now)
     assert out["objects_folded"] == 1 and out["polls_folded"] == 1
     wlis = next(s for s in out["sources"] if s["key"] == "lisicos/WLIS_WQ_SFC")
-    assert wlis["expected"] == 96 and wlis["days"]["2026-12-06"]["rt"] == 8
+    assert wlis["expected"] == 96 and "rt" not in wlis["days"].get("2026-12-06", {})  # before the day after the first poll
     assert reliability.fold(files, srcs, now)["objects_folded"] == 0  # already folded
     assert files.read_json("reliability.json")["sources"]
 
@@ -195,3 +202,16 @@ def test_archive_days_before_began_are_skipped():
     reliability.apply(st, long_entry(df, a, b, datetime(2026, 10, 12, 8, tzinfo=UTC)), 900, "2026-10-09")
     assert min(d for d, x in st["days"].items() if "up" in x) == "2026-10-09"
     assert st["days"]["2026-10-10"]["up"] == 96 and st["days"]["2026-10-11"]["up"] == 0
+
+
+def test_real_time_starts_the_day_after_the_first_poll():
+    st = reliability.new_state()
+    t1 = D0 + timedelta(hours=14)  # the first poll, its window reaching back 72 h
+    reliability.apply(st, short_entry(frame(D0 - timedelta(days=2), 4 * 24 * 2 + 4 * 14), D0 - timedelta(days=2), t1, t1), 900)
+    t2 = D0 + timedelta(days=1, hours=1)
+    reliability.apply(st, short_entry(frame(D0 + timedelta(days=1), 4), D0 + timedelta(days=1), t2, t2), 900)
+    st["days"]["2026-11-29"] = {"rt": 96, "lat50": 3000.0, "lat95": 3500.0, "late": 0, "rr": 0}  # written by an older fold
+    reliability.summarize_records(st, D0 + timedelta(days=3))
+    days = st["days"]
+    assert "rt" not in days.get("2026-11-29", {}) and "rt" not in days.get("2026-11-30", {}) and "rt" not in days["2026-12-01"]
+    assert days["2026-12-02"]["rt"] == 4 and days["2026-12-02"]["lat50"] < 60

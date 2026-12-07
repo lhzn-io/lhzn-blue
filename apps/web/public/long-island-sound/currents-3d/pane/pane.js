@@ -249,6 +249,9 @@ const CSS = `
   color: var(--pqp-ink); font-family: "Josefin Sans", "Futura", "Century Gothic", sans-serif; font-size: 13px;
   line-height: 1.35; -webkit-tap-highlight-color: transparent; }
 .pqp canvas { display: block; width: 100%; height: 100%; touch-action: none; outline: none; }
+.pqp-touch-hint { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 3; pointer-events: none;
+  padding: 8px 14px; border-radius: 3px; background: rgba(0, 0, 0, 0.62); color: #fff; font-size: 14px; white-space: nowrap; }
+.pqp-touch-hint[hidden] { display: none; }
 .pqp canvas:focus-visible:not(.pqp-pointer-focus) { outline: 2px solid var(--pqp-accent); outline-offset: -2px; }
 .pqp-hud { position: absolute; pointer-events: none; }
 .pqp-hud > * { pointer-events: auto; }
@@ -377,6 +380,8 @@ export function mountPane(el, opts = {}) {
     // The section line's ends moved by a drag in the view: onTrackEdit([[e, n], [e, n]], final), final on release.
     const onTrackEdit = typeof opts.onTrackEdit === 'function' ? opts.onTrackEdit : null;
     const showTitle = opts.title !== false;
+    // On a touch screen, one finger scrolls the page past the view and two fingers turn and zoom it (a hint says so).
+    const touchScroll = !!opts.touchScroll && typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
     const showControls = opts.controls !== false;
     // Optional layers, off unless asked for: the survey seabed (dem.*), particle tracks (tracks.*) and a measured
     // profile (buoy.json's shape, or `buoy`). The Sound's view publishes none of them yet.
@@ -941,7 +946,9 @@ export function mountPane(el, opts = {}) {
             keys: 'focus', maxPolarAngle: Math.PI * 0.495, minDistance: 400, maxDistance: VIEW.far / 2,
             infinityDolly: false,
             pivotPick: { objects: () => [objs.cells, objs.nbed, objs.dem].filter((o) => o && o.visible) },
+            ...(touchScroll ? { touches: { one: lib.CameraControls.ACTION.NONE, two: lib.CameraControls.ACTION.TOUCH_DOLLY_ROTATE } } : {}),
         });
+        if (touchScroll) wireTouchScroll(renderer.domElement);
         // Moved by the viewer (not by Reset or Focus): a drag or pinch, a key on the focused view, or the gamepad.
         nav.controls.addEventListener('controlstart', () => { camMoved = true; });
         renderer.domElement.addEventListener('keydown', () => { camMoved = true; });
@@ -1147,6 +1154,29 @@ export function mountPane(el, opts = {}) {
         root.addEventListener('pointercancel', end, { capture: true });
         // A double-click on the line is not the camera's pivot pick.
         root.addEventListener('dblclick', (ev) => { if (ev.target === cv && trackHit(ev) !== null) ev.stopPropagation(); }, { capture: true });
+    }
+
+    // touchScroll: the browser takes a one-finger vertical drag (the page scrolls); a one-finger drag that does not
+    // scroll the page shows the hint for 1.5 s.
+    function wireTouchScroll(cv) {
+        cv.style.touchAction = 'pan-y';
+        const hint = document.createElement('div');
+        hint.className = 'pqp-touch-hint';
+        hint.textContent = 'Two fingers to move the view';
+        hint.hidden = true;
+        root.appendChild(hint);
+        const down = new Map();
+        let timer = 0;
+        cv.addEventListener('pointerdown', (ev) => { if (ev.pointerType === 'touch') down.set(ev.pointerId, [ev.clientX, ev.clientY]); });
+        cv.addEventListener('pointermove', (ev) => {
+            const p = down.get(ev.pointerId);
+            if (!p || down.size !== 1 || Math.hypot(ev.clientX - p[0], ev.clientY - p[1]) < 12) return;
+            down.delete(ev.pointerId);
+            hint.hidden = false;
+            clearTimeout(timer);
+            timer = setTimeout(() => { hint.hidden = true; }, 1500);
+        });
+        for (const e of ['pointerup', 'pointercancel']) cv.addEventListener(e, (ev) => down.delete(ev.pointerId));
     }
 
     function resetView() {

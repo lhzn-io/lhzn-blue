@@ -27,7 +27,9 @@
 .s3-units > span { padding-top: 0; }
 @media (max-width: 560px) {
   #controls { grid-template-columns: auto minmax(0, 1fr); }
-  .s3-pick { grid-column: 1 / -1; justify-content: space-between; }
+  .s3-pick { grid-column: 1 / -1; justify-content: space-between; flex-wrap: wrap; row-gap: 6px; }
+  .s3-layers [data-lay="lines"] { white-space: normal; }
+  .s3-layers [data-lay="lines"] > * { white-space: nowrap; }
 }
 
 /* The layer choices above the views: the Box menu's type, one line where it fits, wrapping on a narrow screen. */

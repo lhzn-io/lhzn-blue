@@ -69,6 +69,10 @@ besides the ones above (without them the pane is the Sound's):
 | `panelLayers: false` | the page draws the layer choices (cells, seabed, mesh, section line, streamlines) and sets them with `setState`; the view's panel keeps Vertical, the Adjust sliders (open) and Reset |
 | `lineOpacity` | the streamlines' default opacity between marks (default 0.5) |
 
+`touchScroll: true` (a mountPane option): on a touch screen, one finger scrolls the page past the view and two
+fingers turn (drag) and zoom (pinch) it; a one-finger drag shows "Two fingers to move the view" for 1.5 s. Without
+it, or with a mouse, the view takes every drag.
+
 Two mountPane options and two methods go with `panelLayers: false`: `levelNote` (an element the Levels band's note
 is written into), `depthMax()` (the Depth slider's top, m, once the data are in) and `hasLines()` (whether the
 view can draw streamlines).

@@ -61,6 +61,7 @@ interface PaneOpts {
   onTrackEdit?: (points: [number, number][], final: boolean) => void;
   moorings?: unknown;
   levelNote?: HTMLElement;
+  touchScroll?: boolean; // phones: one finger scrolls the page, two fingers move the view
 }
 
 interface WeekDef {
@@ -332,6 +333,17 @@ function layersReady(): void {
   bar.querySelector<HTMLElement>('[data-lay="lines"]')!.hidden = !panes.some((p) => p.hasLines());
   bar.hidden = false;
   showLayers();
+}
+/** A link's camera on a pane narrower than the place's fitAspect (a phone in portrait): the eye pulled back from the
+ * target as resetView pulls the opening view back, up to the place's narrow factor, so the box still fits. */
+function fitSharedCam(s: PaneState): void {
+  const c = s.cam;
+  const el = $(`pane-${MODELS[0].key}`);
+  const view = (placeFor(MODELS[0]).view ?? {}) as { fitAspect?: number; narrow?: number };
+  if (!c || !view.fitAspect || !el.clientWidth || !el.clientHeight) return;
+  const d = Math.min(view.narrow ?? 1, Math.max(1, view.fitAspect / (el.clientWidth / el.clientHeight)));
+  if (d === 1) return;
+  s.cam = [0, 1, 2].map((k) => c[k + 3] + (c[k] - c[k + 3]) * d).concat(c.slice(3));
 }
 function wireLeader(el: HTMLElement, i: number): void {
   for (const ev of ["pointerdown", "wheel", "keydown", "touchstart"]) el.addEventListener(ev, () => (leader = i), { capture: true, passive: true });
@@ -1197,6 +1209,7 @@ async function main(): Promise<void> {
       place: placeFor(m),
       ...(moorings ? { moorings } : {}),
       levelNote: $(`lvl-${m.key}`),
+      touchScroll: true,
       onReady: (r) => ready(i, r),
       onChange: () => { synced(i); insetSoon(); writeViewUrl(); },
       onTrackEdit: (pts, final) => trackEdited(i, pts, final),
@@ -1210,6 +1223,7 @@ async function main(): Promise<void> {
   viewDefaults = panes[0]?.getState() ?? null;
   const shared = readViewUrl();
   if (shared) {
+    fitSharedCam(shared);
     for (const p of panes) p.setState(shared);
     secShow = shared.secLine === undefined ? secShow : !!shared.secLine;
   }

@@ -53,7 +53,7 @@ const MIN_POINTS = 8; // shorter lines are dropped
 const MAX_LINES = 900;
 const MARK_GAP_PX = 30; // streamlet spacing along a line at the view's median speed
 const MARK_MIN_GAP_PX = 14; // never closer than this, however slow the flow
-const HEAD_R = 1.4; // head radius, CSS px
+const HEAD_R = 1.1; // head radius, CSS px
 const TAIL_PX = 13; // the tail behind each head, thinning and fading to nothing
 const FADES = 4; // tail drawn in this many segments of rising width and opacity
 const TICK_GAP_PX = 34; // crests: a tick every this far along a crest
@@ -575,7 +575,7 @@ export class Streamlets {
     });
     // Tails: FADES segments behind each head, thin and faint at the far end.
     for (let k = 0; k < FADES; k++) {
-      g.globalAlpha = 0.08 + (0.5 * (k + 1)) / FADES;
+      g.globalAlpha = 0.06 + (0.34 * (k + 1)) / FADES; // up to 0.4 at the head
       g.lineWidth = 0.4 + ((2 * HEAD_R - 0.6) * k) / FADES;
       g.beginPath();
       for (let h = 0; h < heads.length; h += 4) {
@@ -591,7 +591,7 @@ export class Streamlets {
       g.stroke();
     }
     // Heads: solid, with a thin rim in the ground's colour so they read over any shade.
-    g.globalAlpha = 0.75;
+    g.globalAlpha = 0.5; // a fine pen: the marks give direction, the field under them stays the subject
     g.beginPath();
     for (let h = 0; h < heads.length; h += 4) {
       g.moveTo(heads[h] + HEAD_R, heads[h + 1]);

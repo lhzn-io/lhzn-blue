@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <script>
+      // Light by default; a saved choice of dark is applied before first paint so the page never flashes.
+      document.documentElement.dataset.theme = "light";
+      try {
+        if (localStorage.getItem("lhzn-blue-theme") === "dark") delete document.documentElement.dataset.theme;
+      } catch (e) {}
+    </script>
+    <title>Northeast Shelf observations | longhorizon.blue</title>
+    <meta name="description" content="Buoys and fishery-gear bottom temperatures on the Northeast U.S. Shelf, Cape Hatteras to the Gulf of Maine: water temperature, wind and waves from NDBC and partners, and where and when fishing gear and gliders report bottom temperature." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Josefin+Sans:wght@300;400;600;700&family=Martian+Mono:wght@300;400;500&display=swap"
+    />
+  </head>
+  <body>
+    <div class="topbar">
+      <button class="fresh drop-btn" id="fresh" type="button" aria-expanded="false" aria-controls="updated">loading</button>
+      <p class="updated" id="updated" aria-live="polite"><b>Loading</b>reading the latest station data</p>
+      <button class="place-pick drop-btn" id="place-pick" type="button" aria-expanded="false" aria-controls="place-panel" hidden><span class="vm-current">Overview</span><span class="vm-caret" aria-hidden="true"></span></button>
+      <div class="place-panel" id="place-panel" aria-label="Places"></div>
+      <button class="view-menu drop-btn" id="view-menu" type="button" aria-expanded="false" aria-controls="var-switch"><span class="vm-label">View</span> <span class="vm-current">Temp</span><span class="vm-caret" aria-hidden="true"></span></button>
+      <div class="unit-switch var-switch" id="var-switch" role="group" aria-label="View">
+        <span aria-hidden="true">View</span>
+        <button class="tab" type="button" data-var="temp" aria-pressed="true">Temp</button>
+        <button class="tab" type="button" data-var="wind" aria-pressed="false">Wind &amp; waves</button>
+        <button class="tab" type="button" data-var="fleet" aria-pressed="false">Bottom</button>
+      </div>
+      <details class="suggest info" id="about-drawer">
+        <summary>About</summary>
+        <div class="suggest-form info-body">
+          <p>
+            Hourly observations on the Northeast U.S. Shelf from Cape Hatteras to the eastern Gulf of Maine: water temperature, wind and
+            waves at 21 offshore buoys reported through NOAA's National Data Buoy Center, with HRRR's wind forecast at each. The Bottom view
+            shows where and when fishing gear and gliders reported bottom temperature over the last 30 days (CFRF's ondeckdata: FIShBOT,
+            fixed and mobile gear, gliders and the Shelf Research Fleet), and how long their records took to arrive.
+          </p>
+          <p class="info-meta">Collect plots with + to ask your own AI about them or send us a suggestion. A preview, curated locally.
+            All data are provisional and may be revised.</p>
+          <p class="info-links"><a href="/about/">About, method and sources</a> &middot; <a href="/terms/">Terms</a> &middot; <a href="/terms/#ai">Use of AI</a> &middot; <a href="/references/">References</a></p>
+        </div>
+      </details>
+      <a class="ver-link" href="/docs/" title="Methods and sources: each layer and plot, the data and their processing"><svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><path d="M8 4.3C6.6 3.3 4.6 3 2.5 3.3v9c2.1-.3 4.1 0 5.5 1 1.4-1 3.4-1.3 5.5-1v-9c-2.1-.3-4.1 0-5.5 1zM8 4.3v9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>Docs</a>
+      <a class="ver-link" href="/northeast-shelf/ocean-models/" title="The shelf's ocean models, NECOFS and DOPPIO, side by side on their own grids">Ocean models</a>
+      <button class="collect-open" type="button" id="collect-open" aria-expanded="false" aria-controls="collect-tray" title="Collect plots to ask your own AI about them or send us a suggestion">Collect<span id="collect-count"></span></button>
+      <button class="theme-icon" id="theme-toggle" type="button" aria-pressed="false"></button>
+      <button class="more-menu drop-btn" id="more-menu" type="button" aria-expanded="false" aria-controls="more-pop" aria-label="Menu: About, Collect, units and theme"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M2.5 4h11M2.5 8h11M2.5 12h11" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>
+      <div class="more-pop" id="more-pop">
+        <a class="more-link" href="/about/">About</a>
+        <a class="more-link" href="/docs/">Methods and sources</a>
+        <button type="button" data-more="collect">Collect plots<span class="more-count"></span></button>
+        <a class="more-link" href="/northeast-shelf/ocean-models/">Ocean models compared</a>
+        <div class="more-row">
+          <span class="more-label">Units</span>
+          <div class="unit-switch units-top" role="group" aria-label="Units for wind, currents and waves">
+            <button class="tab" type="button" data-unit="kt" aria-pressed="true">kt</button>
+            <button class="tab" type="button" data-unit="mph" aria-pressed="false">mph</button>
+            <button class="tab" type="button" data-unit="ms" aria-pressed="false">m/s</button>
+          </div>
+        </div>
+        <button type="button" data-more="theme">Dark theme</button>
+                <button type="button" data-more="locate" aria-pressed="false" title="Opens the map on your part of the region. Off by default; your location stays in this browser.">Use my location: off</button>
+      </div>
+    </div>
+    <header class="mast">
+      <div class="mast-id">
+        <a class="wordmark" href="/" aria-label="longhorizon.blue home">
+          <span class="wm-top">SHELF OBSERVATIONS</span>
+          <span class="wm-bottom">NORTHEAST SHELF</span>
+        </a>
+        <p class="mast-short">Not for navigation<button type="button" class="fig-info mast-more" aria-expanded="false" title="About this site">i</button></p>
+        <p class="mast-by"><a class="lho" href="https://longhorizon.eco/observatory">Long Horizon Observatory</a> <span class="sep" aria-hidden="true">&middot;</span> <span class="stage" title="A preview: views, wording and data handling may change">Preview</span> <span class="outage-wrap"><button class="outage-icon" id="outage-icon" type="button" hidden aria-describedby="outage-pop" title="Data notice" aria-label="Data notice"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><circle cx="8" cy="8" r="6.6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 4.4v4.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="11.4" r="0.9" fill="currentColor"/></svg><span>Data</span></button><span class="outage-pop" id="outage-pop" role="tooltip"></span></span><span class="boat-wrap" data-boat-mast></span></p>
+        <p class="mast-caveat">Provisional observations and model forecasts, not for navigation. Use of this site is subject to the <a href="/terms/">Terms</a>. <a href="/about/#limits">Limitations</a></p>
+      </div>
+      <p class="outage mast-outage" id="outage" role="status" hidden></p>
+      <dialog class="outage-dialog" id="outage-dialog" aria-label="Data notice"><p id="outage-dialog-text"></p><button type="button" id="outage-dialog-close">Close</button></dialog>
+    </header>
+
+    <main>
+      <nav class="pick-band" aria-label="Place and view">
+        <span class="pb-k">Place</span>
+        <div class="places" id="places"></div>
+        <span class="pb-k">View</span>
+        <div class="var-switch pb-views" role="group" aria-label="View">
+          <button class="tab" type="button" data-var="temp" aria-pressed="true">Temp</button>
+          <button class="tab" type="button" data-var="wind" aria-pressed="false">Wind &amp; waves</button>
+          <button class="tab" type="button" data-var="fleet" aria-pressed="false">Bottom</button>
+        </div>
+      </nav>
+      <div class="timebar" id="timebar"></div>
+      <section class="overview" aria-label="The shelf at a glance">
+        <div class="map-col">
+          <div class="map" id="map" role="region" aria-label="Map of the stations"></div>
+          <div class="map-foot" id="map-foot"><span class="map-actions"><button class="collect-btn" type="button" data-collect="map" data-title="Map" data-kind="map" aria-pressed="false">+</button></span></div>
+        </div>
+        <div class="status" id="status" aria-live="polite"></div>
+      </section>
+      <div id="stations"></div>
+      <section class="about" aria-labelledby="method-title">
+        <h2 id="method-title">Method and sources</h2>
+        <dl class="about-list" id="method"></dl>
+        <p class="prose" id="about-method"></p>
+        <details class="about-sources-box">
+          <summary>Sources by series</summary>
+          <p class="note" id="about-sources"></p>
+        </details>
+      </section>
+
+      <dialog class="about-dialog" id="about-dialog" aria-labelledby="about-dialog-title">
+        <div class="about-head">
+          <h2 id="about-dialog-title"></h2>
+          <span class="about-actions">
+            <button class="tab" type="button" id="about-link" hidden>Copy link</button>
+            <button class="tab" type="button" id="about-close" aria-label="Close">Close</button>
+          </span>
+        </div>
+        <div id="about-dialog-body"></div>
+      </dialog>
+
+      <footer class="credits" id="credits"></footer>
+    </main>
+
+    <dialog class="zoom" id="zoom" aria-labelledby="zoom-title">
+      <div class="zoom-head">
+        <div>
+          <h2 id="zoom-title"></h2>
+          <span class="cap-sub" id="zoom-sub"></span>
+        </div>
+        <span id="zoom-tabs"></span>
+        <div class="zoom-controls">
+          <button class="tab" type="button" id="zoom-out" aria-label="Zoom out">&minus;</button>
+          <button class="tab" type="button" id="zoom-in" aria-label="Zoom in">+</button>
+          <button class="tab" type="button" id="zoom-full" aria-pressed="false">Full record</button>
+          <button class="tab" type="button" id="zoom-reset">Reset</button>
+          <a class="tab" id="zoom-page" href="#" hidden title="This plot on a page of its own, with the time bar">Page</a>
+          <button class="tab" type="button" id="zoom-close" aria-label="Close">Close</button>
+        </div>
+      </div>
+      <div class="plot" id="zoom-plot"><svg role="img" aria-label="Zoomable chart"></svg><div class="plot-labels" aria-hidden="true"></div></div>
+      <div class="legend" id="zoom-legend"></div>
+      <p class="note zoom-hint" title="Arrow keys pan; + and &minus; zoom.">Scroll to zoom, drag to pan, double-click to reset.</p>
+    </dialog>
+
+    <script type="module" src="/src/northeast-shelf.ts"></script>
+  </body>
+</html>

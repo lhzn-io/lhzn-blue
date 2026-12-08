@@ -7,3 +7,8 @@
   X-Robots-Tag: noindex, nofollow
 /piscataqua-region/
   X-Robots-Tag: noindex, nofollow
+# The unlisted Northeast Shelf observations page, the same way.
+/northeast-shelf/observations/*
+  X-Robots-Tag: noindex, nofollow
+/northeast-shelf/observations/
+  X-Robots-Tag: noindex, nofollow

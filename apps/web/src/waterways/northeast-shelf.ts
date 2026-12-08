@@ -1,0 +1,55 @@
+/** The Northeast Shelf's observations page (/northeast-shelf/observations/): the offshore buoys from Cape Hatteras to
+ * the eastern Gulf of Maine, and the bottom temperatures fishing gear and gliders report. What is particular to it on
+ * its page: its words, and the engine's config (waterway/page.ts, with adapters/northeast-shelf.ts). The stations come
+ * from stations/northeast-shelf.json (shared with the jobs). */
+import registry from "../../../../stations/northeast-shelf.json";
+import type { StationDataWaterway } from "../waterway/config";
+
+/** The page's words: the operators as its table names them, the Method list ([term, HTML]) and the data credits. */
+export const SHELF_WORDS: { text: Record<string, string>; method: [string, string][]; credits: string[] } = {
+  text: {
+    "op:NOAA NDBC": "NDBC",
+    buoy: "Reported through NOAA's National Data Buoy Center. Water temperature from the hull sensor, about 1 m down; wind at the buoy's anemometer height, as NDBC publishes it.",
+  },
+  method: [
+    ["Area", "The Northeast U.S. Shelf from Cape Hatteras to the eastern Gulf of Maine (35.0 to 45.5 N, 76 to 65 W)."],
+    ["Buoys", 'NOAA National Data Buoy Center real-time files (<a href="https://www.ndbc.noaa.gov/">ndbc.noaa.gov</a>), for NDBC\'s own buoys and those of NERACOOS, CDIP, the University of New Hampshire, the U.S. Army Corps of Engineers and the UNC Coastal Studies Institute. Hourly means of the reported values after a range test and a spike test on water temperature; the last 30 days.'],
+    ["Bottom", 'Bottom temperatures from fishing gear and gliders on CFRF\'s <a href="https://erddap.ondeckdata.com/erddap/">ondeckdata ERDDAP</a>: the FIShBOT daily grid, fixed gear, demersal gliders, mobile-gear casts and the Shelf Research Fleet\'s CTD casts. One record per source, site and day; casts reduced to their deepest 2 dbar. FIShBOT already includes the CFRF fixed gear and the Rutgers gliders: its counts are shown beside theirs, never added to them. Delay: the time between a record\'s newest reading and the first run of this page\'s job (every 3 hours) that held it; the server keeps observation times only.'],
+    ["Wind forecast", "NOAA's HRRR at each buoy, for the outlook and the next 48 hours."],
+    ["Colors", "Measurements are gold and the forecast teal; in the Bottom view each source has its own color. The selected time is purple and now a gray dash."],
+  ],
+  credits: registry.credits as string[],
+};
+
+/** The page on the engine: its config. */
+export const NORTHEAST_SHELF: StationDataWaterway = {
+  id: "northeast-shelf/observations",
+  name: "Northeast Shelf",
+  data: "/data/v1/northeast-shelf",
+  called: "the Northeast Shelf",
+  operator: "NDBC",
+  oxygenAuthority: "",
+  forecastPage: "",
+  forecasts: "hrrr", // HRRR at the buoys (region-wind); no verification, GFS or per-station HRRR history
+  zones: [],
+  zonesUrl: "",
+  map: { home: [[-76.2, 34.8], [-65.0, 45.4]], near: [[-78, 33.5], [-63.5, 46.5]] },
+  advisories: { office: "" },
+  views: ["temp", "wind", "fleet"],
+  fields: { layers: [], waves: { models: [], necofsFile: "" } },
+  defaults: { embedStation: "NDBC-44008", outlookStation: "NDBC-44008", tideStation: "", view: "temp" },
+  groups: {
+    buoy: "Buoys, NDBC and partners",
+    shore: "",
+    airport: "",
+    rivers: "",
+    turbidity: "",
+  },
+  rivers: { at: [40, -70], note: () => "" },
+  turbidityNote: "",
+  outage: { operator: "", transcribed: "" },
+  collect: {
+    credit: "Long Horizon Observatory · longhorizon.blue · CC BY-NC 4.0 · data: NOAA NDBC and partners, CFRF ondeckdata (FIShBOT, eMOLT, MCFAS, Maine DMR, IOOS gliders), NOAA HRRR; map © OpenStreetMap contributors",
+    mailTo: "hello@longhorizon.blue",
+  },
+};

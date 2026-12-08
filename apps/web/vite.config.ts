@@ -147,6 +147,7 @@ export default defineConfig(({ mode }) => ({
         models: resolve(import.meta.dirname, "long-island-sound/models/index.html"),
         "currents-3d": resolve(import.meta.dirname, "long-island-sound/currents-3d/index.html"),
         "piscataqua-region": resolve(import.meta.dirname, "piscataqua-region/index.html"), // unlisted: noindex, kept out of the sitemap and the nav
+        "northeast-shelf/observations": resolve(import.meta.dirname, "northeast-shelf/observations/index.html"), // unlisted: noindex, kept out of the sitemap and the nav
       },
     },
   },

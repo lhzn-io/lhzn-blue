@@ -16,7 +16,7 @@ export type State = "live" | "delayed" | "offline";
  * column and surface-minus-bottom charts); temperature is the default. Salinity and oxygen histories
  * load on first use, so the first view costs the same two requests as before.
  */
-export type VarKey = "temp" | "salinity" | "oxygen" | "turbidity" | "wind" | "currents" | "waves" | "comfort" | "rivers" | "tides";
+export type VarKey = "temp" | "salinity" | "oxygen" | "turbidity" | "wind" | "currents" | "waves" | "comfort" | "rivers" | "tides" | "fleet";
 export interface WaterVar {
   label: string;
   unit: string; // appended to values on axes and in tooltips
@@ -42,6 +42,8 @@ export const WATER_VARS: Record<VarKey, WaterVar> = {
   // The rivers into the Sound (see RIVER_FIGS, riverTable): not a buoy variable either.
   rivers: { label: "Rivers", unit: " cfs", digits: 0, file: "rivers-history.json", obs: () => null },
   tides: { label: "Tides", unit: " ft", digits: 2, file: "shore-tides.json", obs: () => null },
+  // Bottom temperatures from fishing gear and gliders, as coverage (waterway/fleet-view.ts): no station has it.
+  fleet: { label: "Bottom", unit: " °C", digits: 1, file: "fleet.json", obs: () => null },
 };
 export const isWater = (k: VarKey) => k === "temp" || k === "salinity" || k === "oxygen";
 

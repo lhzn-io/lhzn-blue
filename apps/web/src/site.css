@@ -1443,3 +1443,26 @@ nav.crumbs {
 .crumbs a:hover { color: var(--accent-hi); text-decoration-color: currentColor; }
 .crumb-sep { color: var(--accent-line); }
 @media (max-width: 560px) { nav.crumbs { font-size: 10.5px; letter-spacing: 0.16em; } .crumbs a { margin-right: -0.16em; } }
+
+/* The Bottom view (waterway/fleet-view.ts): the sources table in the status column, the time and depth strips. */
+.fleet-bar { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; }
+.fleet-bar .note { flex: 1 1 320px; margin: 8px 0; }
+.fleet-fig { margin: 14px 0 6px; }
+.fleet-fig figcaption { font: 600 10.5px/1.3 var(--sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); margin-bottom: 4px; }
+.fleet-scroll { overflow-x: auto; max-width: 100%; }
+.fleet-strip, .fleet-depth { display: block; max-width: none; height: auto; }
+.fleet-row { font: 400 11px var(--sans); fill: var(--ink-soft); }
+.fleet-sub { font: 400 10px var(--sans); fill: var(--dim); }
+.fleet-tick { font: 400 9px var(--mono); fill: var(--faint); }
+.fleet-rule { stroke: var(--chart-rule); stroke-width: 1; }
+.fleet-key { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: baseline; }
+.fleet-table { border-collapse: collapse; font: 400 12px/1.35 var(--sans); width: 100%; }
+.fleet-table caption { text-align: left; font: 600 10.5px/1.3 var(--sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); padding-bottom: 6px; }
+.fleet-table th, .fleet-table td { text-align: left; vertical-align: top; padding: 5px 8px 5px 0; border-top: 1px solid var(--rule); }
+.fleet-table thead th { font-weight: 600; color: var(--dim); border-top: 0; }
+.fleet-table td { font-family: var(--mono); font-size: 11px; }
+.fleet-table small { color: var(--dim); font-family: var(--sans); }
+.fleet-sources { list-style: none; padding: 0; margin: 10px 0 0; font: 400 13px/1.45 var(--sans); color: var(--ink-soft); max-width: 70em; }
+.fleet-sources li { margin: 0 0 6px; }
+.fleet-table td:nth-child(4) { white-space: nowrap; }
+.fleet-pop .maplibregl-popup-content { font: 400 12px/1.4 var(--sans); background: var(--pop-bg); color: var(--ink); }

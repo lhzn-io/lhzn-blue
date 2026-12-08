@@ -17,6 +17,8 @@ which also froze the shore stations and rivers published after the buoys.
 A server that connects but then stalls is bounded too: the quick jobs (SERVER_SECONDS) stop asking once their
 requests have taken that long in all, and the rest fail at once with ServerUnreachable, as above. On 2026-11-16 and
 17 a stalled server held 42 live runs to their 20-minute task timeout and 128 latest runs to their 5-minute one.
+History has a cap of its own (900 s, against 290 to 360 s in a normal run) and keeps the full read timeout: on
+2026-12-06 to 08 a server answering only 503s and timeouts held it to its 30-minute task timeout three nights running.
 """
 
 from __future__ import annotations
@@ -45,10 +47,11 @@ BUDGETS = {"latest": 40, "live": 80, "history": 800, "snapshot": 800, "import-ar
            "import-weather": 400, "import-verification": 0, "fields": 0, "forecast": 0, "forecast-backfill": 0,
            "reliability": 0}
 DEFAULT_BUDGET = 50
-# Seconds of server time a quick job may spend in all (normal runs: latest about 20, live about 45), and the read
-# timeout of each of its attempts. Jobs not listed keep the client's 120 s read timeout and no cap: history and
-# snapshot fetch whole years and are not time-critical.
-SERVER_SECONDS = {"latest": 90, "live": 180, "panels": 30}
+# Seconds of server time a job may spend in all (normal runs: latest about 20, live about 45, history 290 to 360).
+# Jobs not listed have no cap: snapshot fetches whole years and is not time-critical.
+SERVER_SECONDS = {"latest": 90, "live": 180, "panels": 30, "history": 900}
+# Jobs whose attempts use the quick read timeout; the others keep the client's 120 s, which whole-year fetches need.
+QUICK_JOBS = {"latest", "live", "panels"}
 QUICK_READ_TIMEOUT = 30
 READ_TIMEOUT = 120
 
@@ -70,10 +73,10 @@ def set_budget(n: int) -> None:
 
 
 def set_job(command: str) -> None:
-    """The command's server-time cap and read timeout (SERVER_SECONDS); none for the others."""
+    """The command's server-time cap (SERVER_SECONDS, none for the others) and read timeout (QUICK_JOBS)."""
     global _cap, _spent
     _cap, _spent = SERVER_SECONDS.get(command), 0.0
-    _server.timeout = QUICK_READ_TIMEOUT if _cap is not None else READ_TIMEOUT
+    _server.timeout = QUICK_READ_TIMEOUT if command in QUICK_JOBS else READ_TIMEOUT
 
 
 def _timed(fn, *args, **kwargs):

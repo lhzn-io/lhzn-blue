@@ -1,4 +1,4 @@
-"""The panels as failover for the LISICOS server, and the quick jobs' cap on server time (merlin.py)."""
+"""The panels as failover for the LISICOS server, and the jobs' caps on server time (merlin.py)."""
 
 from datetime import datetime, timezone
 
@@ -87,9 +87,23 @@ def test_quick_jobs_stop_asking_once_their_server_time_is_spent(monkeypatch):
     assert calls == ["https://x/a"]
 
 
+def test_history_has_a_cap_and_the_full_read_timeout(monkeypatch):
+    calls = []
+    monkeypatch.setattr(merlin._server, "get", lambda url, **kw: calls.append(url))
+    merlin.set_job("history")
+    assert merlin._server.timeout == merlin.READ_TIMEOUT
+    merlin._spent = merlin.SERVER_SECONDS["history"] - 1
+    merlin.get("https://x/a")
+    merlin._spent = merlin.SERVER_SECONDS["history"]
+    with pytest.raises(merlin.ServerUnreachable, match="stalling"):
+        merlin.get("https://x/b")
+    assert calls == ["https://x/a"]
+
+
 def test_other_jobs_have_no_cap(monkeypatch):
     monkeypatch.setattr(merlin._server, "get", lambda url, **kw: "ok")
-    merlin.set_job("history")
+    merlin.set_job("snapshot")
+    assert merlin._server.timeout == merlin.READ_TIMEOUT
     merlin._spent = 10_000
     assert merlin.get("https://x/a") == "ok"
 

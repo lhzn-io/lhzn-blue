@@ -1999,7 +1999,7 @@ function linkUrl(plot?: string): string {
   const tl = timelineModule?.position();
   if (tl && tl.offset !== 0) p.set("t", tl.scale === "days" ? `${Math.round(tl.offset / 24)}d` : `${tl.offset > 0 ? "+" : ""}${tl.offset}h`);
   if (PLOT_PAGE && PLOT_DEPTH) p.set("depth", PLOT_DEPTH.toLowerCase()); // a plot page's depth tab
-  if (VK === "fleet" && FLEET?.span() === 7) p.set("span", "7"); // the Bottom view's 7-day window
+  if (VK === "fleet") for (const [k, v] of FLEET?.linkParams() ?? []) p.set(k, v); // the Bottom view's mode and window
   // A link to one plot ("WLIS-yoy") keeps the depth its tabs show, where that is not the first.
   const [, pid, pkey] = /^([A-Z0-9]+)-([a-z0-9]+)$/.exec(plot ?? "") ?? [];
   const pd = !PLOT_PAGE && pid && FIGS[pkey as Kind]?.depthTabs ? STATIONS.find((s) => s.meta.id === pid) : undefined;

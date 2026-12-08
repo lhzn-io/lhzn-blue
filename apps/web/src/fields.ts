@@ -42,6 +42,8 @@ export interface CurrentsMesh {
   arrow_level: number[];
   arrow_levels: number;
   source: string;
+  /** The cells' size, km: how far from a cell's center a click still reads it (2 where absent). */
+  cell_km?: number;
 }
 
 /** The surface current forecast, east and north in cm/s per time step and element (see loadCurrents). */
@@ -93,9 +95,11 @@ export interface WindField {
      * node (nx is the node count, ny 1, no corners). */
     tri?: number[];
     rings?: [number, number][][];
+    /** The cells' size, km: how far from a cell's center a click still reads it (3 where absent). */
+    cell_km?: number;
   };
-  /** Waves only: the model ("necofs" for NECOFS on its mesh nodes; NWPS otherwise). */
-  model?: "nwps" | "necofs";
+  /** Waves: the model ("necofs" for NECOFS on its mesh nodes; NWPS otherwise). Wind: "gfs" for GFS; HRRR otherwise. */
+  model?: "nwps" | "necofs" | "gfs";
   /** How far from a frame's time it still stands, s (default 3600; 5400 for NECOFS's 3-hourly frames). */
   reach?: number;
   // tp (waves only): peak period as base64 int8 in steps of TP_STEP s; frames from older runs lack it.
@@ -194,7 +198,18 @@ export function necofsWavesFromDoc(doc: NecofsWavesDoc): WindField {
   const source = m.source ?? "NECOFS/UMASSD wave forecast (UMass Dartmouth SMAST), on the GOM7 mesh's nodes";
   return necofsWaveField(m.grid, frames, { generated_at: doc.generated_at, source, attribution: m.attribution || "NECOFS/UMASSD" });
 }
+/** A wind field whose frames arrive decoded, east and north in m/s per cell (the Northeast Shelf's GFS cells,
+ * waterway/shelf-fields.ts). */
+export function decodedWindField(mesh: WindField["mesh"], frames: { valid_time: string; cycle: string; lead: number; u: Float32Array; v: Float32Array }[], meta: { generated_at: string; source: string; attribution: string }, model: "gfs"): WindField {
+  const out = frames.map((f) => {
+    const fr = { valid_time: f.valid_time, cycle: f.cycle, lead: f.lead, u: "", v: "" };
+    windDecoded.set(fr, { u: f.u, v: f.v });
+    return fr;
+  });
+  return { ...meta, encoding: { step: 0 }, model, frames: out, mesh };
+}
 const waveName = (w: WindField) => (w.model === "necofs" ? "NECOFS" : "NWPS");
+const windName = (w: WindField) => (w.model === "gfs" ? "GFS" : "HRRR");
 /** A frame's run ("12Z run, 9 h ahead"), or "newest run" for NECOFS's map file, whose frames do not name it. */
 const runText = (f: WindField["frames"][number], lead = true) =>
   f.cycle ? `${f.cycle.slice(11, 13)}Z run${lead && Number.isFinite(f.lead) ? `, ${f.lead} h ahead` : ""}` : "newest run";
@@ -430,6 +445,19 @@ const NECOFS_WAVES_META: Meta = {
   title: "Waves (NECOFS)",
   short: "Waves, NECOFS",
   note: "Model forecast (NECOFS/UMASSD wave model on the FVCOM GOM7 mesh): significant wave height at the mesh's nodes, 0.2 to 1.5 km apart, each drawn over its median dual cell, the area the node's value stands for; arrows show where the waves travel.",
+};
+
+/** The wind layer drawn from GFS (the Northeast Shelf, on GFS's own cells). */
+const GFS_WIND_META: Meta = {
+  ...META.wind,
+  title: "Wind (GFS)",
+  short: "Wind, GFS",
+  note: "Model forecast (NOAA GFS), 10 m above the surface, on the model's own 0.25 degree cells (about 28 by 20 km here); arrows show where the wind blows toward. The buoys' forecasts are HRRR's, at each buoy.",
+};
+/** The currents layer drawn from DOPPIO (the Northeast Shelf, on DOPPIO's own cells). */
+const DOPPIO_CURRENTS_META: Meta = {
+  ...META.currents,
+  note: "Model forecast (DOPPIO ROMS, Rutgers University for MARACOOS), top layer, on the model's own 7 km cells; arrows show where the water is going. NECOFS on its own triangles: the ocean-models page.",
 };
 
 const hex = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
@@ -956,6 +984,8 @@ function flowSwitch(): string {
 
 const FLOW_NOTE = " Lines: streamlines through the model's triangles; marks move at the current's speed.";
 const WIND_NOTE = " Lines: streamlines through HRRR's 3 km cells; marks move at the wind's speed.";
+const GFS_WIND_NOTE = " Lines: streamlines between the centers of GFS's 0.25 degree cells; marks move at the wind's speed.";
+const DOPPIO_FLOW_NOTE = " Lines: streamlines through the model's 7 km cells; marks move at the current's speed.";
 const RADAR_NOTE = " Lines: streamlines through the radar's 1 km cells, only where the hour has a total and its geometry is sound (GDOP up to 1.0); they stop at gaps and never bridge them. Marks move at the measured speed.";
 
 function arrowImage(map: maplibregl.Map): void {
@@ -999,7 +1029,7 @@ function pointsGeoJSON(m: CurrentsMesh, c: CurrentsField, k: number) {
       type: "Feature" as const,
       properties: { level: m.arrow_level[i], s: Math.hypot(u[i], v[i]), d: (Math.atan2(u[i], v[i]) * 180) / Math.PI },
       geometry: { type: "Point" as const, coordinates: p },
-    })),
+    })).filter((f) => f.properties.level !== 255), // 255: the second triangle of a cell, no arrow of its own
   };
 }
 
@@ -1584,13 +1614,13 @@ function windUnit(): { label: string; perMs: number; digits: number } {
 /** One cell's wind for the frame shown: speed in the reader's unit and the direction it blows from. */
 function windText(w: WindField, id: number): string {
   if (isWaves()) return waveText(w, id);
-  if (windFrame < 0) return "no HRRR hour at this time";
+  if (windFrame < 0) return `no ${windName(w)} hour at this time`;
   const f = w.frames[windFrame];
   const { u, v } = windUV(w, windFrame);
   const from = ((Math.atan2(-u[id], -v[id]) * 180) / Math.PI + 360) % 360;
   const un = windUnit();
   const land = w.mesh.land[id] ? ", land cell" : "";
-  return `${(Math.hypot(u[id], v[id]) * un.perMs).toFixed(un.digits)} ${un.label} from ${compass16(from)} (${Math.round(from)}&deg;)<br><small>${fmtProbe.format(new Date(f.valid_time))}, HRRR ${f.cycle.slice(11, 13)}Z run, ${f.lead} h ahead${land}</small>`;
+  return `${(Math.hypot(u[id], v[id]) * un.perMs).toFixed(un.digits)} ${un.label} from ${compass16(from)} (${Math.round(from)}&deg;)<br><small>${fmtProbe.format(new Date(f.valid_time))}, ${windName(w)} ${f.cycle.slice(11, 13)}Z run, ${f.lead} h ahead${land}</small>`;
 }
 
 /** One cell's waves for the frame shown: significant height (ft and m) and the direction they come from. */
@@ -2367,8 +2397,8 @@ let probePoint: { lng: number; lat: number } | null = null; // the point the pop
  * slowed by the land (3 to 6 kt low beside the Sikorsky and Tweed anemometers on 2026-10-18, where the nearest water
  * cells were within 2 kt); the nearest cell of any kind where no water cell is that close (inland harbours). */
 function windCellFor(m: WindField["mesh"], lng: number, lat: number): number {
-  const water = nearestCell(m, lng, lat, 3, true);
-  return water >= 0 ? water : nearestCell(m, lng, lat, 3);
+  const water = nearestCell(m, lng, lat, m.cell_km ?? 3, true);
+  return water >= 0 ? water : nearestCell(m, lng, lat, m.cell_km ?? 3);
 }
 
 /** The model cell whose centre is nearest a point, or -1 beyond maxKm (outside the model's grid); water cells only
@@ -2463,7 +2493,7 @@ function windLine(w: WindField, lng: number, lat: number): string | null {
   const id = windCellFor(w.mesh, lng, lat);
   if (id < 0) return null;
   const k = windFrameAt(w);
-  if (k < 0) return "<b>Wind</b> no HRRR hour at this time";
+  if (k < 0) return `<b>Wind</b> no ${windName(w)} hour at this time`;
   const { u, v } = windUV(w, k);
   const from = ((Math.atan2(-u[id], -v[id]) * 180) / Math.PI + 360) % 360;
   const un = windUnit();
@@ -2558,7 +2588,7 @@ function currentLine(src: { mesh: CurrentsMesh; currents: CurrentsField }, lng: 
     const d = ((x - lng) * cos) ** 2 + (y - lat) ** 2;
     if (d < d2) [id, d2] = [i, d];
   });
-  if (id < 0 || Math.sqrt(d2) * 111.2 > 2) return null;
+  if (id < 0 || Math.sqrt(d2) * 111.2 > (m.cell_km ?? 2)) return null;
   const k = frameAt(c);
   if (k < 0) return "<b>Current</b> no model hour at this time";
   const u = c.u[k][id];
@@ -2750,7 +2780,7 @@ function renderCell(): void {
       rows.push(cellRow("Wind", un.label, cellSeries(src.wind, id), 35 * 0.514444, un.perMs, un.digits, c.wind, t0, t1, cursor));
       rows.push(cellDirRow(src.wind, id, t0, t1, cursor));
       const k = windFrameAt(src.wind);
-      if (k >= 0) notes.push(`wind HRRR ${src.wind.frames[k].cycle.slice(11, 13)}Z run, ${src.wind.frames[k].lead} h ahead`);
+      if (k >= 0) notes.push(`wind ${windName(src.wind)} ${src.wind.frames[k].cycle.slice(11, 13)}Z run, ${src.wind.frames[k].lead} h ahead`);
     }
   }
   if (src.waves) {
@@ -2818,7 +2848,7 @@ function renderCell(): void {
     `<p class="cell-head"><b>${lat.toFixed(3)} N, ${Math.abs(lng).toFixed(3)} W</b> <span>${fmtProbe.format(new Date(cursor * 1000))}; drag across the plots to read another hour</span></p>` +
     rows.join("") +
     `<div class="cell-row cell-axis-row"><span></span><div class="cell-axis">${days}${nowMark}</div><span></span></div>` +
-    `<p class="cell-note">${notes.join("; ")}. Models, not measurements; fixed scales as on the map. 24 h back to 72 h ahead (HRRR wind to 48 h).</p>`;
+    `<p class="cell-note">${notes.join("; ")}. Models, not measurements; fixed scales as on the map. 24 h back to 72 h ahead${src.wind?.model === "gfs" ? "" : " (HRRR wind to 48 h)"}.</p>`;
 }
 
 function openCell(at: { lng: number; lat: number }): void {
@@ -3065,7 +3095,7 @@ async function maybeWaveDays(): Promise<void> {
   if (!w.frames.length || fieldT >= Date.parse(w.frames[0].valid_time) / 1000) return;
   // The day of the time bar, and its neighbour when the hour sits at a day's edge.
   const days = [...new Set([fieldT - 3600, fieldT, fieldT + 3600].map((t) => new Date(t * 1000).toISOString().slice(0, 10)))];
-  const model = w.model ?? "nwps";
+  const model = w.model === "necofs" ? "necofs" : "nwps"; // waves only: the days hold NWPS or NECOFS
   const want = days.filter((d) => !waveDays.has(`${model}:${d}`));
   if (!want.length) return;
   for (const d of want) waveDays.set(`${model}:${d}`, "loading");
@@ -3205,7 +3235,15 @@ function renderPanel(fallback: HTMLElement): void {
   panel?.remove();
   if (!controls) return;
   syncControls();
-  const meta = active ? (isWaves() && data.wind?.model === "necofs" ? NECOFS_WAVES_META : META[active]) : null;
+  const meta = active
+    ? isWaves() && data.wind?.model === "necofs"
+      ? NECOFS_WAVES_META
+      : active === "wind" && data.wind?.model === "gfs"
+        ? GFS_WIND_META
+        : active === "currents" && data.currents?.label === "DOPPIO"
+          ? DOPPIO_CURRENTS_META
+          : META[active]
+    : null;
   if (!meta || !active) {
     panel = null; // no field, no panel: the map stays clear
     return;
@@ -3250,7 +3288,7 @@ function renderPanel(fallback: HTMLElement): void {
         : w
           ? wf
             ? `${fmtProbe.format(new Date(wf.valid_time))}, ${runText(wf, false)}`
-            : isWaves() ? `no ${waveName(w)} hour` : "no HRRR hour"
+            : `no ${isWaves() ? waveName(w) : windName(w)} hour`
           : "";
     const span = r && r.window_days > 2 && oldest - newest >= 1 ? ` Each pixel is the latest clear view in the last ${Math.round(oldest) + 1} days; older pixels are fainter.` : "";
     const run = cm
@@ -3262,13 +3300,17 @@ function renderPanel(fallback: HTMLElement): void {
       : rd
       ? ` Hourly, the ${rd.frames.length} hours to ${fmtProbe.format(new Date(rd.frames[rd.frames.length - 1].valid_time))} (the network publishes a few hours behind); the time bar below moves it.`
       : c
-      ? ` Run of ${fmtDay.format(new Date(c.generated_at))}, covering 24h back to 72h ahead; the time bar below moves it.`
+      ? c.label === "DOPPIO"
+        ? ` Every 2 hours of the newest DOPPIO run, from 24h back to ${Math.round(((c.steps - 1) * c.step) / 3600) - 24}h ahead; the time bar below moves it.`
+        : ` Run of ${fmtDay.format(new Date(c.generated_at))}, covering 24h back to 72h ahead; the time bar below moves it.`
       : w
         ? isWaves()
           ? w.model === "necofs"
             ? " Every 3 hours from the newest NECOFS run (daily) to 72h ahead; earlier hours, each from the newest run that held it, load from the daily files as the time bar goes back. The time bar below moves it."
             : " Each hour from the newest NWPS run that covers it (00 and 12 UTC), to 72h ahead; earlier hours load from the daily files as the time bar goes back. The time bar below moves it."
-          : " Each hour from the newest HRRR run that covers it, 14 days back (hours before the last 24 load on the first step back) to 48h ahead; the time bar below moves it."
+          : w.model === "gfs"
+            ? " Each hour from the newest GFS run that covers it, 24h back to 72h ahead; the time bar below moves it."
+            : " Each hour from the newest HRRR run that covers it, 14 days back (hours before the last 24 load on the first step back) to 48h ahead; the time bar below moves it."
         : "";
     const credit = cm ? [cm.wind?.attribution, cm.waves?.attribution].filter(Boolean).join(" ") : wt ? wt.attribution : rd ? rd.attribution : r ? r.attribution : c ? c.source : w ? w.attribution : "";
     const boat = controls?.boat ?? "console";
@@ -3279,7 +3321,7 @@ function renderPanel(fallback: HTMLElement): void {
     body = `<div class="field-key"><span class="field-name" title="${meta.title}">${name}</span><span class="field-when">${when}</span>
       ${active === "sst" && r ? rangeSwitch() : ""}${active === "currents" && c ? flowSwitch() : ""}${active === "radar" && rd ? flowSwitch() : ""}${active === "wind" && w ? flowSwitch() : ""}${isWaves() && w ? flowSwitch() + waveSwitch() : ""}<button type="button" class="field-info" aria-haspopup="dialog" aria-label="About this layer" title="About this layer">i</button>${in3d}</div>
       ${scaleHtml(meta)}${isWaves() && controls?.measuredWaves?.().length ? `<span class="obs-key" title="Measured at the LISICOS wave buoys; click a ring">measured</span>` : ""}
-      <p class="field-note" hidden><b>${meta.title}.</b> ${meta.note}${active === "currents" && flowMode === "lines" ? FLOW_NOTE : ""}${active === "wind" && flowMode === "lines" ? WIND_NOTE : ""}${active === "radar" && flowMode === "lines" ? RADAR_NOTE : ""}${isWaves() ? waveNote() : ""}${span}${run} <span class="field-credit">${credit}</span></p>`;
+      <p class="field-note" hidden><b>${meta.title}.</b> ${meta.note}${active === "currents" && flowMode === "lines" ? (c?.label === "DOPPIO" ? DOPPIO_FLOW_NOTE : FLOW_NOTE) : ""}${active === "wind" && flowMode === "lines" ? (w?.model === "gfs" ? GFS_WIND_NOTE : WIND_NOTE) : ""}${active === "radar" && flowMode === "lines" ? RADAR_NOTE : ""}${isWaves() ? waveNote() : ""}${span}${run} <span class="field-credit">${credit}</span></p>`;
     if (overlay && !wt) {
       const of = watFrame >= 0 ? overlay.frames[watFrame] : null;
       body += `<div class="field-key field-overlay"><span class="field-name" title="${META.wat.title}">+ ${META.wat.short}</span><span class="field-when">${of ? watRun(overlay, of) : "no model hour"}</span>

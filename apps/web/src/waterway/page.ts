@@ -2082,7 +2082,9 @@ function fieldData(kind: FieldKind): Promise<FieldData> {
   if (kind === "wat" && !CFG.fields.layers.includes("wat")) return Promise.reject(new Error("no wind-against-tide layer"));
   if (!fieldCache.has(kind)) {
     const load: Promise<FieldData> =
-      kind === "wat"
+      CFG.fields.source === "shelf" && (kind === "currents" || kind === "wind")
+        ? shelfFieldData(kind)
+        : kind === "wat"
         ? getJson<FieldData["wat"]>(`${DATA}/fields/wind-against-tide.json`).then((wat) => ({ wat }))
         : kind === "radar"
         ? getJson<FieldData["radar"]>(`${DATA}/fields/hfradar.json`).then((radar) => ({ radar }))
@@ -2099,6 +2101,14 @@ function fieldData(kind: FieldKind): Promise<FieldData> {
     }));
   }
   return fieldCache.get(kind)!;
+}
+
+/** The Northeast Shelf's currents and wind, from the shelf tile store on each model's own cells (waterway/shelf-fields.ts). */
+async function shelfFieldData(kind: "currents" | "wind"): Promise<FieldData> {
+  const [s, f] = await Promise.all([import("./shelf-fields"), import("../fields")]);
+  if (kind === "currents") return s.shelfCurrents();
+  const w = await s.shelfWind();
+  return { wind: f.decodedWindField(w.mesh, w.frames, w.meta, "gfs") };
 }
 
 /** Wind and waves hold every forecast hour (over 0.7 MB each on the wire). The small file of the hours around now
@@ -2269,15 +2279,16 @@ function fieldControls(): import("../fields").FieldControls {
     choices: (() => {
       const offer = VIEW_LAYERS[VK].offer.filter(published);
       const ordered = [FIELD_CHOICES[0], ...offer.map((k) => FIELD_CHOICES.find((c) => c.kind === k)!)];
-      return [...ordered, ...FIELD_CHOICES.filter((c) => !ordered.includes(c) && published(c.kind)).map((c) => ({ ...c, more: true }))];
+      const named = (c: (typeof FIELD_CHOICES)[number]) => (c.kind !== "none" && CFG.fields.labels?.[c.kind] ? { ...c, label: CFG.fields.labels[c.kind]! } : c);
+      return [...ordered.map(named), ...FIELD_CHOICES.filter((c) => !ordered.includes(c) && published(c.kind)).map((c) => ({ ...named(c), more: true }))];
     })(),
     chosen: fieldPick,
-    boat: BOAT,
+    boat: published("comfort") ? BOAT : undefined, // the comfort line in a click's readout, where the waterway publishes comfort
     pointPage: PAGES && CFG.virtual ? (lng, lat) => virtualPath(PAGES!.base, lat, lng) : undefined,
     // Wind & waves: a click reads wind, waves and wind against tide at its point, whatever layer shows.
     point: VIEW_LAYERS[VK].overlay
       ? async () => {
-          const [w, v, c, t, s, z] = await Promise.allSettled([fieldData("wind"), fieldData("waves"), fieldData("currents"), fieldData("wat"), fieldData("sst"), getJson<NonNullable<import("../fields").PointSources["zones"]>>(CFG.zonesUrl)]);
+          const [w, v, c, t, s, z] = await Promise.allSettled([fieldData("wind"), fieldData("waves"), fieldData("currents"), fieldData("wat"), fieldData("sst"), CFG.zonesUrl ? getJson<NonNullable<import("../fields").PointSources["zones"]>>(CFG.zonesUrl) : Promise.reject(new Error("no zones file"))]);
           const ok = <T,>(r: PromiseSettledResult<T>) => (r.status === "fulfilled" ? r.value : undefined);
           const cur = ok(c);
           return { wind: ok(w)?.wind, waves: ok(v)?.wind, currents: cur?.mesh && cur.currents ? { mesh: cur.mesh, currents: cur.currents } : undefined, wat: ok(t)?.wat, sst: ok(s)?.raster, zones: ok(z), air: await airSource() };
@@ -2306,7 +2317,7 @@ function fieldControls(): import("../fields").FieldControls {
             key: "wat",
             label: "Wind against tide",
             on: overlayWat,
-            onToggle: (on) => {
+            onToggle: (on: boolean) => {
               overlayWat = on;
               void syncField();
               syncUrl(true);
@@ -2316,13 +2327,13 @@ function fieldControls(): import("../fields").FieldControls {
             key: "dz",
             label: "Discomfort zones",
             on: overlayHaz,
-            onToggle: (on) => {
+            onToggle: (on: boolean) => {
               overlayHaz = on;
               void syncField();
               syncUrl(true);
             },
           },
-        ]
+        ].filter((o) => published(o.key === "wat" ? "wat" : "comfort")) // offered where the waterway publishes them
       : undefined,
     onPick: (k) => {
       fieldPick = k;

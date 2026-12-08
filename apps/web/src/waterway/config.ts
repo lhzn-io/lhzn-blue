@@ -36,7 +36,15 @@ export interface StationDataWaterway {
   /** Its map: the layers it publishes (under <data>/fields/; "wat" is the wind-against-tide overlay), and its waves
    * model or models (with both, the key has an NECOFS | NWPS switch and the first listed leads) with the NECOFS
    * waves file. */
-  fields: { layers: FieldKind[]; waves: { models: ("nwps" | "necofs")[]; necofsFile: string } };
+  fields: {
+    layers: FieldKind[];
+    waves: { models: ("nwps" | "necofs")[]; necofsFile: string };
+    /** "shelf": the currents and wind layers come from the shelf tile store on each model's own cells
+     * (waterway/shelf-fields.ts: DOPPIO currents, GFS wind) in place of <data>/fields/. */
+    source?: "shelf";
+    /** The layer menu's names where they differ from the engine's ("Wind (GFS)"). */
+    labels?: Partial<Record<FieldKind, string>>;
+  };
   /** The stations a page opens on: an embed's, the outlook's, and the tide gauge the tides view falls back to; and the
    * view a first visit opens on (Wind and waves where none is named). */
   defaults: { embedStation: string; outlookStation: string; tideStation: string; view?: VarKey };

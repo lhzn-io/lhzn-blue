@@ -34,6 +34,12 @@
   ],
   "northeast-shelf": [
     [
+      "overview",
+      "Overview",
+      "/northeast-shelf/",
+      "The shelf's pages and the age of each source's newest data"
+    ],
+    [
       "models",
       "Models",
       "/northeast-shelf/ocean-models/",
@@ -44,6 +50,12 @@
       "3D",
       "/northeast-shelf/ocean-models/3d/",
       "NECOFS and DOPPIO on the shelf break in 3D"
+    ],
+    [
+      "observations",
+      "Observations",
+      "/northeast-shelf/observations/",
+      "NDBC buoys and bottom temperatures from fishing gear and gliders"
     ]
   ]
 }

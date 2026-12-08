@@ -1,0 +1,30 @@
+/* The Northeast U.S. Shelf's overview: the shelf's pages as cards, then its sources' newest data. Built on site.css
+   (cards) and models-page.css (masthead, lede, column). */
+
+.np-main { max-width: 1120px; }
+.np-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 20px; }
+.np-card { align-content: start; }
+.np-card-minor { background: transparent; }
+.np-fresh { margin: 4px 0 0; font: 11px/1.5 var(--mono); color: var(--dim); }
+.np-h {
+  margin: 38px 0 10px; padding-top: 12px; border-top: 1px solid var(--rule);
+  font: 600 11px/1.3 var(--sans); letter-spacing: 0.2em; text-transform: uppercase; color: var(--accent);
+}
+.np-note { max-width: 90ch; margin: 0 0 10px; }
+.np-i { margin: -2px 0 0 8px; vertical-align: middle; }
+.np-i[aria-expanded="true"] { color: var(--accent); border-color: var(--accent-line); }
+.np-table-wrap { overflow-x: auto; }
+.np-table { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 1.4; color: var(--ink-soft); }
+.np-table th, .np-table td { padding: 6px 12px 6px 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--rule); }
+.np-table thead th { font: 700 9px/1.4 var(--sans); letter-spacing: 0.16em; text-transform: uppercase; color: var(--dim); }
+.np-table tbody th { font-weight: 600; color: var(--ink); white-space: nowrap; }
+.np-table .num { font: 11.5px/1.5 var(--mono); white-space: nowrap; }
+.np-missing { color: var(--delayed); }
+.np-main .credits { margin-top: 40px; }
+
+@media (max-width: 900px) {
+  .np-cards { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 600px) {
+  .np-table .num { white-space: normal; }
+}

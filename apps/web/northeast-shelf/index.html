@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="canonical" href="https://longhorizon.blue/northeast-shelf/" />
+    <script>
+      // Light by default; a saved choice of dark is applied before first paint so the page never flashes.
+      document.documentElement.dataset.theme = "light";
+      try {
+        if (localStorage.getItem("lhzn-blue-theme") === "dark") delete document.documentElement.dataset.theme;
+      } catch (e) {}
+    </script>
+    <title>Northeast U.S. Shelf (alpha) | longhorizon.blue</title>
+    <meta name="description" content="Ocean and wind models on the Northeast U.S. Shelf, from Cape Hatteras to Nova Scotia, each drawn on its own grid, with the age of every model run and observation source." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Josefin+Sans:wght@300;400;600;700&family=Martian+Mono:wght@300;400;500&display=swap"
+    />
+  </head>
+  <body class="mg">
+    <header class="mast mg-mast">
+      <div class="mast-id">
+        <nav class="mg-eyebrow crumbs" aria-label="Breadcrumb"><a href="/">longhorizon.blue</a><span class="crumb-sep" aria-hidden="true">/</span><span aria-current="page">Northeast U.S. Shelf</span></nav>
+        <h1 class="mg-title">Northeast U.S. Shelf</h1>
+        <p class="mast-by"><a class="lho" href="https://longhorizon.eco/observatory">Long Horizon Observatory</a> <span class="sep" aria-hidden="true">&middot;</span> <span class="stage" title="An early public version: views, wording and thresholds may change">Alpha</span></p>
+      </div>
+      <nav class="mg-nav" aria-label="Page">
+        <!--wnav:northeast-shelf:overview-->
+        <button class="theme-icon" id="theme-toggle" type="button" aria-pressed="false"></button>
+      </nav>
+    </header>
+
+    <main class="mg-main np-main">
+      <p class="mg-lede">
+        The continental shelf from Cape Hatteras to Nova Scotia, its break and canyons, and the Gulf Stream beyond. Each model is
+        drawn on its own grid, as issued: nothing is regridded or blended, so two models can be compared cell for cell. Each
+        source's latest run or reading is dated below.
+      </p>
+
+      <section class="np-cards" aria-label="Views">
+        <div class="card np-card">
+          <a class="card-cover" href="/northeast-shelf/ocean-models/" aria-label="Ocean models compared: open the page"></a>
+          <span class="card-tag">Ocean models</span>
+          <p class="card-text">
+            NECOFS (FVCOM, a triangular mesh of 80 m to 37 km elements) and DOPPIO (ROMS, a 7 km grid) side by side: currents,
+            temperature and salinity at the surface and at fixed depths to 500 m, 24 hours back to 72 hours ahead, and past days.
+          </p>
+          <p class="np-fresh" data-fresh="ocean">&nbsp;</p>
+        </div>
+        <div class="card np-card">
+          <a class="card-cover" href="/northeast-shelf/ocean-models/3d/" aria-label="Ocean models in 3D: open the page"></a>
+          <span class="card-tag">3D</span>
+          <p class="card-text">The same two models through the water column on the shelf break, each on its own layers.</p>
+          <p class="np-fresh" data-fresh="ocean3d">&nbsp;</p>
+        </div>
+        <div class="card np-card np-card-minor">
+          <a class="card-cover" href="/northeast-shelf/observations/" aria-label="Observations: open the page"></a>
+          <span class="card-tag">Observations</span>
+          <p class="card-text">
+            The 21 NDBC buoys' water temperature, wind and waves, and bottom temperatures from fishing gear and gliders: where and
+            when each source reported, and how long its records took to arrive.
+          </p>
+          <p class="np-fresh" data-fresh="obs">&nbsp;</p>
+        </div>
+      </section>
+
+      <h2 class="np-h" id="sources">Sources, latest<button type="button" class="fig-info np-i" aria-expanded="false" aria-controls="sources-note" title="About this table">i</button></h2>
+      <p class="note np-note" id="sources-note" hidden>
+        Each source's newest data as this site holds it now, and its age. Written: when the model's forecast file was written
+        (NECOFS). Read: when this site last read the model (DOPPIO's best time series names no single run). Cycle: the newest
+        model cycle among the hours shown. Range: a forecast's last hour, or how much an observation source reported.
+      </p>
+      <div class="np-table-wrap">
+        <table class="np-table" id="sources-table">
+          <thead>
+            <tr><th scope="col">Source</th><th scope="col">Kind</th><th scope="col">Latest</th><th scope="col">Age</th><th scope="col">Range</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+
+      <footer class="credits">
+        <p>
+          <b>Data:</b> NECOFS/UMASSD (SMAST); DOPPIO (Rutgers, MARACOOS); NOAA HRRR and GFS; NOAA National Data Buoy Center; bottom
+          temperatures from CFRF's ondeckdata ERDDAP. Citations: <a href="/docs/references/#northeast-shelf">References</a>.
+        </p>
+        <p><b>Model output and provisional data, not for navigation.</b> Use of this site is subject to the <a href="/terms/">Terms</a>.</p>
+        <p>
+          A <a href="/">longhorizon.blue</a> page by <a href="https://longhorizon.eco/observatory">Long Horizon Observatory</a>. Open source under the MIT license:
+          <a href="https://github.com/lhzn-io/lhzn-blue">code</a>.
+        </p>
+      </footer>
+    </main>
+
+    <script type="module" src="../src/shelf-portal.ts"></script>
+  </body>
+</html>

@@ -42,7 +42,7 @@ def test_registry_covers_the_registries():
     kptn = next(s for s in srcs if s.key == "coops/8516945/water_temperature")
     assert kptn.expected_per_day == 240 and kptn.extra["product"] == "water_temperature"
     assert not any(s.ds.endswith("/predictions") for s in srcs)
-    assert {s.region for s in srcs} == {"lis", "pisc"}
+    assert {s.region for s in srcs} == {"lis", "pisc", "nes", "shelf"}
 
 
 # --- ledger: valid records and day hashes

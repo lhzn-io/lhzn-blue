@@ -5,7 +5,11 @@ Three steps, all written under ``LEDGER_STORE``:
 1. Audit. For providers whose archive no nightly job already refetches whole (CO-OPS, USGS, NERACOOS, IEM), read each
    series' archive from its ``began`` day (at most AUDIT_DAYS back) to the start of today, in day-aligned requests of
    up to AUDIT_CHUNK_DAYS, each one ledger poll. Their day counts and day hashes are the archive as it stands tonight.
-   LISICOS needs no audit: the history job refetches every year of every dataset each night.
+   LISICOS needs no audit: the history job refetches every year of every dataset each night. Series with an
+   upstream method (``erddap_times``, ``cdip_times``: the Northeast Shelf) are counted on their operator's archive
+   over the whole record, by month, cached under ``upstream/`` (upstream.py); the fold reads each month fetched since
+   it last did as an archive count of job ``upstream``, like a snapshot, and our own long-window polls of those
+   series count what we received (``rt``), not the archive.
 2. Fold. Every poll object not yet folded updates one state file per series (``state/<src>/<ds>.json``):
    - per day, from long-window polls (only days that ended before the poll): the archive's count and hash the first
      time the day was counted (``up0``, ``h0``) and now (``up``, ``h``). A count that rose later adds to ``filled``
@@ -49,13 +53,16 @@ from datetime import date, datetime, time, timedelta, timezone
 import numpy as np
 import pandas as pd
 
-from . import ledger, outages
+from . import ledger, outages, upstream
 from .sources_registry import Source, all_sources
 
 log = logging.getLogger(__name__)
 
-WRITABLE = re.compile(r"state/[a-z0-9-]+/[A-Za-z0-9_.,/-]+\.json|reliability\.json|fold\.json")
+WRITABLE = re.compile(r"state/[a-z0-9-]+/[A-Za-z0-9_.,/-]+\.json|reliability\.json|fold\.json"
+                      r"|upstream/[a-z0-9-]+/[A-Za-z0-9_.,-]+/(\d{4}-\d{2}|index)\.json")
 MAX_OBJECT_BYTES = 8 * 1024 * 1024
+MAX_RELIABILITY_BYTES = 48 * 1024 * 1024  # whole records back to 1975 (the shelf buoys); read only by the page build
+ARCHIVE_JOBS = {"snapshot": "s", "upstream": "u"}  # archive counts that are not polls, and their hash kind
 RECORD_DAYS = 14  # real-time records kept per series for latency, late and restated records
 AUDIT_DAYS = 75  # the archive span re-read each night
 AUDIT_CHUNK_DAYS = 30  # days per audit request (CO-OPS allows 31 at 6 minutes)
@@ -111,8 +118,9 @@ class Files:
         if not WRITABLE.fullmatch(rel):
             raise ValueError(f"refusing to write unexpected object name: {rel}")
         data = json.dumps(obj, separators=(",", ":"), allow_nan=False).encode()
-        if len(data) > MAX_OBJECT_BYTES:
-            raise ValueError(f"refusing to write {rel}: {len(data)} bytes exceeds {MAX_OBJECT_BYTES}")
+        cap = MAX_RELIABILITY_BYTES if rel == "reliability.json" else MAX_OBJECT_BYTES
+        if len(data) > cap:
+            raise ValueError(f"refusing to write {rel}: {len(data)} bytes exceeds {cap}")
         if self.bucket is not None:
             self.bucket.blob(self._name(rel)).upload_from_string(data, content_type="application/json")
         else:
@@ -194,13 +202,15 @@ def new_state() -> dict:
     return {"days": {}, "rec": {}, "hw": None, "w0": []}
 
 
-def apply(state: dict, e: dict, cadence_s: int | None, began: str = "") -> None:
-    """Fold one poll entry (or snapshot count) into a series' state; archive days before ``began`` (ISO day) are
-    skipped, and so are days from the entry's ``until`` (ISO day) on."""
+def apply(state: dict, e: dict, cadence_s: int | None, began: str = "", counted_upstream: bool = False) -> None:
+    """Fold one poll entry (or snapshot or upstream month count) into a series' state; archive days before ``began``
+    (ISO day) are skipped, and so are days from the entry's ``until`` (ISO day) on. With ``counted_upstream`` the
+    series' archive is counted on its operator's server (upstream.py), so a long-window poll of ours counts what we
+    received (``rt``), not the archive."""
     t = _ep(e["t"])
     dpoll = _day(t)
     days = state["days"]
-    snap = e.get("job") == "snapshot"
+    snap = e.get("job") in ARCHIVE_JOBS
     if not snap:
         pd_ = days.setdefault(dpoll, {})
         pd_["polls"] = pd_.get("polls", 0) + 1
@@ -215,7 +225,7 @@ def apply(state: dict, e: dict, cadence_s: int | None, began: str = "") -> None:
     if win is None:
         return
     w0, w1 = _ep(win[0]), _ep(win[1])
-    if w1 - w0 > ledger.HASH_WINDOW_S:  # a long window: the archive's count and hash per day
+    if snap or w1 - w0 > ledger.HASH_WINDOW_S:  # a long window: the archive's count and hash per day
         counts, hashes = e.get("days", {}), e.get("dh", {})
         d = datetime.fromtimestamp(w0, UTC).date()
         if datetime.fromtimestamp(w0, UTC).time() != time():
@@ -227,7 +237,11 @@ def apply(state: dict, e: dict, cadence_s: int | None, began: str = "") -> None:
             k = d.isoformat()
             c, h = counts.get(k, 0), hashes.get(k)
             x = days.setdefault(k, {})
-            kind = "s" if snap else "f"
+            kind = ARCHIVE_JOBS.get(e.get("job"), "f")
+            if counted_upstream and not snap:  # our fetch: records received, the most any poll returned
+                x["rt"] = max(x.get("rt", 0), c)
+                d += timedelta(days=1)
+                continue
             if "up" not in x:
                 x.update(up0=c, h0=h, up=c, h=h, n=1, hk=kind)
             else:
@@ -370,6 +384,39 @@ def snapshot_entries(snap: Files, folder: str, by_ds: dict[str, Source], before_
     return out
 
 
+def upstream_entries(files: Files, s: Source, state: dict) -> list[dict]:
+    """The series' upstream months (upstream.py) fetched since the last fold, as archive counts of job ``upstream``;
+    ``state["upf"]`` keeps each month's ``fetched`` as folded."""
+    seen = state.setdefault("upf", {})
+    out = []
+    for ym, fetched in sorted(((files.read_json(upstream.index_name(s)) or {}).get("months") or {}).items()):
+        if seen.get(ym, "") >= fetched:
+            continue
+        doc = files.read_json(upstream.month_name(s, ym))
+        seen[ym] = fetched
+        if not doc or not doc.get("days"):
+            continue
+        out.append({"src": s.src, "ds": s.ds, "job": "upstream", "t": doc["fetched"],
+                    "win": [f"{doc['win'][0]}T00:00:00Z", f"{doc['win'][1]}T00:00:00Z"],
+                    "days": doc["days"], "dh": doc.get("dh") or {}})
+    return out
+
+
+def day_out(s: Source, d: str, x: dict, began: str) -> dict:
+    """A day as reliability.json gives it: hashes left out; ``exp`` where the series' cadence then differs from now;
+    before ``began`` of a series counted by month (upstream.py), ``up0`` and ``n`` only where they say something."""
+    out = {k: v for k, v in x.items() if k not in ("h", "h0", "hk")}
+    exp = s.expected_on(d)
+    if exp != s.expected_per_day:
+        out["exp"] = exp
+    if d < began and s.audit in upstream.METHODS:  # whole records back to 1975: keep them small
+        if out.get("up0") == out.get("up"):
+            out.pop("up0", None)
+        if out.get("n") == 1:
+            out.pop("n")
+    return out
+
+
 def fold(files: Files, sources: list[Source], now: datetime, snapshots: Files | None = None) -> dict:
     by_key = {(s.src, s.ds): s for s in sources}
     book = files.read_json("fold.json") or {"done": []}
@@ -386,14 +433,19 @@ def fold(files: Files, sources: list[Source], now: datetime, snapshots: Files | 
             states[key] = files.read_json(state_name(*key)) or new_state()
         return states[key]
 
+    # A series registered since the last fold has no state yet: the objects already folded within the lookback were
+    # folded without it, so its entries in them are read once more (its polls may predate its registration).
+    fresh = {k for k in by_key if files.read(state_name(*k)) is None}
+    again = sorted((n for n in names if n in done), key=_object_order) if fresh else []
     entries = []
-    for name in todo:
+    for name in again + todo:
         raw = files.read(name)
         if raw is None:
             continue
+        keep = fresh if name in done else by_key
         for line in gzip.decompress(raw).decode().splitlines():
             e = json.loads(line)
-            if (e.get("src"), e.get("ds")) in by_key:
+            if (e.get("src"), e.get("ds")) in keep:
                 entries.append(e)
         done.add(name)
     polls = len(entries)
@@ -412,10 +464,17 @@ def fold(files: Files, sources: list[Source], now: datetime, snapshots: Files | 
                 log.warning("snapshot %s not folded: %s", folder, exc)
                 continue
             new_snaps.append(folder)
+    months = 0
+    for s in sources:  # the operator's archive by month (upstream.py): the months fetched since the last fold
+        if s.audit in upstream.METHODS:
+            got = upstream_entries(files, s, state_for((s.src, s.ds)))
+            months += len(got)
+            entries += got
     for e in sorted(entries, key=lambda x: x["t"]):  # in time order: snapshots interleave with the polls
         s = by_key[(e["src"], e["ds"])]
-        # Snapshot counts reach back before began; the nightly fetches start there.
-        apply(state_for((s.src, s.ds)), e, s.cadence_s, "" if e.get("job") == "snapshot" else s.began.isoformat())
+        # Snapshot and upstream counts reach back before began; the nightly fetches start there.
+        apply(state_for((s.src, s.ds)), e, s.cadence_s, "" if e.get("job") in ARCHIVE_JOBS else s.began.isoformat(),
+              counted_upstream=s.audit in upstream.METHODS)
     snaps_all.update(new_snaps)
     snaps_old -= set(new_snaps)
     # Every registered series is summarized and written, so the output covers series without new polls too.
@@ -428,16 +487,17 @@ def fold(files: Files, sources: list[Source], now: datetime, snapshots: Files | 
         out.append({
             "key": s.key, "src": s.src, "ds": s.ds, "label": s.label, "region": s.region, "group": s.group,
             "kind": s.kind, "cadence_s": s.cadence_s, "expected": s.expected_per_day, "began": began,
-            "modal_s": modal_interval(st), "lat": s.lat, "lon": s.lon,
-            "days": {d: {k: v for k, v in x.items() if k not in ("h", "h0", "hk")} for d, x in sorted(st["days"].items())},
+            "modal_s": modal_interval(st), "lat": s.lat, "lon": s.lon, "audit": s.audit,
+            "days": {d: day_out(s, d, x, began) for d, x in sorted(st["days"].items())},
         })
     keep = (now - timedelta(days=FOLD_LOOKBACK_DAYS + 1)).strftime("polls/%Y/%m/%d/")
     files.write_json("fold.json", {"done": sorted(n for n in done if n >= keep), "snapshots": sorted(snaps_old),
                                    "snapshots_all": sorted(snaps_all)})
     result = {"generated": ledger._iso(now), "objects_folded": len(todo), "polls_folded": polls,
-              "snapshots_folded": len(new_snaps), "sources": out}
+              "snapshots_folded": len(new_snaps), "upstream_months_folded": months, "sources": out}
     files.write_json("reliability.json", result)
-    log.info("reliability: %d objects, %d polls, %d snapshots folded; %d series", len(todo), polls, len(new_snaps), len(out))
+    log.info("reliability: %d objects, %d polls, %d snapshots, %d upstream months folded; %d series", len(todo), polls,
+             len(new_snaps), months, len(out))
     return result
 
 
@@ -447,8 +507,11 @@ def run(now: datetime, audit_sources: bool = True) -> list[str]:
     if not root:
         raise ValueError(f"reliability needs {ledger.ENV}")
     sources = all_sources()
+    files = Files(root)
     failed = audit(sources, now.date()) if audit_sources else []
+    if audit_sources:  # the operator archives counted by month over whole records (upstream.py)
+        failed += upstream.refresh(files, sources, now)
     ledger.flush()  # the audit's polls, so the fold reads them with the rest
     snap_root = os.environ.get(SNAPSHOT_ENV, "").strip()
-    fold(Files(root), sources, now, Files(snap_root) if snap_root else None)
+    fold(files, sources, now, Files(snap_root) if snap_root else None)
     return failed

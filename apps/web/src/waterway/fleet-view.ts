@@ -13,8 +13,16 @@
  *   thermal, 4 to 24 deg C, never rescaled), fainter with age, the marker's shape for the source, a gray ring deeper
  *   than 200 m; exact positions at every zoom (FIShBOT's positions are its own grid cells);
  * - temperature against depth in place of the depth strip: the window's records strong, the rest of the 30 days faint.
- * No averages across sites or sources: the sites that report change from day to day. */
+ * No averages across sites or sources: the sites that report change from day to day.
+ *
+ * The surface beside the bottom (Temperature mode): the satellite's night SST on the record's UTC day (ACSPO
+ * L3S-LEO, jobs: shelf_sst.py), as the tile store keeps it for the ocean-models page: the mean of the night's clear
+ * pixels in each of DOPPIO's 7 km water cells. A record takes the cell whose center is nearest (within 0.05 degrees,
+ * longitude scaled by cos 40 deg, as the job assigns pixels); a cloudy cell or a day without a night file leaves no
+ * surface value, never a borrowed one. Shown as the surface marker above each record in the temperature-depth figure,
+ * in the popup, and as the map's "Surface minus bottom" color. */
 import { getJson } from "@lhzn-io/timecharts/series";
+import { loadCells, loadShelfJson, loadValues } from "../shelf-blobs";
 import { DATA } from "./data";
 import { escHtml } from "./format";
 
@@ -60,9 +68,21 @@ const T_HI = 24;
 const THERMAL = ["#042333", "#2c3395", "#744992", "#b15f82", "#eb7655", "#fbb43d", "#e8fa5b"];
 const DEEP_M = 200;
 
+/** Surface minus bottom on the lab's difference ramp (teal, butter zero, plum; as the ocean-models page), -6 to +6
+ * deg C, one stop per 2 deg C. Fixed: never rescaled. */
+const SB_MAX = 6;
+const DIFF_RAMPS = {
+  light: ["#2a8582", "#67b3ae", "#aedfda", "#fbf4c5", "#c9b6e0", "#9a83b8", "#644d82"],
+  dark: ["#6bd6cd", "#1d968e", "#144945", "#1f2433", "#352947", "#7d63a2", "#ba9fe3"],
+};
+const diffStops = () => (document.documentElement.dataset.theme === "light" ? DIFF_RAMPS.light : DIFF_RAMPS.dark);
+const NO_SURFACE = "#a3a3a3";
+
 const params = new URLSearchParams(location.search);
 type Mode = "cover" | "temp";
 let MODE: Mode = params.get("show") === "temp" ? "temp" : "cover";
+/** What colors the map in Temperature mode: the bottom temperature, or surface minus bottom (the link's color=sb). */
+let COLOR: "bottom" | "sb" = params.get("color") === "sb" ? "sb" : "bottom";
 const defaultSpan = (m: Mode) => (m === "temp" ? 7 : 30);
 let SPAN = params.get("span") === "7" ? 7 : params.get("span") === "30" ? 30 : defaultSpan(MODE);
 
@@ -79,8 +99,98 @@ export const span = (): number => SPAN;
 export function linkParams(): [string, string][] {
   const out: [string, string][] = [];
   if (MODE === "temp") out.push(["show", "temp"]);
+  if (MODE === "temp" && COLOR === "sb") out.push(["color", "sb"]);
   if (SPAN !== defaultSpan(MODE)) out.push(["span", String(SPAN)]);
   return out;
+}
+
+/* ---------- Satellite surface temperature ---------- */
+
+type DayModel = { wide?: string; sst?: { wide: string; cells?: number } };
+type DayIndex = { day: string; models: { doppio?: DayModel }; sst?: { night: [string, string] | null } };
+/** Per UTC day: the satellite value of each DOPPIO water cell (NaN: cloud), and the night's span; null: no night file. */
+const NIGHTS = new Map<string, { sat: Float32Array; night: [string, string] | null } | null>();
+let CENTERS: { lon: Float32Array; lat: Float32Array; bins: Map<string, number[]> } | null = null;
+let SST_LOADING: Promise<void> | null = null;
+let SST_FAILED = false;
+const NEAR_DEG = 0.05;
+const COS40 = Math.cos((40 * Math.PI) / 180);
+const binKey = (x: number, y: number) => `${Math.floor(x / NEAR_DEG)}|${Math.floor(y / NEAR_DEG)}`;
+
+/** DOPPIO's cell centers (the decoder's: the mean of each cell's nodes), binned for the nearest-center search. */
+async function loadCenters(path: string): Promise<void> {
+  const c = await loadCells(path);
+  const [lon, lat] = [c.cx, c.cy];
+  const bins = new Map<string, number[]>();
+  for (let e = 0; e < c.m; e++) {
+    const k = binKey(lon[e] * COS40, lat[e]);
+    const b = bins.get(k);
+    if (b) b.push(e);
+    else bins.set(k, [e]);
+  }
+  CENTERS = { lon, lat, bins };
+}
+
+/** The satellite nights of the file's days (the tile store's day indexes and DOPPIO's sst files), once. */
+function loadSst(): Promise<void> {
+  SST_LOADING ??= (async () => {
+    const end = Date.parse(DOC!.generated_at.slice(0, 10));
+    const ds = Array.from({ length: 31 }, (_, i) => isoDay(end - i * dayMs));
+    const archived = (await loadShelfJson<{ days: Record<string, boolean> }>("days.json")).days; // only these have an index
+    const idx = await Promise.all(ds.filter((d) => archived[d]).map((d) => loadShelfJson<DayIndex>(`days/${d}/index.json`).catch(() => null)));
+    const withSst = idx.filter((x): x is DayIndex => !!x?.models.doppio?.sst?.wide);
+    const got = new Map<string, { sat: Float32Array; night: [string, string] | null }>();
+    if (withSst.length) {
+      await loadCenters(withSst[0].models.doppio!.wide!);
+      await Promise.all(withSst.map(async (x) => {
+        const v = await loadValues(x.models.doppio!.sst!.wide).catch(() => null);
+        const f = v?.f.sat;
+        if (!v || !f || v.m !== CENTERS!.lon.length) return; // not on the same cells: no value rather than a wrong one
+        const sat = new Float32Array(v.m);
+        for (let e = 0; e < v.m; e++) sat[e] = f.q[e] === 255 ? NaN : f.offset + f.q[e] * f.scale;
+        got.set(x.day, { sat, night: x.sst?.night ?? null });
+      }));
+    }
+    for (const d of ds) NIGHTS.set(d, got.get(d) ?? null); // all at once, so no record caches a night still loading
+  })().catch((err) => {
+    SST_FAILED = true;
+    console.error("bottom view: satellite SST", err);
+  });
+  return SST_LOADING;
+}
+
+/** The DOPPIO cell nearest a position (within NEAR_DEG, scaled), or -1. */
+function cellAt(lon: number, lat: number): number {
+  if (!CENTERS) return -1;
+  const [x, y] = [lon * COS40, lat];
+  const [bx, by] = [Math.floor(x / NEAR_DEG), Math.floor(y / NEAR_DEG)];
+  let [best, bd] = [-1, NEAR_DEG * NEAR_DEG];
+  for (let i = -1; i <= 1; i++)
+    for (let j = -1; j <= 1; j++)
+      for (const e of CENTERS.bins.get(`${bx + i}|${by + j}`) ?? []) {
+        const d = (CENTERS.lon[e] * COS40 - x) ** 2 + (CENTERS.lat[e] - y) ** 2;
+        if (d <= bd) [best, bd] = [e, d];
+      }
+  return best;
+}
+
+/** A record's surface value: the satellite's night on its UTC day in its DOPPIO cell; null where there is none. */
+const SURF = new WeakMap<Rec, number | null>();
+function surfaceOf(r: Rec): number | null {
+  if (SURF.has(r)) return SURF.get(r)!;
+  const night = NIGHTS.get(r.day);
+  if (night === undefined) return null; // not loaded yet: not cached
+  const e = night ? cellAt(r.lon, r.lat) : -1;
+  const v = e >= 0 && night && Number.isFinite(night.sat[e]) ? night.sat[e] : null;
+  SURF.set(r, v);
+  return v;
+}
+/** Why a record has no surface value, for the popup. */
+function noSurfaceWhy(r: Rec): string {
+  const night = NIGHTS.get(r.day);
+  if (night === undefined) return SST_FAILED ? "the satellite nights did not load" : "loading the satellite nights";
+  if (night === null) return "no satellite night file for this day";
+  return cellAt(r.lon, r.lat) < 0 ? "outside DOPPIO's water cells" : "cloud over this cell that night";
 }
 
 async function load(): Promise<void> {
@@ -161,12 +271,14 @@ function tempFeatures(): Feature[] {
   }
   return [...sites.values()].map(({ last: r, days: d }) => {
     const ageDays = Math.max(0, Math.round((end - Date.parse(r.day)) / dayMs));
+    const surf = surfaceOf(r);
     return {
       type: "Feature", geometry: { type: "Point", coordinates: [r.lon, r.lat] },
       properties: {
         s: r.s, source: DOC!.sources[r.s]?.name ?? "", provider: providerName(r.p), shape: `fleet-${shapeOf(r.s)}`,
         t: r.t, z: r.z, deep: r.z != null && r.z > DEEP_M ? 1 : 0, day: r.day, ageDays,
         age: SPAN > 1 ? Math.min(1, ageDays / (SPAN - 1)) : 0, days: d.size,
+        surf, sb: surf != null && r.t != null ? surf - r.t : null, why: surf == null ? noSurfaceWhy(r) : "",
       },
     };
   });
@@ -207,7 +319,10 @@ function sdfImage(shape: Shape): { width: number; height: number; data: Uint8Arr
 const LAYERS = ["fleet-grid", "fleet-exact"] as const;
 const TEMP_LAYER = "fleet-temp";
 const colorExpr = () => ["match", ["get", "s"], ...[0, 1, 2, 3, 4].flatMap((i) => [i, color(i)]), color(0)];
-const tempExpr = () => ["interpolate", ["linear"], ["get", "t"], ...THERMAL.flatMap((c, k) => [T_LO + (k * (T_HI - T_LO)) / (THERMAL.length - 1), c])];
+const tempExpr = () => COLOR === "sb"
+  ? ["case", ["==", ["get", "sb"], null], NO_SURFACE,
+    ["interpolate", ["linear"], ["get", "sb"], ...diffStops().flatMap((c, k) => [-SB_MAX + (k * 2 * SB_MAX) / (diffStops().length - 1), c])]]
+  : ["interpolate", ["linear"], ["get", "t"], ...THERMAL.flatMap((c, k) => [T_LO + (k * (T_HI - T_LO)) / (THERMAL.length - 1), c])];
 const outline = () => (document.documentElement.dataset.theme === "light" ? "#faf7f0" : "#111111");
 
 function addTempLayer(m: import("maplibre-gl").Map): void {
@@ -234,7 +349,10 @@ function addTempLayer(m: import("maplibre-gl").Map): void {
         "icon-halo-width": ["case", ["==", ["get", "deep"], 1], 2.2, 0.8] as never,
       },
     });
-  else m.setPaintProperty(TEMP_LAYER, "icon-halo-color", ["case", ["==", ["get", "deep"], 1], "#8c8c8c", outline()] as never);
+  else {
+    m.setPaintProperty(TEMP_LAYER, "icon-halo-color", ["case", ["==", ["get", "deep"], 1], "#8c8c8c", outline()] as never);
+    m.setPaintProperty(TEMP_LAYER, "icon-color", tempExpr() as never);
+  }
   m.setLayoutProperty(TEMP_LAYER, "visibility", ON && MODE === "temp" ? "visible" : "none");
 }
 
@@ -276,6 +394,9 @@ async function syncMap(): Promise<void> {
       void popup(map, e.lngLat,
         `<b>${escHtml(String(p.source))}</b>: ${escHtml(String(p.provider))}<br>` +
         `${Number(p.t).toFixed(1)} &deg;C${p.z != null ? ` at ${Math.round(Number(p.z))} m` : ""}, ${when}.<br>` +
+        (p.surf != null
+          ? `Surface (satellite, that night): ${Number(p.surf).toFixed(1)} &deg;C; surface minus bottom ${signed(Number(p.sb))} &deg;C.<br>`
+          : `Surface: none (${escHtml(String(p.why))}).<br>`) +
         `<small>The newest of ${p.days} day${p.days === 1 ? "" : "s"} at this site in the last ${SPAN}.</small>`);
     });
     map.on("mouseenter", TEMP_LAYER, () => (map.getCanvas().style.cursor = "pointer"));
@@ -310,6 +431,11 @@ const median = (xs: number[]) => {
   const s = [...xs].sort((a, b) => a - b);
   return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
 };
+/** "+0.4", "−1.2" (a true minus sign), "0.0" (no sign on what rounds to zero). */
+function signed(x: number, digits = 1): string {
+  const r = Math.abs(x).toFixed(digits);
+  return `${Number(r) === 0 ? "" : x > 0 ? "+" : "&minus;"}${r}`;
+}
 const hoursText = (h: number) => (h < 48 ? `${Math.round(h)} h` : `${(h / 24).toFixed(h < 240 ? 1 : 0)} days`);
 
 /** Per source: the newest reading's age (the latest run's), and the median delay of the records first held after
@@ -417,6 +543,21 @@ function tempDepthSvg(recs: Rec[]): string {
     svg += `<line x1="${x(t)}" x2="${x(t)}" y1="${top}" y2="${top + plotH}" class="fleet-rule"/><text x="${x(t)}" y="${top + plotH + 13}" text-anchor="middle" class="fleet-tick">${t}</text>`;
   svg += `<line x1="${left}" x2="${left + plotW}" y1="${y(DEEP_M)}" y2="${y(DEEP_M)}" class="fleet-deep"/>`;
   const inside = new Set(recs);
+  // The window's records with a satellite night: a thin line from the surface value at 0 m down to the record.
+  let nSurf = 0;
+  for (const r of pts) {
+    if (!inside.has(r)) continue;
+    const s = surfaceOf(r);
+    if (s == null) continue;
+    nSurf++;
+    svg += `<line x1="${x(s).toFixed(1)}" y1="${top}" x2="${x(r.t).toFixed(1)}" y2="${y(r.z).toFixed(1)}" stroke="${color(r.s)}" stroke-opacity="0.16" stroke-width="0.8"/>`;
+  }
+  for (const r of pts) {
+    if (!inside.has(r)) continue;
+    const s = surfaceOf(r);
+    if (s != null) svg += `<path d="${shapePath(shapeOf(r.s), x(s), top + 4, 2.6)}" fill="none" stroke="${color(r.s)}" stroke-opacity="0.8" stroke-width="1"/>`;
+  }
+  SURF_SHOWN = nSurf;
   // The faint ones first, so the window's records sit on top.
   for (const strong of [false, true]) {
     if (strong === false && SPAN >= 30) continue;
@@ -429,20 +570,30 @@ function tempDepthSvg(recs: Rec[]): string {
   return `<svg class="fleet-depth" viewBox="0 0 ${left + plotW + 10} ${h}" width="${left + plotW + 10}" role="img" aria-label="Temperature against depth of each record, by source">${svg}</svg>`;
 }
 
+let SURF_SHOWN = 0;
+
 /** The map's key in Temperature mode: the fixed color scale and the marker per source. */
 function tempKeyHtml(): string {
-  const stops = THERMAL.map((c, k) => `<stop offset="${(k / (THERMAL.length - 1)).toFixed(3)}" stop-color="${c}"/>`).join("");
+  const sb = COLOR === "sb";
+  const ramp = sb ? diffStops() : THERMAL;
+  const [lo, hi, step] = sb ? [-SB_MAX, SB_MAX, 2] : [T_LO, T_HI, 4];
+  const stops = ramp.map((c, k) => `<stop offset="${(k / (ramp.length - 1)).toFixed(3)}" stop-color="${c}"/>`).join("");
   const [w, left] = [300, 8];
   let ticks = "";
-  for (let t = T_LO; t <= T_HI; t += 4) {
-    const xx = left + ((t - T_LO) / (T_HI - T_LO)) * w;
-    ticks += `<line x1="${xx}" x2="${xx}" y1="12" y2="16" class="fleet-rule"/><text x="${xx}" y="26" text-anchor="middle" class="fleet-tick">${t}</text>`;
+  for (let t = lo; t <= hi; t += step) {
+    const xx = left + ((t - lo) / (hi - lo)) * w;
+    ticks += `<line x1="${xx}" x2="${xx}" y1="12" y2="16" class="fleet-rule"/><text x="${xx}" y="26" text-anchor="middle" class="fleet-tick">${sb ? signed(t, 0) : t}</text>`;
   }
-  const bar = `<svg class="fleet-scale" viewBox="0 0 ${w + 2 * left} 30" width="${w + 2 * left}" role="img" aria-label="Color scale, ${T_LO} to ${T_HI} degrees Celsius"><defs><linearGradient id="fleet-thermal">${stops}</linearGradient></defs><rect x="${left}" y="0" width="${w}" height="12" fill="url(#fleet-thermal)"/>${ticks}</svg>`;
+  const bar = `<svg class="fleet-scale" viewBox="0 0 ${w + 2 * left} 30" width="${w + 2 * left}" role="img" aria-label="Color scale, ${lo} to ${hi} degrees Celsius"><defs><linearGradient id="fleet-ramp">${stops}</linearGradient></defs><rect x="${left}" y="0" width="${w}" height="12" fill="url(#fleet-ramp)"/>${ticks}</svg>`;
+  const label = sb
+    ? `&deg;C, surface minus bottom (teal: surface colder; beyond &plusmn;${SB_MAX} the end colors)`
+    : `&deg;C on the map (below ${T_LO} and above ${T_HI} take the end colors)`;
+  const none = sb ? `<span><svg class="fleet-glyph" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><rect x="2" y="2" width="8" height="8" fill="${NO_SURFACE}"/></svg>no surface value (cloud, or no night file)</span>` : "";
   const glyph = (s: number) => `<svg class="fleet-glyph" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="${shapePath(shapeOf(s), 6, 6, 4.2)}" fill="${color(s)}"/></svg>`;
   const deep = `<svg class="fleet-glyph" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="3.6" fill="none" stroke="#8c8c8c" stroke-width="2"/></svg>`;
-  return `<div class="fleet-key-row"><span class="fleet-key-label">&deg;C on the map (below ${T_LO} and above ${T_HI} take the end colors)</span>${bar}</div>` +
-    `<div class="fleet-key-row fleet-shapes">${DOC!.sources.map((s, i) => `<span>${glyph(i)}${escHtml(s.name)}</span>`).join("")}<span>${deep}deeper than ${DEEP_M} m (gray ring)</span></div>`;
+  const colorSwitch = `<span class="tabs" role="group" aria-label="Map color"><button class="tab" type="button" data-color="bottom" aria-pressed="${!sb}">Bottom</button><button class="tab" type="button" data-color="sb" aria-pressed="${sb}">Surface &minus; bottom</button></span>`;
+  return `<div class="fleet-key-row">${colorSwitch}<span class="fleet-key-label">${label}</span>${bar}</div>` +
+    `<div class="fleet-key-row fleet-shapes">${DOC!.sources.map((s, i) => `<span>${glyph(i)}${escHtml(s.name)}</span>`).join("")}<span>${deep}deeper than ${DEEP_M} m (gray ring)</span>${none}</div>`;
 }
 
 function tableHtml(recs: Rec[]): string {
@@ -478,6 +629,14 @@ function render(): void {
   const ds = days();
   const temp = MODE === "temp";
   const range = `${ds[0]} to ${ds[ds.length - 1]}, UTC`;
+  const tdepth = temp ? tempDepthSvg(recs) : "";
+  const sstNote = !temp ? "" : !SST_DONE
+    ? " Loading the satellite nights."
+    : SST_FAILED
+      ? "; the satellite nights did not load"
+      : SURF_SHOWN
+      ? `; hollow at 0 m: the satellite's night SST in the record's DOPPIO cell, ${SURF_SHOWN} of the window's records (the rest under cloud or without a night file)`
+      : "; no satellite night SST for the window's records (cloud, or no night file yet)";
   EL.innerHTML =
     `<h2 class="station-group">Bottom temperature from fishing gear and gliders</h2>` +
     `<div class="fleet-bar"><p class="note">${temp
@@ -488,8 +647,9 @@ function render(): void {
     (temp ? tempKeyHtml() : "") +
     `<figure class="fleet-fig"><figcaption>Site-days per source and day (darker: more)</figcaption><div class="fleet-scroll">${stripSvg(recs)}</div></figure>` +
     (temp
-      ? `<figure class="fleet-fig"><figcaption>Temperature (&deg;C) against depth (meters, square-root scale)${SPAN < 30 ? `; faint: the rest of the last 30 days` : ""}; dashed: ${DEEP_M} m</figcaption><div class="fleet-scroll">${tempDepthSvg(recs)}</div></figure>` +
-        `<p class="note">On the map: one marker per source and site, its newest record in the window, fainter the older it is; exact positions at every zoom (FIShBOT's are its own grid cells). A temperature belongs to its depth: on the slope a few kilometers span hundreds of meters.</p>`
+      ? `<figure class="fleet-fig"><figcaption>Temperature (&deg;C) against depth (meters, square-root scale)${SPAN < 30 ? `; faint: the rest of the last 30 days` : ""}; dashed: ${DEEP_M} m${SST_DONE ? sstNote : ""}</figcaption><div class="fleet-scroll">${tdepth}</div></figure>` +
+        `<p class="note">On the map: one marker per source and site, its newest record in the window, fainter the older it is; exact positions at every zoom (FIShBOT's are its own grid cells). A temperature belongs to its depth: on the slope a few kilometers span hundreds of meters.` +
+        ` The surface is the satellite's night sea surface temperature (NOAA ACSPO L3S-LEO, the skin of the water), the mean of the clear pixels in DOPPIO's 7 km cell on the record's UTC day; up to a day apart from the record, and none where cloud hid the sea.${SST_DONE ? "" : sstNote}</p>`
       : `<figure class="fleet-fig"><figcaption>Depth of each record, meters (square-root scale)</figcaption><div class="fleet-scroll">${depthSvg(recs)}</div></figure>` +
         `<p class="note">On the map: one dot per source and site, larger for more days observed; zoomed out, sites are gathered into ${DOC.grid_deg}&deg; cells per source. Positions as each source serves them.</p>`) +
     sourcesHtml();
@@ -505,6 +665,13 @@ function render(): void {
       redraw();
     }),
   );
+  EL.querySelectorAll<HTMLButtonElement>("[data-color]").forEach((b) =>
+    b.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      COLOR = b.dataset.color === "sb" ? "sb" : "bottom";
+      redraw();
+    }),
+  );
   EL.querySelectorAll<HTMLButtonElement>("[data-mode]").forEach((b) =>
     b.addEventListener("click", (ev) => {
       ev.stopPropagation();
@@ -513,6 +680,7 @@ function render(): void {
       MODE = m;
       SPAN = defaultSpan(m); // each mode opens on its own window: 7 days for the values, 30 for the coverage
       redraw();
+      if (m === "temp") withSst();
     }),
   );
   HOST?.redrawStatus();
@@ -544,4 +712,17 @@ export async function show(on: boolean, el: HTMLElement | null, host: { syncUrl(
   if (!ON) return;
   render();
   await syncMap();
+  if (MODE === "temp") withSst();
+}
+
+/** Load the satellite nights (once) and draw again with them. */
+let SST_DONE = false;
+function withSst(): void {
+  if (SST_DONE) return;
+  void loadSst().then(() => {
+    SST_DONE = true;
+    if (!ON) return;
+    render();
+    void syncMap();
+  });
 }

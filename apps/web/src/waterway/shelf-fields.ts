@@ -1,25 +1,35 @@
-/** The Northeast Shelf's map layers from the shelf tile store (the jobs' shelf.py and shelf_wind.py), on each model's
+/** The Northeast Shelf's map layers from the shelf tile store (the jobs' shelf.py, shelf_wind.py and shelf_waves.py), on each model's
  * own cells, as the engine's fields draw them (fields.ts):
  *
  * - Currents: DOPPIO's surface currents on its 7 km cells, the whole shelf in one blob. Each quadrilateral is drawn as
  *   two triangles carrying the cell's one value (the engine fills and traces triangles), with one arrow per cell.
  * - Wind: GFS's 10 m wind on its 0.25 degree cells near DOPPIO's water, the whole shelf in one blob. Each cell is drawn
  *   as its own quadrilateral; the streamlines run through triangles between the cell centers.
+ * - Waves: GFS-Wave's significant height on its 0.16 degree cells near DOPPIO's water, drawn as the wind's cells, with
+ *   the primary waves' direction of travel and mean period.
  *
  * Nothing is regridded: a value belongs to the model cell that holds it. NECOFS's currents (265,000 elements) and HRRR's
  * wind (92,000 cells) stay on the ocean-models and wind-models pages, which load them by tile. */
 import type { CurrentsField, CurrentsMesh, WindField } from "../fields";
 import { pointLevels } from "../dual-cells";
-import { loadCells, loadShelfJson, type ShelfCells } from "../shelf-blobs";
+import { loadCells, loadShelfJson, loadValues, type ShelfCells } from "../shelf-blobs";
 
 interface Latest {
   generated_at: string;
   models: { doppio?: { source: string; run: string; t0: string; step: number; steps: number; wide: string } };
 }
+/** A model on a regular lon-lat grid (wind-latest.json's GFS, waves-latest.json's GFS-Wave). */
+interface GridModel { source: string; run: string; wide: string; ts?: string; times: string[]; cycles: [string, number][] }
 interface WindLatest {
   generated_at: string;
-  models: { gfs?: { source: string; run: string; wide: string; times: string[]; cycles: [string, number][] } };
+  models: { gfs?: GridModel };
 }
+interface WavesLatest {
+  generated_at: string;
+  models: { gfswave?: GridModel };
+}
+type GridFrame = { valid_time: string; cycle: string; lead: number; u: Float32Array; v: Float32Array; tp?: Float32Array };
+type GridField = { mesh: WindField["mesh"]; frames: GridFrame[]; meta: { generated_at: string; source: string; attribution: string } };
 
 const NO_ARROW = 255; // an element that draws no arrow (the second triangle of a cell)
 
@@ -121,12 +131,10 @@ function gridTriangles(lon: number[], lat: number[]): number[] {
   return tri;
 }
 
-/** GFS's 10 m wind from the newest run in wind-latest.json: the cells, and each hour's east and north in m/s. */
-export async function shelfWind(): Promise<{ mesh: WindField["mesh"]; frames: { valid_time: string; cycle: string; lead: number; u: Float32Array; v: Float32Array }[]; meta: { generated_at: string; source: string; attribution: string } }> {
-  const wl = await loadShelfJson<WindLatest>("wind-latest.json");
-  const g = wl.models.gfs;
-  if (!g) throw new Error("shelf wind-latest.json: no GFS entry");
-  const c = await loadCells(g.wide);
+/** A grid model's cells and hours: east and north per cell (cm units in the blob, m/s or m here), and the period
+ * where the model has one (waves). */
+async function gridField(g: GridModel, generatedAt: string, attribution: string, cellKm: number): Promise<GridField> {
+  const [c, vals] = await Promise.all([loadCells(g.wide), g.ts ? loadValues(g.ts) : Promise.resolve(null)]);
   const rings: [number, number][][] = [];
   const lon: number[] = [];
   const lat: number[] = [];
@@ -139,6 +147,7 @@ export async function shelfWind(): Promise<{ mesh: WindField["mesh"]; frames: { 
     lon.push(x);
     lat.push(y);
   }
+  const tp = vals?.m === c.m ? vals.f.tp : undefined;
   const steps = Math.min(c.steps, g.times.length);
   const frames = Array.from({ length: steps }, (_, s) => {
     const u = new Float32Array(c.m);
@@ -149,15 +158,41 @@ export async function shelfWind(): Promise<{ mesh: WindField["mesh"]; frames: { 
     }
     const [cycle, lead] = g.cycles[s] ?? ["", NaN];
     // "2026-12-08T06Z" as the engine's frames name a cycle ("...T06:00Z"): the hour sits at characters 11 and 12.
-    return { valid_time: g.times[s], cycle, lead, u, v };
+    const f: GridFrame = { valid_time: g.times[s], cycle, lead, u, v };
+    if (tp && s < vals!.steps) {
+      const p = new Float32Array(c.m);
+      for (let i = 0; i < c.m; i++) {
+        const q = tp.q[s * c.m + i];
+        p[i] = q === 255 ? NaN : tp.offset + q * tp.scale;
+      }
+      f.tp = p;
+    }
+    return f;
   });
   return {
     mesh: {
       nx: c.m, ny: 1, corner_lon: [], corner_lat: [], centre_lon: lon, centre_lat: lat, land: new Array<number>(c.m).fill(0),
-      // One arrow per 0.5 degree at the widest zoom, every cell from the next level (the blob's levels are all 0 at GFS's spacing).
-      arrow_level: pointLevels(lon, lat, 0.5, 2), version: c.m, tri: gridTriangles(lon, lat), rings, cell_km: 20,
+      // One arrow per 0.5 degree at the widest zoom, every cell from the next level (the blob's levels are all 0 at these spacings).
+      arrow_level: pointLevels(lon, lat, 0.5, 2), version: c.m, tri: gridTriangles(lon, lat), rings, cell_km: cellKm,
     },
     frames,
-    meta: { generated_at: wl.generated_at, source: g.source, attribution: "NOAA GFS" },
+    meta: { generated_at: generatedAt, source: g.source, attribution },
   };
+}
+
+/** GFS's 10 m wind from the newest run in wind-latest.json: the cells, and each hour's east and north in m/s. */
+export async function shelfWind(): Promise<GridField> {
+  const wl = await loadShelfJson<WindLatest>("wind-latest.json");
+  const g = wl.models.gfs;
+  if (!g) throw new Error("shelf wind-latest.json: no GFS entry");
+  return gridField(g, wl.generated_at, "NOAA GFS", 20);
+}
+
+/** GFS-Wave's waves from the newest run in waves-latest.json: the cells, and each hour's height along the direction of
+ * travel (east and north, m) and the primary waves' mean period (s). */
+export async function shelfWaves(): Promise<GridField> {
+  const wl = await loadShelfJson<WavesLatest>("waves-latest.json");
+  const g = wl.models.gfswave;
+  if (!g) throw new Error("shelf waves-latest.json: no GFS-Wave entry");
+  return gridField(g, wl.generated_at, "NOAA GFS-Wave", 12);
 }

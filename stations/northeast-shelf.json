@@ -63,6 +63,6 @@
     "NOAA National Data Buoy Center, with buoys of NERACOOS, CDIP (Scripps Institution of Oceanography), the University of New Hampshire, the U.S. Army Corps of Engineers and the UNC Coastal Studies Institute",
     "Bottom observations: FIShBOT (CFRF, NOAA), with eMOLT (NOAA NEFSC and the Gulf of Maine Lobster Foundation), MCFAS, the CFRF fleets, Maine DMR and IOOS Glider DAC gliders (Rutgers, Stony Brook, OOI), served by the CFRF ondeckdata ERDDAP; thanks to the captains and crews of the participating vessels",
     "NOAA HRRR forecast at the buoys",
-    "Map layers: DOPPIO (Rutgers University Ocean Modeling Group, for MARACOOS) surface currents; NOAA GFS 10 m wind"
+    "Map layers: DOPPIO (Rutgers University Ocean Modeling Group, for MARACOOS) surface currents; NOAA GFS 10 m wind; NOAA GFS-Wave significant wave height"
   ]
 }

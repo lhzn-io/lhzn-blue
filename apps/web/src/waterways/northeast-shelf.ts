@@ -16,8 +16,8 @@ export const SHELF_WORDS: { text: Record<string, string>; method: [string, strin
     ["Buoys", 'NOAA National Data Buoy Center real-time files (<a href="https://www.ndbc.noaa.gov/">ndbc.noaa.gov</a>), for NDBC\'s own buoys and those of NERACOOS, CDIP, the University of New Hampshire, the U.S. Army Corps of Engineers and the UNC Coastal Studies Institute. Hourly means of the reported values after a range test and a spike test on water temperature; the last 30 days.'],
     ["Bottom", 'Bottom temperatures from fishing gear and gliders on CFRF\'s <a href="https://erddap.ondeckdata.com/erddap/">ondeckdata ERDDAP</a>: the FIShBOT daily grid, fixed gear, demersal gliders, mobile-gear casts and the Shelf Research Fleet\'s CTD casts. One record per source, site and day; casts reduced to their deepest 2 dbar. FIShBOT already includes the CFRF fixed gear and the Rutgers gliders: its counts are shown beside theirs, never added to them. Delay: the time between a record\'s newest reading and the first run of this page\'s job (every 3 hours) that held it; the server keeps observation times only.'],
     ["Wind forecast", "NOAA's HRRR at each buoy, for the outlook and the next 48 hours."],
-    ["Map layers", 'Model forecasts on each model\'s own cells, under the buoys in the Wind &amp; waves view: surface currents from DOPPIO (ROMS, Rutgers University Ocean Modeling Group for MARACOOS) on its 7 km cells, every 2 hours; 10 m wind from NOAA\'s GFS on its 0.25 degree cells, hourly. Nothing is regridded. NECOFS\'s currents on its own triangles are on the <a href="/northeast-shelf/ocean-models/">ocean-models page</a>.'],
-    ["Colors", "Measurements are gold and the forecast teal; in the Bottom view each source has its own color. On the map, currents on the tempo scale (pale to dark with speed) and wind on the site's wind scale. The selected time is purple and now a gray dash."],
+    ["Map layers", 'Model forecasts on each model\'s own cells, under the buoys in the Wind &amp; waves view: surface currents from DOPPIO (ROMS, Rutgers University Ocean Modeling Group for MARACOOS) on its 7 km cells, every 2 hours; 10 m wind from NOAA\'s GFS on its 0.25 degree cells, hourly; significant wave height, primary direction and mean period from NOAA\'s GFS-Wave (WAVEWATCH III) on its 0.16 degree cells, hourly. Nothing is regridded. NECOFS\'s currents on its own triangles are on the <a href="/northeast-shelf/ocean-models/">ocean-models page</a>.'],
+    ["Colors", "Measurements are gold and the forecast teal; in the Bottom view each source has its own color. On the map, currents on the tempo scale (pale to dark with speed) and wind and waves on the site's wind scale. The selected time is purple and now a gray dash."],
   ],
   credits: registry.credits as string[],
 };
@@ -37,8 +37,8 @@ export const NORTHEAST_SHELF: StationDataWaterway = {
   map: { home: [[-76.2, 34.8], [-65.0, 45.4]], near: [[-78, 33.5], [-63.5, 46.5]] },
   advisories: { office: "" },
   views: ["temp", "wind", "fleet"],
-  // DOPPIO currents and GFS wind from the shelf tile store (waterway/shelf-fields.ts); no waves model over the shelf yet.
-  fields: { layers: ["wind", "currents"], waves: { models: [], necofsFile: "" }, source: "shelf", labels: { wind: "Wind (GFS)", currents: "Surface currents (DOPPIO)" } },
+  // DOPPIO currents, GFS wind and GFS-Wave waves from the shelf tile store (waterway/shelf-fields.ts); no NWPS or NECOFS waves.
+  fields: { layers: ["waves", "wind", "currents"], waves: { models: [], necofsFile: "" }, source: "shelf", labels: { waves: "Waves (GFS-Wave)", wind: "Wind (GFS)", currents: "Surface currents (DOPPIO)" } },
   defaults: { embedStation: "NDBC-44008", outlookStation: "NDBC-44008", tideStation: "", view: "temp" },
   groups: {
     buoy: "Buoys, NDBC and partners",
@@ -51,7 +51,7 @@ export const NORTHEAST_SHELF: StationDataWaterway = {
   turbidityNote: "",
   outage: { operator: "", transcribed: "" },
   collect: {
-    credit: "Long Horizon Observatory · longhorizon.blue · CC BY-NC 4.0 · data: NOAA NDBC and partners, CFRF ondeckdata (FIShBOT, eMOLT, MCFAS, Maine DMR, IOOS gliders), NOAA HRRR and GFS, DOPPIO (Rutgers, MARACOOS); map © OpenStreetMap contributors",
+    credit: "Long Horizon Observatory · longhorizon.blue · CC BY-NC 4.0 · data: NOAA NDBC and partners, CFRF ondeckdata (FIShBOT, eMOLT, MCFAS, Maine DMR, IOOS gliders), NOAA HRRR, GFS and GFS-Wave, DOPPIO (Rutgers, MARACOOS); map © OpenStreetMap contributors",
     mailTo: "hello@longhorizon.blue",
   },
 };

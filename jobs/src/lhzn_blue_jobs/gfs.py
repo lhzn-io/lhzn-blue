@@ -82,14 +82,15 @@ def complete(cycle: pd.Timestamp) -> bool:
         return False
 
 
-def read_messages(cycle: pd.Timestamp, lead: int, patterns: dict[str, str], coords: bool = False) -> dict[str, np.ndarray]:
+def read_messages(cycle: pd.Timestamp, lead: int, patterns: dict[str, str], coords: bool = False, path: str | None = None) -> dict[str, np.ndarray]:
     """The named messages of one lead's file, each as a 2D array on GFS's grid (latitude, longitude), and with
-    coords the grid's "lat" and "lon" (1D, as in the file). Raises FileNotFoundError when the file, or one of the
-    messages, is not posted."""
+    coords the grid's "lat" and "lon" (1D, as in the file). `path` reads another file of the cycle on the same
+    bucket (GFS-Wave's, shelf_waves.py) in place of the atmosphere's 0.25 degree file. Raises FileNotFoundError when
+    the file, or one of the messages, is not posted."""
     from forcingkit.fetchers.hrrr import _fetch_s3_byte_ranges, _parse_idx, fs
     from forcingkit.fetchers.hrrr_atmosphere import _read_message
 
-    k = key(cycle, lead)
+    k = path or key(cycle, lead)
     with fs.open(k + ".idx", "r") as f:
         idx = f.read()
     out = {}

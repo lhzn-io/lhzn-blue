@@ -2082,7 +2082,7 @@ function fieldData(kind: FieldKind): Promise<FieldData> {
   if (kind === "wat" && !CFG.fields.layers.includes("wat")) return Promise.reject(new Error("no wind-against-tide layer"));
   if (!fieldCache.has(kind)) {
     const load: Promise<FieldData> =
-      CFG.fields.source === "shelf" && (kind === "currents" || kind === "wind")
+      CFG.fields.source === "shelf" && (kind === "currents" || kind === "wind" || kind === "waves")
         ? shelfFieldData(kind)
         : kind === "wat"
         ? getJson<FieldData["wat"]>(`${DATA}/fields/wind-against-tide.json`).then((wat) => ({ wat }))
@@ -2103,12 +2103,13 @@ function fieldData(kind: FieldKind): Promise<FieldData> {
   return fieldCache.get(kind)!;
 }
 
-/** The Northeast Shelf's currents and wind, from the shelf tile store on each model's own cells (waterway/shelf-fields.ts). */
-async function shelfFieldData(kind: "currents" | "wind"): Promise<FieldData> {
+/** The Northeast Shelf's currents, wind and waves, from the shelf tile store on each model's own cells
+ * (waterway/shelf-fields.ts). */
+async function shelfFieldData(kind: "currents" | "wind" | "waves"): Promise<FieldData> {
   const [s, f] = await Promise.all([import("./shelf-fields"), import("../fields")]);
   if (kind === "currents") return s.shelfCurrents();
-  const w = await s.shelfWind();
-  return { wind: f.decodedWindField(w.mesh, w.frames, w.meta, "gfs") };
+  const w = await (kind === "waves" ? s.shelfWaves() : s.shelfWind());
+  return { wind: f.decodedWindField(w.mesh, w.frames, w.meta, kind === "waves" ? "gfswave" : "gfs") };
 }
 
 /** Wind and waves hold every forecast hour (over 0.7 MB each on the wire). The small file of the hours around now

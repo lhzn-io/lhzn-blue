@@ -70,7 +70,7 @@ def _main() -> None:
     )
     parser.add_argument("--start", help="forecast-backfill, gfs-backfill, hrdps-backfill: first cycle, UTC (e.g. 2024-01-01T00); hfradar: first day, or 'all'")
     parser.add_argument("--end", help="forecast-backfill, gfs-backfill, hrdps-backfill: last cycle, UTC; hfradar: last day")
-    parser.add_argument("--box", help="shelf-week: the 3D box (shelf_pane.BOXES: veatch, pioneer)")
+    parser.add_argument("--box", help="shelf-week: the 3D box (shelf_pane.BOXES and ARCHIVE_BOXES: veatch, pioneer, slope)")
     parser.add_argument("--region", default="piscataqua-region",
                         help="region-*: the region's registry, stations/<region>.json (piscataqua-region, northeast-shelf)")
     parser.add_argument("--model", choices=["hrrr", "gfs", "hrdps"], default="hrrr", help="import-verification: the model to score (default hrrr)")
@@ -184,9 +184,10 @@ def _main() -> None:
         ts = tiles.store_for(store.root)
         if ts is None:
             parser.error("shelf-week needs a tile store (LHZN_BLUE_TILES or a local --out)")
-        box = next((b for b in shelf_pane.BOXES if b.key == args.box), None)
+        box = shelf_pane.box_for(args.box or "")
         if box is None or not args.span or ":" not in args.span:
-            parser.error(f"shelf-week needs --box ({', '.join(b.key for b in shelf_pane.BOXES)}) and --span FIRST:LAST")
+            keys = ", ".join(b.key for b in shelf_pane.BOXES + shelf_pane.ARCHIVE_BOXES)
+            parser.error(f"shelf-week needs --box ({keys}) and --span FIRST:LAST")
         first, last = args.span.split(":", 1)
         summary = shelf_pane.publish_week(ts, box, first, (date.fromisoformat(last) - date.fromisoformat(first)).days + 1)
         print(summary)

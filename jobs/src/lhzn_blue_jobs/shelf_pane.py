@@ -82,6 +82,14 @@ class Box:
 VEATCH = Box("veatch", "New England shelf break (Veatch Canyon)", (-69.89, 39.66, -69.26, 40.14), (-69.575, 39.9))
 PIONEER = Box("pioneer", "New England shelf break (Pioneer Array)", (-71.4, 39.7, -70.2, 40.6), (-70.8, 40.15))
 BOXES = (VEATCH, PIONEER)  # in order of the read budget: the default box first
+# Archive-only boxes: archived periods (shelf-week) only, never the daily forecast read. Same files and frame.
+SLOPE = Box("slope", "New England slope south of the shelf break", (-70.95, 38.2, -69.6, 40.0), (-70.275, 39.1))
+ARCHIVE_BOXES = (SLOPE,)
+
+
+def box_for(key: str) -> Box | None:
+    """A box by key, daily or archive-only."""
+    return next((b for b in BOXES + ARCHIVE_BOXES if b.key == key), None)
 
 
 def east_north(lon, lat, origin: tuple[float, float]) -> tuple[np.ndarray, np.ndarray]:
@@ -325,12 +333,26 @@ def publish(ts: tiles.TileStore, end: datetime, readers: dict | None = None) -> 
 
 # ---- an archived week in a box, with the moorings ----
 
-WEEK_MAX_DAYS = 7
+WEEK_MAX_DAYS = 10  # an archived period, at most (the name is the first one's: a week)
 WEEK_BUDGET_S = 45 * 60  # both models' reads (NECOFS's hindcast week in the Pioneer box: about 10 minutes)
 WEEK_S = 86400  # an archived week's files do not change once written
 MOOR_STEP = 0.02  # m/s per int8 step of a mooring's u and v (window.bin's step)
 MOOR_NONE = -128
-ARCHIVE_NOTES = {"necofs": "SMAST's hindcast", "doppio": "the reanalysis"}
+ARCHIVE_NOTES = {"necofs": "SMAST's archive", "doppio": "the archive"}  # when the read names no file
+
+
+def archive_note(key: str, url: str | None) -> str:
+    """Where an archived period's records come from, for mesh.json's source: the product of the file read (DOPPIO's
+    reanalysis ends 2024-12-31; later periods read the real-time system's best time series)."""
+    if not url:
+        return ARCHIVE_NOTES[key]
+    if key == "necofs":
+        from forcingkit.fetchers.necofs import necofs_product
+
+        return f"SMAST's {necofs_product(url)}"
+    from forcingkit.fetchers.doppio import doppio_product
+
+    return f"the {doppio_product(url)}"
 
 
 def week_prefix(box: Box, first: pd.Timestamp) -> str:
@@ -397,7 +419,7 @@ def moorings_doc(box: Box, start: pd.Timestamp, hours: int, server=None) -> dict
 
 def publish_week(ts: tiles.TileStore, box: Box, first: str, days: int = WEEK_MAX_DAYS, readers: dict | None = None,
                  server=None) -> dict:
-    """An archived week in a box (the one-off shelf-week command): both models' pane files, 2-hourly from 00 UTC on
+    """An archived period in a box (the one-off shelf-week command): both models' pane files, 2-hourly from 00 UTC on
     `first` to 00 UTC `days` days later, and the moorings' profiles, under week_prefix. A model or the moorings that
     fail leave the others. Returns a summary per part."""
     if not 1 <= days <= WEEK_MAX_DAYS:
@@ -412,7 +434,7 @@ def publish_week(ts: tiles.TileStore, box: Box, first: str, days: int = WEEK_MAX
         t = time.monotonic()
         try:
             got = fn(box, start, hours, deadline, readers.get(key), src="hindcast")
-            files = model_files(box, key, got, datetime.now(timezone.utc), ARCHIVE_NOTES[key])
+            files = model_files(box, key, got, datetime.now(timezone.utc), archive_note(key, got.get("url")))
             for name, blob in files.items():
                 ts.put(f"{prefix}{key}/{name}", blob, WEEK_S, "application/json" if name.endswith(".json") else "application/octet-stream")
             out[key] = {"elements": int(got["tri"].shape[0]), "steps": len(got["steps"]), "read_s": round(time.monotonic() - t),

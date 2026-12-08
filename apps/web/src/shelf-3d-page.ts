@@ -69,6 +69,8 @@ interface WeekDef {
   label: string;
   lede: string;
   from: { necofs: string; doppio: string }; // where each model's records come from, for its About text
+  credit: string; // HTML, our own fixed text: the period's data credit under the views
+  moorings?: boolean; // the OOI Pioneer moorings' profiles (moorings.json) in both views
 }
 
 interface BoxDef {
@@ -82,6 +84,7 @@ interface BoxDef {
   // their grids' extents; the distance scaled with the panes' shape (fitAspect).
   view: Record<string, number>;
   weeks?: WeekDef[];
+  archiveOnly?: boolean; // archived periods only, no latest forecast (jobs shelf_pane.ARCHIVE_BOXES); opens on the first
 }
 const BOXES: BoxDef[] = [
   {
@@ -105,13 +108,49 @@ const BOXES: BoxDef[] = [
         label: "Aug 11 to 18, 2022, moorings",
         lede: "The New England shelf break around the OOI Pioneer Array, about 100 by 100 km, August 11 to 18, 2022: NECOFS's hindcast and DOPPIO's reanalysis, each on its own grid and its own seabed, over NOAA's survey seabed, 2-hourly, with six of the array's moored current profilers, hourly, at their own depths.",
         from: { necofs: "from SMAST's NECOFS hindcast for August 2022", doppio: "from the DOPPIO reanalysis" },
+        credit: "<b>Aug 11 to 18, 2022:</b> NECOFS's hindcast (UMass Dartmouth SMAST) and DOPPIO's reanalysis; measured currents from the Ocean Observatories Initiative (OOI) Coastal Pioneer Array, funded by the U.S. National Science Foundation, through the OOI ERDDAP server.",
+        moorings: true,
+      },
+    ],
+  },
+  {
+    key: "slope",
+    label: "Slope, archived periods",
+    lede: "NECOFS and DOPPIO currents on the New England slope south of the <a href=\"/northeast-shelf/ocean-models/?bbox=-71.6,37.9,-68.9,40.3\">shelf break</a>, on the models' native grids, for archived periods only. Each model's seabed is drawn against NOAA NCEI's Coastal Relief Model; <a href=\"#section\">the seabed section</a> plots each model's depth against the survey depth along a configurable line.",
+    boxNote: "Box: 117 by 200 km, 38.2 to 40.0 N, 70.95 to 69.60 W.",
+    origin: [-70.275, 39.1],
+    view: { bearing: 250, horiz: 300000, height: 165000, ty: -9500, far: 1300000, narrow: 1.9, fitAspect: 1, cx: 0, cy: 0 },
+    archiveOnly: true,
+    weeks: [
+      {
+        key: "2026-06-26",
+        label: "Jun 26 to Jul 1, 2026",
+        lede: "The New England slope south of the shelf break, about 117 by 200 km, June 26 to July 1, 2026: NECOFS's archive and DOPPIO's real-time forecast system, each on its own grid and its own seabed, over NOAA's survey seabed, 2-hourly.",
+        from: { necofs: "from SMAST's NECOFS archive (GOM7 daily history)", doppio: "from DOPPIO's real-time forecast system" },
+        credit: "<b>Jun 26 to Jul 1, 2026:</b> NECOFS's GOM7 daily archive (NECOFS/UMASSD, UMass Dartmouth SMAST) and DOPPIO's real-time forecast system (Rutgers University for MARACOOS), its best time series; the DOPPIO reanalysis ends in 2024.",
+      },
+      {
+        key: "2026-07-03",
+        label: "Jul 3 to 5, 2026",
+        lede: "The New England slope south of the shelf break, about 117 by 200 km, July 3 to 5, 2026: NECOFS's archive and DOPPIO's real-time forecast system, each on its own grid and its own seabed, over NOAA's survey seabed, 2-hourly. NECOFS's archive has no records from 01 UTC July 1 to 00 UTC July 3.",
+        from: { necofs: "from SMAST's NECOFS archive (GOM7 daily history)", doppio: "from DOPPIO's real-time forecast system" },
+        credit: "<b>Jul 3 to 5, 2026:</b> NECOFS's GOM7 daily archive (NECOFS/UMASSD, UMass Dartmouth SMAST) and DOPPIO's real-time forecast system (Rutgers University for MARACOOS), its best time series; the DOPPIO reanalysis ends in 2024.",
+      },
+      {
+        key: "2026-07-28",
+        label: "Jul 28 to Aug 7, 2026",
+        lede: "The New England slope south of the shelf break, about 117 by 200 km, July 28 to August 7, 2026: NECOFS's archive and DOPPIO's real-time forecast system, each on its own grid and its own seabed, over NOAA's survey seabed, 2-hourly.",
+        from: { necofs: "from SMAST's NECOFS archive (GOM7 daily history)", doppio: "from DOPPIO's real-time forecast system" },
+        credit: "<b>Jul 28 to Aug 7, 2026:</b> NECOFS's GOM7 daily archive (NECOFS/UMASSD, UMass Dartmouth SMAST) and DOPPIO's real-time forecast system (Rutgers University for MARACOOS), its best time series; the DOPPIO reanalysis ends in 2024.",
       },
     ],
   },
 ];
 const BOX = BOXES.find((b) => b.key === new URLSearchParams(location.search).get("box")) ?? BOXES[0];
 const WEEK_PARAM = "week";
-const WEEK = BOX.weeks?.find((w) => w.key === new URLSearchParams(location.search).get(WEEK_PARAM)) ?? null;
+const WEEK =
+  BOX.weeks?.find((w) => w.key === new URLSearchParams(location.search).get(WEEK_PARAM)) ??
+  (BOX.archiveOnly ? (BOX.weeks?.[0] ?? null) : null);
 /** The models' files: the box's latest forecast, or an archived week's. The survey seabed is the box's either way. */
 const DATA = WEEK ? `${TILES}3d/${BOX.key}/weeks/${WEEK.key}/` : `${TILES}3d/${BOX.key}/`;
 const MOORINGS_ABOUT =
@@ -181,11 +220,12 @@ function placeFor(m: (typeof MODELS)[number]): Record<string, unknown> {
   return {
     ...m.place,
     aboutCells: m.place.aboutCells.replace("from the latest forecast", WEEK.from[m.key]),
-    credit: `${m.place.credit} Measured currents: OOI Coastal Pioneer Array (NSF).`,
     lines: false,
     arrowMPerMs: 20000,
     arrowWidth: 60,
-    aboutMoorings: MOORINGS_ABOUT,
+    ...(WEEK.moorings
+      ? { credit: `${m.place.credit} Measured currents: OOI Coastal Pioneer Array (NSF).`, aboutMoorings: MOORINGS_ABOUT }
+      : {}),
   };
 }
 
@@ -1080,10 +1120,12 @@ function wireWeek(): void {
   $("week-pick").hidden = !weeks.length;
   if (!weeks.length) return;
   const sel = $("week") as HTMLSelectElement;
-  sel.innerHTML = `<option value="">Latest forecast</option>${weeks.map((w) => `<option value="${w.key}">${w.label}</option>`).join("")}`;
+  const latest = BOX.archiveOnly ? "" : `<option value="">Latest forecast</option>`;
+  sel.innerHTML = `${latest}${weeks.map((w) => `<option value="${w.key}">${w.label}</option>`).join("")}`;
   sel.value = WEEK?.key ?? "";
   if (WEEK) {
     $("lede").textContent = WEEK.lede;
+    $("week-credit").innerHTML = WEEK.credit; // our own fixed text
     $("week-credit").hidden = false;
   }
   sel.addEventListener("change", () => {
@@ -1198,7 +1240,7 @@ async function main(): Promise<void> {
     return failed("The 3D view could not load.");
   }
   // An archived week's moorings, in both views (without them the models are drawn alone).
-  const moorings: unknown = WEEK ? await fetch(`${DATA}moorings.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null) : null;
+  const moorings: unknown = WEEK?.moorings ? await fetch(`${DATA}moorings.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null) : null;
   MODELS.forEach((m, i) => {
     wireLeader($(`pane-${m.key}`), i);
     const pane = mod.mountPane($(`pane-${m.key}`), {

@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 
 import numpy as np
 import pandas as pd
+import pytest
 import xarray as xr
 
 from lhzn_blue_jobs import lis_pane, shelf, shelf_pane as sp, tiles
@@ -148,7 +149,7 @@ def test_publish_week_writes_both_parts_under_the_week_and_keeps_going(tmp_path,
     assert urls[0] == "archive"  # the first read is the archive's file too, not the rolling forecast
     week = "shelf/v1/3d/test/weeks/2022-08-11/"
     mesh = json.loads((tmp_path / week / "necofs/mesh.json").read_text())
-    assert mesh["source"].endswith("SMAST's hindcast, 2-hourly") and mesh["files"]["w"] == "w.bin"
+    assert mesh["source"].endswith("SMAST's NECOFS file, 2-hourly") and mesh["files"]["w"] == "w.bin"
     head, steps = lis_pane.decode((tmp_path / week / "necofs/window.bin").read_bytes())
     assert set(head["sources"]) == {"hindcast"}
     assert asked == ["cp02pmci-x"]  # outside the box: not asked; ended before the week: skipped
@@ -160,6 +161,23 @@ def test_publish_week_writes_both_parts_under_the_week_and_keeps_going(tmp_path,
     uv = np.array(m["uv"], dtype=np.int8).reshape(49, len(m["depths"]), 2)
     # deepest bin 58 m, 4 m bins: the screen drops bins above 0.06 * 62 + 4 = 7.7 m, so all of 14 to 58 m are kept
     assert m["depths"][0] == 14 and m["bin_m"] == 4 and (uv[1] == [10, -5]).all()
+
+
+def test_archive_note_names_the_product_read():
+    from forcingkit.fetchers import doppio, necofs
+
+    day = f"{necofs.NECOFS_GOM_ARCHIVE_BASE.rsplit('/', 1)[0]}/necofs_history/NECOFS_GOM7_2026_07_29.nc"
+    assert sp.archive_note("necofs", day) == "SMAST's GOM7 daily history"
+    assert sp.archive_note("doppio", doppio.REANALYSIS_URL).startswith("the reanalysis ")
+    assert sp.archive_note("doppio", doppio.REALTIME_URL).startswith("the real-time forecast system ")
+    assert sp.archive_note("doppio", None) == "the archive"
+
+
+def test_archive_only_boxes_are_found_by_key_but_not_read_daily():
+    assert sp.box_for("slope") is sp.SLOPE and sp.box_for("pioneer") is sp.PIONEER and sp.box_for("nowhere") is None
+    assert not set(sp.ARCHIVE_BOXES) & set(sp.BOXES)
+    with pytest.raises(ValueError, match="1 to 10"):
+        sp.publish_week(None, sp.SLOPE, "2026-07-28", 11)
 
 
 def test_quantise_w_steps_and_limits():

@@ -117,13 +117,24 @@ def necofs_box(box: Box, start: pd.Timestamp, hours: int, deadline: float, reade
     from forcingkit.fetchers import necofs as fk
 
     read = reader or fk.read_volume
+    pieces = shelf._necofs_pieces(start, hours)
+    if src == "hindcast":
+        # An archived period: forcingkit names the rolling forecast's file for an hour SMAST's archive does not hold
+        # (2026-07-03 00 UTC). Those hours at the start are skipped, so the model begins at its first archived hour,
+        # on the period's 2-hour grid; the page shows "no record yet" before it.
+        while pieces and pieces[0][2] == fk.NECOFS_GOM7_URL:
+            pieces = pieces[1:]
+        if not pieces:
+            raise ValueError("no archived NECOFS hours in the period")
+        if pieces[0][0] != start:
+            log.warning("shelf pane %s necofs: archive starts at %s, not %s", box.key, pieces[0][0], start)
     # The first hour's file: the rolling forecast's (None) within its reach, else SMAST's archive file for the hour.
-    first = read(list(box.bbox), start, 1, shelf._necofs_pieces(start, 1)[0][2], variables=["zeta"], layers=[0])
+    first = read(list(box.bbox), pieces[0][0], 1, pieces[0][2], variables=["zeta"], layers=[0])
     n_layers = int(first["siglev"].shape[0]) - 1  # siglev keeps every interface whatever the layers read
     layers = drawn_layers(n_layers)
     steps: dict = {}
     geo = first
-    for t0, n, url in shelf._necofs_pieces(start, hours):
+    for t0, n, url in pieces:
         if time.monotonic() > deadline:
             log.warning("shelf pane %s necofs: budget spent at %s", box.key, t0)
             break

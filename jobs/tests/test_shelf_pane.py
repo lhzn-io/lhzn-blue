@@ -115,6 +115,28 @@ def test_necofs_box_files(tmp_path, monkeypatch):
     assert mesh["stats"]["w_mm_s_max"] == 4.0
 
 
+def test_necofs_box_archived_period_starts_at_its_first_archived_hour(monkeypatch):
+    # The archive lacks the period's first hour: forcingkit names the rolling forecast's file for it.
+    from forcingkit.fetchers import necofs as fk
+
+    def pieces(s, h, now=None):
+        out = [(t0, n, "archive") for t0, n in shelf._pieces(s + pd.Timedelta(hours=1), h - 1)]
+        return [(s, 1, fk.NECOFS_GOM7_URL), *out]
+
+    monkeypatch.setattr(shelf, "_necofs_pieces", pieces)
+    urls = []
+
+    def reader(bbox, start, hours, url=None, variables=None, layers=None):
+        urls.append(url)
+        return necofs_volume(pd.date_range(start, periods=hours, freq="h"), layers)
+
+    start = pd.Timestamp("2026-07-03")
+    got = sp.necofs_box(BOX, start, 49, float("inf"), reader, src="hindcast")
+    assert fk.NECOFS_GOM7_URL not in urls
+    assert min(got["steps"]) == start + pd.Timedelta(hours=2)  # 01 UTC is off the 2-hour grid
+    assert len(got["steps"]) == 24
+
+
 def test_publish_week_writes_both_parts_under_the_week_and_keeps_going(tmp_path, monkeypatch):
     from lhzn_blue_jobs import shelf_obs
 

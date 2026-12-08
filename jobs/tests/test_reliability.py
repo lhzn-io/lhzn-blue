@@ -258,7 +258,7 @@ def test_snapshots_count_fill_and_restate(tmp_path):
     assert "hk" not in nov16 and "h" not in nov16
     again = reliability.fold(files, all_sources(), datetime(2026, 12, 7, 15, tzinfo=UTC), reliability.Files(str(snaps)))
     assert again["snapshots_folded"] == 0  # each copy once
-    assert files.read_json("fold.json")["snapshots"] == [f"download_time={first:%Y%m%d-%H%M%S}", f"download_time={second:%Y%m%d-%H%M%S}"]
+    assert files.read_json("fold.json")["snapshots_all"] == [f"download_time={first:%Y%m%d-%H%M%S}", f"download_time={second:%Y%m%d-%H%M%S}"]
 
 
 def test_snapshot_and_fetch_hashes_are_not_compared():
@@ -274,3 +274,38 @@ def test_snapshot_and_fetch_hashes_are_not_compared():
     assert x["n"] == 2 and "restated" not in x and x["hk"] == "f"
     reliability.apply(st, long_entry(frame(a, 960), a, b, b + timedelta(days=2, hours=8)), 900)
     assert st["days"]["2026-12-01"]["restated"] == 1  # fetch against fetch is compared
+
+
+def test_snapshots_reach_before_began(tmp_path):
+    store, snaps = tmp_path / "ledger", tmp_path / "snaps"
+    store.mkdir()
+    s = next(x for x in all_sources() if x.key == "lisicos/WLIS_WQ_SFC")
+    first = datetime.combine(s.began, datetime.min.time(), UTC) - timedelta(days=40)  # the record starts 40 days early
+    save_snapshot(snaps, first + timedelta(days=60, hours=9), frame(first, 96 * 60))
+    out = reliability.fold(reliability.Files(str(store)), all_sources(), first + timedelta(days=62), reliability.Files(str(snaps)))
+    days = next(x for x in out["sources"] if x["key"] == s.key)["days"]
+    early = (s.began - timedelta(days=30)).isoformat()
+    assert days[early]["up"] == 96 and days[early]["n"] == 1 and "polls" not in days[early]
+    assert min(days) == first.date().isoformat()
+
+
+def test_snapshot_folded_from_began_is_folded_again_before_it(tmp_path):
+    store, snaps = tmp_path / "ledger", tmp_path / "snaps"
+    store.mkdir()
+    s = next(x for x in all_sources() if x.key == "lisicos/WLIS_WQ_SFC")
+    first = datetime.combine(s.began, datetime.min.time(), UTC) - timedelta(days=20)
+    stamp = first + timedelta(days=40, hours=9)
+    save_snapshot(snaps, stamp, frame(first, 96 * 40))
+    files = reliability.Files(str(store))
+    after = (s.began + timedelta(days=5)).isoformat()
+    st = reliability.new_state()
+    st["days"][after] = {"up0": 96, "up": 96, "n": 1, "hk": "s"}  # what the earlier fold (from began) left
+    files.write_json(reliability.state_name(s.src, s.ds), st)
+    folder = f"download_time={stamp:%Y%m%d-%H%M%S}"
+    files.write_json("fold.json", {"done": [], "snapshots": [folder]})
+    out = reliability.fold(files, all_sources(), first + timedelta(days=42), reliability.Files(str(snaps)))
+    days = next(x for x in out["sources"] if x["key"] == s.key)["days"]
+    assert days[after]["n"] == 1  # not counted twice
+    before = (s.began - timedelta(days=10)).isoformat()
+    assert days[before]["up"] == 96 and days[before]["n"] == 1
+    assert files.read_json("fold.json")["snapshots"] == [] and files.read_json("fold.json")["snapshots_all"] == [folder]

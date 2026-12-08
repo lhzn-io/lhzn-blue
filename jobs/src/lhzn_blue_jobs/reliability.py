@@ -20,13 +20,17 @@ Three steps, all written under ``LEDGER_STORE``:
    - per day of polling: ``polls``, ``err`` (errors) and ``out`` (errors that were outages: no data, not a fault).
    - per day, ``n``: how many times the archive has counted it. A day counted twice or more is watched for
      restatement.
-   Then ``reliability.json`` gathers every registered series' days from its ``began`` day.
+   Then ``reliability.json`` gathers every registered series' days: from its ``began`` day, and earlier where the
+   snapshots hold the series' record.
 3. Snapshots. The snapshot job's saved copies of the LISICOS server (``LHZN_BLUE_SNAPSHOTS``, one folder per copy,
    each dataset's whole record) are folded as archive counts too, oldest first and once each (``fold.json``), in time
    order with the ledger's polls. They are not polls: they do not count toward uptime or start the real-time
    figures. Records are counted and hashed on the same value columns as the jobs' own fetches, but a day hash is
    compared only with one of the same kind (snapshot with snapshot, fetch with fetch), so a parsing difference
-   between a saved CSV and a live fetch can never read as a restatement; counts are compared across both.
+   between a saved CSV and a live fetch can never read as a restatement; counts are compared across both. A copy is
+   counted over the dataset's whole record, from its first record's day, so upstream counts and restatements reach
+   back before ``began``; a copy folded before that rule (``fold.json`` ``snapshots``) is folded again for the days
+   before ``began`` only (``snapshots_all`` lists the copies folded over the whole record).
 
 Completeness is strict and judged by the reader: a day is complete upstream only when ``up`` equals the series'
 expected count (86400 / cadence), and complete here only when ``rt`` equals ``up`` as well.
@@ -192,7 +196,7 @@ def new_state() -> dict:
 
 def apply(state: dict, e: dict, cadence_s: int | None, began: str = "") -> None:
     """Fold one poll entry (or snapshot count) into a series' state; archive days before ``began`` (ISO day) are
-    skipped."""
+    skipped, and so are days from the entry's ``until`` (ISO day) on."""
     t = _ep(e["t"])
     dpoll = _day(t)
     days = state["days"]
@@ -218,7 +222,8 @@ def apply(state: dict, e: dict, cadence_s: int | None, began: str = "") -> None:
             d += timedelta(days=1)  # only days wholly inside the window
         if d.isoformat() < began:
             d = date.fromisoformat(began)
-        while datetime.combine(d + timedelta(days=1), time(), UTC).timestamp() <= w1 and d.isoformat() < dpoll:
+        stop = min(dpoll, e.get("until") or dpoll)
+        while datetime.combine(d + timedelta(days=1), time(), UTC).timestamp() <= w1 and d.isoformat() < stop:
             k = d.isoformat()
             c, h = counts.get(k, 0), hashes.get(k)
             x = days.setdefault(k, {})
@@ -326,8 +331,9 @@ def read_snapshot(raw: bytes) -> pd.DataFrame:
     return pd.read_csv(io.BytesIO(raw), skiprows=[1], low_memory=False)
 
 
-def snapshot_entries(snap: Files, folder: str, by_ds: dict[str, Source]) -> list[dict]:
-    """One archive count per registered dataset in a snapshot folder, as ledger entries of job ``snapshot``."""
+def snapshot_entries(snap: Files, folder: str, by_ds: dict[str, Source], before_began: bool = False) -> list[dict]:
+    """One archive count per registered dataset in a snapshot folder, as ledger entries of job ``snapshot``, over the
+    dataset's whole record; with ``before_began``, only the days before each series' ``began`` day."""
     man = snap.read_json(f"{folder}/manifest.json")
     if not man:
         return []
@@ -348,10 +354,17 @@ def snapshot_entries(snap: Files, folder: str, by_ds: dict[str, Source]) -> list
         for c in cols + (["depth"] if "depth" in df.columns else []):
             df[c] = pd.to_numeric(df[c], errors="coerce")
         df["time"] = pd.to_datetime(df["time"], utc=True, errors="coerce")
-        # A long window (more than ledger.HASH_WINDOW_S), so the count is per day; days before began are skipped later.
-        start = min(datetime.combine(s.began, time(), UTC), end - timedelta(seconds=ledger.HASH_WINDOW_S + 86400))
+        # The whole record, from the first record's day to the copy's day: a long window (more than
+        # ledger.HASH_WINDOW_S), so the count is per day.
+        t0 = df["time"].min()
+        if pd.isna(t0) or t0 >= end:
+            continue
+        start = min(t0.to_pydatetime().replace(hour=0, minute=0, second=0, microsecond=0),
+                    end - timedelta(seconds=ledger.HASH_WINDOW_S + 86400))
         sub = df[(df["time"] >= start) & (df["time"] < end)]
         e = {"src": s.src, "ds": s.ds, "job": "snapshot", "t": t, "win": [ledger._iso(start), ledger._iso(end)]}
+        if before_began:
+            e["until"] = s.began.isoformat()
         e.update(ledger.describe(sub, value_cols=cols, window=(start, end)))
         out.append(e)
     return out
@@ -384,24 +397,27 @@ def fold(files: Files, sources: list[Source], now: datetime, snapshots: Files | 
                 entries.append(e)
         done.add(name)
     polls = len(entries)
-    snaps_done = set(book.get("snapshots", []))
+    snaps_all = set(book.get("snapshots_all", []))
+    snaps_old = set(book.get("snapshots", [])) - snaps_all  # folded from began only, before the whole record was read
     new_snaps = []
     if snapshots is not None:
         by_ds = {s.ds: s for s in sources if s.src == "lisicos"}
         folders = sorted({m.group(0) for n in snapshots.list("") if (m := SNAPSHOT_DIR.match(n))})
         for folder in folders:
-            if folder in snaps_done:
+            if folder in snaps_all:
                 continue
             try:
-                entries += snapshot_entries(snapshots, folder, by_ds)
+                entries += snapshot_entries(snapshots, folder, by_ds, before_began=folder in snaps_old)
             except Exception as exc:  # a copy that cannot be read is retried on the next fold
                 log.warning("snapshot %s not folded: %s", folder, exc)
                 continue
             new_snaps.append(folder)
     for e in sorted(entries, key=lambda x: x["t"]):  # in time order: snapshots interleave with the polls
         s = by_key[(e["src"], e["ds"])]
-        apply(state_for((s.src, s.ds)), e, s.cadence_s, s.began.isoformat())
-    snaps_done.update(new_snaps)
+        # Snapshot counts reach back before began; the nightly fetches start there.
+        apply(state_for((s.src, s.ds)), e, s.cadence_s, "" if e.get("job") == "snapshot" else s.began.isoformat())
+    snaps_all.update(new_snaps)
+    snaps_old -= set(new_snaps)
     # Every registered series is summarized and written, so the output covers series without new polls too.
     out = []
     for s in sources:
@@ -413,10 +429,11 @@ def fold(files: Files, sources: list[Source], now: datetime, snapshots: Files | 
             "key": s.key, "src": s.src, "ds": s.ds, "label": s.label, "region": s.region, "group": s.group,
             "kind": s.kind, "cadence_s": s.cadence_s, "expected": s.expected_per_day, "began": began,
             "modal_s": modal_interval(st), "lat": s.lat, "lon": s.lon,
-            "days": {d: {k: v for k, v in x.items() if k not in ("h", "h0", "hk")} for d, x in sorted(st["days"].items()) if d >= began},
+            "days": {d: {k: v for k, v in x.items() if k not in ("h", "h0", "hk")} for d, x in sorted(st["days"].items())},
         })
     keep = (now - timedelta(days=FOLD_LOOKBACK_DAYS + 1)).strftime("polls/%Y/%m/%d/")
-    files.write_json("fold.json", {"done": sorted(n for n in done if n >= keep), "snapshots": sorted(snaps_done)})
+    files.write_json("fold.json", {"done": sorted(n for n in done if n >= keep), "snapshots": sorted(snaps_old),
+                                   "snapshots_all": sorted(snaps_all)})
     result = {"generated": ledger._iso(now), "objects_folded": len(todo), "polls_folded": polls,
               "snapshots_folded": len(new_snaps), "sources": out}
     files.write_json("reliability.json", result)

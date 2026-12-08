@@ -153,6 +153,13 @@ function cards(rows: Row[]): void {
     .map((r) => (r.through == null ? `${r.source} not available` : `${r.source} through ${when(r.through)}`))
     .join(" · ");
   set("ocean", ahead);
+  set(
+    "wind",
+    rows
+      .filter((r) => r.group === "wind")
+      .map((r) => (r.through == null ? `${r.source} not available` : `${r.source} through ${when(r.through)}`))
+      .join(" · "),
+  );
   set("ocean3d", ahead);
   set("obs", rows.find((r) => r.source === "NDBC buoys")?.detail?.replace(/^(\d+ of \d+)/, "$1 buoys") ?? "");
 }

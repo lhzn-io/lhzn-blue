@@ -18,11 +18,12 @@ layers/comfort-index
 
 ```{toctree}
 :maxdepth: 2
-:caption: Ocean models
+:caption: Northeast U.S. Shelf
 
 ocean-models/index
 ocean-models/3d
 ocean-models/seabed
+wind-models/index
 ```
 
 ```{toctree}

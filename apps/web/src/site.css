@@ -1426,6 +1426,17 @@ main.map-only .overview .map { min-height: 0; height: max(420px, calc(100svh - 2
 }
 .wnav-link:hover { color: var(--accent-hi); }
 .wnav-link[aria-current="page"] { color: var(--ink); text-decoration-color: currentColor; }
+/* A group of pages (the shelf's Models): its label opens a small menu under it; the label in ink while the page shown
+   is one of its own. */
+.wnav-group { position: relative; }
+.wnav-group > summary { display: inline-block; list-style: none; cursor: pointer; }
+.wnav-group > summary::-webkit-details-marker { display: none; }
+.wnav-group > summary::after { content: "\25BE"; display: inline-block; margin-left: 5px; letter-spacing: 0; }
+.wnav-group.wnav-here > summary { color: var(--ink); text-decoration-color: currentColor; }
+.wnav-menu {
+  position: absolute; top: calc(100% + 4px); left: -12px; z-index: 6; display: grid; gap: 2px; width: max-content; padding: 8px 12px;
+  background: var(--panel); border: 1px solid var(--rule); box-shadow: 0 6px 20px rgb(0 0 0 / 18%);
+}
 
 /* The way up, on every page below a waterway's own: the eyebrow as a breadcrumb, longhorizon.blue first and the page's
    parent last, each a link (underlined, so it reads as one; the brand line under the title leaves the site).

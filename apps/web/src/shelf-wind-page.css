@@ -1,0 +1,7 @@
+/* "Wind models compared" on the shelf: the ocean models page's layout (shelf-page.css); this file adds the period menu
+   in the controls and the key's dashed "outside HRRR" mark. */
+.sh-controls .sh-period { white-space: nowrap; }
+.legend .wm-edge-key { display: inline-flex; align-items: center; }
+.legend i.wm-dash {
+  display: inline-block; width: 16px; height: 0; margin-right: 5px; border-top: 1.5px dashed var(--ink); background: none; vertical-align: 2px;
+}

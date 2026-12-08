@@ -1,5 +1,5 @@
 {
-  "//": "Each waterway's pages, in nav order: [id, label, path, title]. vite.config.ts's waterwayNav fills <!--wnav:<waterway>:<id>--> in a page's HTML with these links, the page's own marked current.",
+  "//": "Each waterway's pages, in nav order: [id, label, path, title], or a group [id, label, [pages]] shown as one menu. vite.config.ts's waterwayNav fills <!--wnav:<waterway>:<id>--> in a page's HTML with these links, the page's own marked current (and its group).",
   "long-island-sound": [
     [
       "conditions",
@@ -42,14 +42,26 @@
     [
       "models",
       "Models",
-      "/northeast-shelf/ocean-models/",
-      "NECOFS and DOPPIO currents compared, each on its own grid"
-    ],
-    [
-      "3d",
-      "3D",
-      "/northeast-shelf/ocean-models/3d/",
-      "NECOFS and DOPPIO on the shelf break in 3D"
+      [
+        [
+          "ocean-models",
+          "Ocean models",
+          "/northeast-shelf/ocean-models/",
+          "NECOFS and DOPPIO currents compared, each on its own grid"
+        ],
+        [
+          "3d",
+          "Ocean models in 3D",
+          "/northeast-shelf/ocean-models/3d/",
+          "NECOFS and DOPPIO on the shelf break in 3D"
+        ],
+        [
+          "wind-models",
+          "Wind models",
+          "/northeast-shelf/wind-models/",
+          "HRRR and GFS wind compared, each on its own grid"
+        ]
+      ]
     ],
     [
       "observations",

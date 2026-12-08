@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="canonical" href="https://longhorizon.blue/northeast-shelf/wind-models/" />
+    <script>
+      // Light by default; a saved choice of dark is applied before first paint so the page never flashes.
+      document.documentElement.dataset.theme = "light";
+      try {
+        if (localStorage.getItem("lhzn-blue-theme") === "dark") delete document.documentElement.dataset.theme;
+      } catch (e) {}
+    </script>
+    <title>Wind models compared, Northeast U.S. Shelf (alpha) | longhorizon.blue</title>
+    <meta name="description" content="10 m wind and gust from Cape Hatteras to Nova Scotia from two models, HRRR (3 km) and GFS (0.25 degree), each on its own grid." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Josefin+Sans:wght@300;400;600;700&family=Martian+Mono:wght@300;400;500&display=swap"
+    />
+  </head>
+  <body class="mg">
+    <header class="mast mg-mast">
+      <div class="mast-id">
+        <nav class="mg-eyebrow crumbs" aria-label="Breadcrumb"><a href="/">longhorizon.blue</a><span class="crumb-sep" aria-hidden="true">/</span><a href="/northeast-shelf/">Northeast U.S. Shelf</a></nav>
+        <h1 class="mg-title">Wind models compared</h1>
+        <p class="mast-by"><a class="lho" href="https://longhorizon.eco/observatory">Long Horizon Observatory</a> <span class="sep" aria-hidden="true">&middot;</span> <span class="stage" title="An early public version: views, wording and thresholds may change">Alpha</span></p>
+      </div>
+      <nav class="mg-nav" aria-label="Page">
+        <!--wnav:northeast-shelf:wind-models-->
+        <button class="theme-icon" id="theme-toggle" type="button" aria-pressed="false"></button>
+      </nav>
+    </header>
+
+    <main class="mg-main sh-main">
+      <p class="outage" id="load-error" role="status" hidden></p>
+
+      <div class="mg-controls sh-controls" id="controls">
+        <button class="tl-play mg-play" id="play" type="button" aria-pressed="false" aria-label="Play"></button>
+        <button class="sh-step" id="step-back" type="button" aria-label="Previous hour" title="Previous hour">&minus;</button>
+        <input type="range" id="slider" min="0" max="0" step="1" value="0" aria-label="Time" />
+        <button class="sh-step" id="step-fwd" type="button" aria-label="Next hour" title="Next hour">+</button>
+        <span class="mg-time" id="tlabel" aria-live="polite"></span>
+        <label class="sh-depth sh-period"
+          >Period
+          <select id="period">
+            <option value="latest">Latest forecast</option>
+          </select></label
+        >
+        <button class="fig-info" type="button" id="wm-info" aria-label="About this page" title="About this page">i</button>
+      </div>
+
+      <div class="sh-keyrow">
+        <div class="sh-ctrls">
+          <label class="sh-depth"
+            >Field
+            <select id="field">
+              <option value="speed">Wind</option>
+              <option value="gust">Gust</option>
+            </select></label
+          >
+          <fieldset class="sh-layers" id="layers">
+            <legend>Show</legend>
+            <label><input type="checkbox" value="color" checked /> Color</label>
+            <label><input type="checkbox" value="lines" checked /> Streamlines</label>
+            <label title="Move the marks along the streamlines at the wind's own speed"><input type="checkbox" id="anim" checked /> Animate</label>
+            <label><input type="checkbox" value="arrows" /> Arrows</label>
+            <label><input type="checkbox" value="grid" checked /> Grid</label>
+            <label title="Dashed: GFS cells whose centers HRRR's grid does not cover"><input type="checkbox" value="edge" checked /> Outside HRRR</label>
+          </fieldset>
+        </div>
+        <div class="legend mg-key sh-key" id="key"></div>
+      </div>
+      <div class="mg-grid sh-grid" id="panels"></div>
+      <p class="note mg-readout" id="readout" aria-live="polite"></p>
+
+      <dialog class="about-dialog" id="about-dialog" aria-labelledby="about-dialog-title">
+        <div class="about-head">
+          <h2 id="about-dialog-title">About this page</h2>
+          <span class="about-actions"><button class="tab" type="button" id="about-close" aria-label="Close">Close</button></span>
+        </div>
+        <div id="about-dialog-body">
+          <p><b>Models.</b> HRRR (NOAA, 3 km cells) and GFS (NOAA, 0.25&deg; cells), each on its own grid; nothing is
+            regridded or blended. HRRR's grid ends near 61&deg; W in the north and 72&deg; W in the south; dashed GFS cells
+            lie outside it. <a href="/docs/wind-models/#wm-models">Docs</a></p>
+          <p><b>Values.</b> Wind at 10 m and surface gust, in knots. Point at a map for both models' values there.
+            <a href="/docs/wind-models/#wm-values">Docs</a></p>
+          <p><b>Direction.</b> Streamlines, evenly spaced: the wind at one hour. Arrows, if chosen, point where the wind
+            blows toward. <a href="/docs/wind-models/#wm-direction">Docs</a></p>
+          <p><b>Colors.</b> A fixed scale, 0 to 50 kt, the Sound's wind scale extended to storm force.
+            <a href="/docs/wind-models/#wm-colors">Docs</a></p>
+          <p><b>Time.</b> Hourly, 24 hours back to 72 ahead (HRRR to 48), each hour from the newest cycle that reaches it;
+            past days by UTC day. The address keeps the day and hour. <a href="/docs/wind-models/#wm-time">Docs</a></p>
+          <p><b>Zoom.</b> Below zoom 7, HRRR draws one cell in 25 with arrows. <a href="/docs/wind-models/#wm-zoom">Docs</a></p>
+          <p>Model output, updated every 6 hours; not for navigation.</p>
+        </div>
+      </dialog>
+
+      <footer class="credits">
+        <p>
+          <b>Data:</b> NOAA High-Resolution Rapid Refresh (HRRR) and Global Forecast System (GFS), from the NOAA Open Data
+          Dissemination Program. Citations: <a href="/docs/references/#northeast-shelf">References</a>. Basemap: OpenFreeMap,
+          OpenStreetMap contributors.
+        </p>
+        <p><b>Model output, not for navigation.</b> Use of this site is subject to the <a href="/terms/">Terms</a>.</p>
+        <p>
+          A <a href="/">longhorizon.blue</a> page by <a href="https://longhorizon.eco/observatory">Long Horizon Observatory</a>. Open source under the MIT license:
+          <a href="https://github.com/lhzn-io/lhzn-blue">code</a>.
+        </p>
+      </footer>
+    </main>
+
+    <script type="module" src="../../src/shelf-wind-page.ts"></script>
+  </body>
+</html>

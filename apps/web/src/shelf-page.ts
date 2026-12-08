@@ -46,6 +46,7 @@ import type { Feature, FeatureCollection } from "geojson";
 import { BASEMAP_STYLES } from "./basemap";
 import { Streamlets, type FlowMesh } from "./streamlets";
 import { openSection, type SectionContext } from "./shelf-section";
+import { gunzip, parse, parseValues, tileBounds, type Cells, type Vals } from "./shelf-tiles";
 
 const TILES = import.meta.env.DEV ? "/tiles/shelf/v1/" : "https://tiles.lhzn.blue/shelf/v1/";
 const $ = (id: string) => document.getElementById(id)!;
@@ -141,19 +142,6 @@ interface ObsDay {
   }[];
   scores: Record<string, { moorings: number; necofs?: Score; doppio?: Score }>; // by depth (m)
 }
-/** One blob's cells and forecast. */
-interface Cells {
-  m: number;
-  verts: number;
-  nodes: Float32Array; // lon, lat pairs
-  elems: Uint16Array | Uint32Array;
-  levels: Uint8Array;
-  cx: Float32Array; // element centers
-  cy: Float32Array;
-  steps: number;
-  k: number; // cm/s per unit
-  q: Int8Array; // per step: m east, then m north
-}
 /** The files behind some of the frames: the latest run, or one archived day. */
 interface Source {
   key: string;
@@ -167,75 +155,7 @@ interface Source {
   obs?: ObsDay | null;
   obsLoading?: Promise<void>;
 }
-/** A value blob: scalar fields for the elements of the currents blob with the same key, in its order. */
-interface Vals {
-  m: number;
-  steps: number;
-  f: Record<string, { q: Uint8Array; offset: number; scale: number }>; // q: per step, m values; 255 is none
-  s: Record<string, { q: Uint16Array; offset: number; scale: number }>; // static: one per element (the model's depth); 65535 is none
-}
 type Frame = { t: number; s: number }; // epoch seconds, and the source that holds it
-
-async function gunzip(buf: ArrayBuffer): Promise<Uint8Array> {
-  const stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
-}
-
-function parse(raw: Uint8Array): Cells {
-  if (String.fromCharCode(...raw.subarray(0, 4)) !== "LHZT") throw new Error("not a tile");
-  const n = new DataView(raw.buffer, raw.byteOffset).getUint32(4, true);
-  const h = JSON.parse(new TextDecoder().decode(raw.subarray(8, 8 + n))) as { nodes: number; elements: number; verts: number; steps: number; step_cms: number; index: string };
-  let off = raw.byteOffset + 8 + n;
-  const take = (bytes: number) => {
-    const b = raw.buffer.slice(off, off + bytes); // a copy, aligned for the typed arrays
-    off += bytes;
-    return b;
-  };
-  const nodes = new Float32Array(take(h.nodes * 8));
-  const big = h.index === "u32";
-  const elems = big ? new Uint32Array(take(h.elements * h.verts * 4)) : new Uint16Array(take(h.elements * h.verts * 2));
-  const levels = new Uint8Array(take(h.elements));
-  const q = new Int8Array(take(h.steps * 2 * h.elements));
-  const cx = new Float32Array(h.elements);
-  const cy = new Float32Array(h.elements);
-  for (let i = 0; i < h.elements; i++) {
-    // The mean of its distinct nodes: the wide view stores NECOFS's large triangles as four nodes, the last repeated.
-    let x = 0;
-    let y = 0;
-    let k = 0;
-    for (let j = 0; j < h.verts; j++) {
-      const nd = elems[i * h.verts + j];
-      if (j > 0 && nd === elems[i * h.verts + j - 1]) continue;
-      x += nodes[2 * nd];
-      y += nodes[2 * nd + 1];
-      k++;
-    }
-    cx[i] = x / k;
-    cy[i] = y / k;
-  }
-  return { m: h.elements, verts: h.verts, nodes, elems, levels, cx, cy, steps: h.steps, k: h.step_cms, q };
-}
-
-function parseValues(raw: Uint8Array): Vals {
-  if (String.fromCharCode(...raw.subarray(0, 4)) !== "LHZS") throw new Error("not a value blob");
-  const n = new DataView(raw.buffer, raw.byteOffset).getUint32(4, true);
-  type Meta = { name: string; offset: number; scale: number };
-  const h = JSON.parse(new TextDecoder().decode(raw.subarray(8, 8 + n))) as { elements: number; steps: number; fields: Meta[]; static?: Meta[] };
-  let off = raw.byteOffset + 8 + n;
-  const size = h.elements * h.steps;
-  const f: Vals["f"] = {};
-  for (const x of h.fields) {
-    f[x.name] = { q: new Uint8Array(raw.buffer.slice(off, off + size)), offset: x.offset, scale: x.scale };
-    off += size;
-  }
-  const s: Vals["s"] = {};
-  for (const x of h.static ?? []) {
-    // uint16, little-endian as written; a copy, aligned for the typed array (every browser in use is little-endian)
-    s[x.name] = { q: new Uint16Array(raw.buffer.slice(off, off + 2 * h.elements)), offset: x.offset, scale: x.scale };
-    off += 2 * h.elements;
-  }
-  return { m: h.elements, steps: h.steps, f, s };
-}
 
 async function loadWholeValues(path: string): Promise<Vals> {
   const r = await fetch(TILES + path);
@@ -337,13 +257,6 @@ function ensureObs(src: Source): Promise<void> {
 }
 
 // ---------- Tiles in view ----------
-
-function tileBounds(key: string): [number, number, number, number] {
-  const [z, x, y] = key.split("/").map(Number);
-  const n = 2 ** z;
-  const lat = (t: number) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * t) / n))) * 180) / Math.PI;
-  return [(x / n) * 360 - 180, lat(y + 1), ((x + 1) / n) * 360 - 180, lat(y)];
-}
 
 const tileBox = new Map<string, [number, number, number, number]>();
 /** The tiles touching the view, and about how many of their elements are in it (each tile's count times the share of

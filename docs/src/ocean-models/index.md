@@ -3,7 +3,7 @@
 [Ocean models compared](https://longhorizon.blue/northeast-shelf/ocean-models/) sets two ocean models of the
 Northeast U.S. Shelf side by side, each on its own grid. The other pages in this section cover the
 [3D views](3d.md) and the [model seabeds against the survey](seabed.md); the moorings are under Data, in
-[Measured currents](../processing/measured-currents.md).
+[Measured currents](../processing/measured-currents.md). The shelf's wind models: [Wind models compared](../wind-models/index.md).
 
 Sources: NECOFS/UMASSD (FVCOM GOM7, UMass Dartmouth School for Marine Science and Technology); DOPPIO (ROMS, Rutgers
 University, for MARACOOS); OOI Coastal Pioneer Array (U.S. National Science Foundation); NOAA/NESDIS STAR ACSPO sea

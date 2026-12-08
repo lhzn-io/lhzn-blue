@@ -8,20 +8,42 @@ import sections from "./src/waterway/sections.json";
 const REPO = resolve(import.meta.dirname, "../..");
 
 /** Each waterway page's nav, the same on all of them: <!--wnav:<waterway>:<id>--> in the page's HTML becomes the
- * waterway's pages as links (src/waterway/sections.json), the page's own marked current. Static HTML, so the links are
- * there for readers without JavaScript and for crawlers. */
+ * waterway's pages as links (src/waterway/sections.json), the page's own marked current. A group ([id, label, pages])
+ * is a <details> menu, its label marked when it holds the page. Static HTML, so the links are there for readers
+ * without JavaScript and for crawlers; a small inline script only closes an open menu on a click elsewhere or Escape. */
+type NavPage = [string, string, string, string];
+type NavGroup = [string, string, NavPage[]];
+const NAV_CLOSE =
+  `<script>(function(){function c(e){document.querySelectorAll("details.wnav-group[open]").forEach(function(d){` +
+  `if(e.type==="keydown"?e.key==="Escape":!d.contains(e.target))d.open=false})}` +
+  `document.addEventListener("click",c);document.addEventListener("keydown",c)})()</script>`;
 function waterwayNav(): Plugin {
-  const table = sections as unknown as Record<string, [string, string, string, string][]>;
+  const table = sections as unknown as Record<string, (NavPage | NavGroup)[]>;
+  const isGroup = (e: NavPage | NavGroup): e is NavGroup => Array.isArray(e[2]);
+  const link = ([id, label, path, title]: NavPage, here: string) =>
+    `<a class="wnav-link" href="${path}" title="${title}"${id === here ? ' aria-current="page"' : ""}>${label}</a>`;
   return {
     name: "waterway-nav",
     transformIndexHtml(html) {
-      return html.replace(/<!--wnav:([a-z0-9-]+):([a-z0-9-]+)-->/g, (_, w: string, here: string) => {
+      let grouped = false;
+      const out = html.replace(/<!--wnav:([a-z0-9-]+):([a-z0-9-]+)-->/g, (_, w: string, here: string) => {
         const list = table[w];
-        if (!list?.some(([id]) => id === here)) throw new Error(`waterway nav: no section ${w}:${here}`);
+        const pages = (list ?? []).flatMap((e) => (isGroup(e) ? e[2] : [e]));
+        if (!pages.some(([id]) => id === here)) throw new Error(`waterway nav: no section ${w}:${here}`);
         return list
-          .map(([id, label, path, title]) => `<a class="wnav-link" href="${path}" title="${title}"${id === here ? ' aria-current="page"' : ""}>${label}</a>`)
+          .map((e) => {
+            if (!isGroup(e)) return link(e, here);
+            grouped = true;
+            const [, label, members] = e;
+            const holds = members.some(([id]) => id === here);
+            return (
+              `<details class="wnav-group${holds ? " wnav-here" : ""}"><summary class="wnav-link">${label}</summary>` +
+              `<span class="wnav-menu">${members.map((m) => link(m, here)).join("")}</span></details>`
+            );
+          })
           .join("\n        ");
       });
+      return grouped ? out.replace("</body>", `${NAV_CLOSE}\n  </body>`) : out;
     },
   };
 }
@@ -141,6 +163,7 @@ export default defineConfig(({ mode }) => ({
         about: resolve(import.meta.dirname, "about/index.html"),
         "northeast-shelf": resolve(import.meta.dirname, "northeast-shelf/index.html"),
         "northeast-shelf/ocean-models": resolve(import.meta.dirname, "northeast-shelf/ocean-models/index.html"),
+        "northeast-shelf/wind-models": resolve(import.meta.dirname, "northeast-shelf/wind-models/index.html"),
         "northeast-shelf/ocean-models/3d": resolve(import.meta.dirname, "northeast-shelf/ocean-models/3d/index.html"), // unlisted: noindex, no link yet
         "forecasts/scores": resolve(import.meta.dirname, "long-island-sound/forecasts/scores/index.html"),
         forecasts: resolve(import.meta.dirname, "long-island-sound/forecasts/index.html"),

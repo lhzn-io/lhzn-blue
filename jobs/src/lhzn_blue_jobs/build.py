@@ -103,6 +103,8 @@ WRITABLE = re.compile(
     r"|v1/piscataqua-region/(live|history|hrrr-history|shore-tides|forecast-hrrr)\.json"
     r"|v1/piscataqua-region/fields/(currents-mesh|sst|hrrr-wind|necofs-waves|wind-against-tide)\.json"
     r"|v1/piscataqua-region/fields/(sst-90d|currents)\.bin"
+    # The Northeast Shelf's observations page (region.py --region northeast-shelf, region_fleet.py).
+    r"|v1/northeast-shelf/(live|fleet|forecast-hrrr)\.json"
 )
 MAX_OBJECT_BYTES = 8 * 1024 * 1024
 STATIONS_FILE = Path(

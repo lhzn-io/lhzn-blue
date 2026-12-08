@@ -19,7 +19,7 @@ from . import build, ledger, merlin, outages, rivers, shore, tides, turbidity, u
 
 def _main() -> None:
     parser = argparse.ArgumentParser(prog="lhzn-blue-jobs")
-    parser.add_argument("command", choices=["history", "live", "latest", "fields", "shelf", "shelf-wind", "waves-days", "shelf-days", "shelf-prov", "shelf-sst", "shelf-obs", "shelf-pane", "shelf-week", "snapshot", "forecast", "forecast-backfill", "gfs-backfill", "hrdps-backfill", "hrrr-history-seed", "hrrr-wind-backfill", "panels", "region-live", "region-daily", "region-wind", "import-verification", "import-archive", "import-waves", "import-weather", "hfradar", "reliability"])
+    parser.add_argument("command", choices=["history", "live", "latest", "fields", "shelf", "shelf-wind", "waves-days", "shelf-days", "shelf-prov", "shelf-sst", "shelf-obs", "shelf-pane", "shelf-week", "snapshot", "forecast", "forecast-backfill", "gfs-backfill", "hrdps-backfill", "hrrr-history-seed", "hrrr-wind-backfill", "panels", "region-live", "region-daily", "region-wind", "region-fleet", "import-verification", "import-archive", "import-waves", "import-weather", "hfradar", "reliability"])
     parser.add_argument(
         "--out",
         default=os.environ.get("LHZN_BLUE_OUT", "out"),
@@ -71,6 +71,8 @@ def _main() -> None:
     parser.add_argument("--start", help="forecast-backfill, gfs-backfill, hrdps-backfill: first cycle, UTC (e.g. 2024-01-01T00); hfradar: first day, or 'all'")
     parser.add_argument("--end", help="forecast-backfill, gfs-backfill, hrdps-backfill: last cycle, UTC; hfradar: last day")
     parser.add_argument("--box", help="shelf-week: the 3D box (shelf_pane.BOXES: veatch, pioneer)")
+    parser.add_argument("--region", default="piscataqua-region",
+                        help="region-*: the region's registry, stations/<region>.json (piscataqua-region, northeast-shelf)")
     parser.add_argument("--model", choices=["hrrr", "gfs", "hrdps"], default="hrrr", help="import-verification: the model to score (default hrrr)")
     parser.add_argument("--days", type=int, default=14, help="hrrr-wind-backfill: days back to fill (default 14)")
     parser.add_argument("--since", help="waves-days: fold in the archived runs from this day on (YYYY-MM-DD; default 9 days back)")
@@ -226,12 +228,17 @@ def _main() -> None:
         # Once, after the first deploy: the map's wind history (hrrr-wind-history.json); hours present are skipped.
         hrrr_grid.backfill(store, days=args.days)
     elif args.command.startswith("region-"):
-        # The Piscataqua Region waterway (region.py), run as its own jobs so the Sound's are never held up by it:
-        # region-live hourly; region-daily (the rivers' record, then the currents and SST); region-wind every 3 hours.
+        # The region waterways (region.py), run as their own jobs so the Sound's are never held up by them:
+        # region-live hourly; region-daily (the rivers' record, then the currents and SST); region-wind every 3 hours
+        # (for the Northeast Shelf: the buoys' HRRR forecast and the fleet's bottom temperatures); region-fleet alone.
         from . import region
 
+        if args.region != "piscataqua-region":
+            region.use(args.region)
         if args.command == "region-live":
             _failed.extend(region.live(store))
+        elif args.command == "region-fleet":
+            _failed.extend(region.fleet(store))
         elif args.command == "region-daily":
             _failed.extend(region.daily(store))
             _failed.extend(region.publish_fields(store))

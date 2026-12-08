@@ -97,6 +97,10 @@ const FILES: Record<string, number> = {
       ["fields/sst.json", 3600], ["fields/sst-90d.bin", 3600], ["fields/hrrr-wind.json", 600], ["hrrr-history.json", 3600],
       ["fields/necofs-waves.json", 3600], ["fields/wind-against-tide.json", 3600], ["shore-tides.json", 3600], ["forecast-hrrr.json", 600]] as const).map(([f, s]) => [`v1/piscataqua-region/${f}`, s]),
   ),
+  // The /northeast-shelf/observations/ page (jobs: region.py --region northeast-shelf, region_fleet.py).
+  "v1/northeast-shelf/live.json": 300,
+  "v1/northeast-shelf/fleet.json": 1800,
+  "v1/northeast-shelf/forecast-hrrr.json": 600,
 };
 
 async function data(req: Request, env: Env, path: string): Promise<Response> {
@@ -154,7 +158,7 @@ const POINT_PAGES = new Set(["long-island-sound", "piscataqua-region"]);
 
 /** Waterways kept out of search results: what the Worker serves under them carries the noindex that _headers gives
  * their static files. */
-const UNLISTED = ["/piscataqua-region/"];
+const UNLISTED = ["/piscataqua-region/", "/northeast-shelf/observations/"];
 
 export default {
   async fetch(req: Request, env: Env, ctx?: { waitUntil(p: Promise<unknown>): void }): Promise<Response> {

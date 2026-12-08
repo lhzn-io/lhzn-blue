@@ -79,6 +79,20 @@ for mode in live latest history fields snapshot forecast panels region-live regi
     --cpu 1 --memory "${MEMORY[$mode]}"
 done
 
+# The Northeast Shelf's observations page (region.py on stations/northeast-shelf.json): `nes-live` hourly (the NDBC
+# buoys, one request each), `nes-wind` every 3 hours (HRRR at the buoys, then the fishery-gear bottom temperatures
+# from CFRF's ondeckdata ERDDAP, region_fleet.py).
+for pair in nes-live:region-live nes-wind:region-wind; do
+  name="${pair%%:*}"; mode="${pair#*:}"
+  gcloud run jobs deploy "lhzn-blue-${name}" \
+    --project "$GCP_PROJECT" --region "$GCP_REGION" --image "$IMAGE" \
+    --service-account "$JOB_SA" --args "${mode},--region,northeast-shelf" \
+    --set-env-vars "LHZN_BLUE_OUT=${DATA_STORE},LEDGER_STORE=${LEDGER_STORE}" \
+    --set-secrets "$SECRETS" \
+    --tasks 1 --max-retries 1 --task-timeout 15m \
+    --cpu 1 --memory 1Gi
+done
+
 # The Northeast U.S. Shelf (shelf.py): its own job, with its own memory (3.3 GB at its peak, reading NECOFS's 45 layers
 # for the depths), and the only one given the R2 keys (Object Read and Write on the tile bucket alone).
 if [ -n "${TILES_R2_BUCKET:-}" ] && [ -n "${TILES_R2_ENDPOINT:-}" ]; then

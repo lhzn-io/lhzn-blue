@@ -1,7 +1,10 @@
-"""The Piscataqua Region waterway (/piscataqua-region/): Great Bay to the Isles of Shoals.
+"""The region waterways: the Piscataqua Region (/piscataqua-region/, Great Bay to the Isles of Shoals, the default) and
+the Northeast Shelf's observations page (/northeast-shelf/observations/, ``--region northeast-shelf``).
 
-Its stations live in one registry (stations/piscataqua-region.json) and its output under one prefix
-(v1/piscataqua-region/), so the Sound's files are never touched. To keep Workers KV writes few (the free plan allows
+Each region's stations live in one registry (stations/<id>.json) and its output under one prefix
+(v1/<id>/), so the Sound's files are never touched. A registry holds only the parts it has: the shelf's has NDBC buoys
+(``ndbc_buoys``) and the fishery-gear bottom temperatures (``fleet``, region_fleet.py), no shore stations, rivers or
+map layers. The rest of this note is the Piscataqua Region's. To keep Workers KV writes few (the free plan allows
 1,000 a day), everything observed goes into one file written hourly:
 
 - region-live, hourly: v1/piscataqua-region/live.json. NOAA shore stations (shore.live), the PORTS current meter,
@@ -71,8 +74,24 @@ WATER_QUALITY = ["salinity", "oxygen", "chl", "turb"]  # hourly means, beside sh
 RANGES = {"salinity": (0.0, 40.0), "oxygen": (0.0, 600.0), "chl": (0.0, 200.0), "turb": (0.0, 1000.0)}
 
 
+def use(region_id: str) -> None:
+    """Run the jobs for another region's registry: stations/<region_id>.json beside the default one (so the image's
+    LHZN_BLUE_REGION locates every registry)."""
+    global REGISTRY
+    path = REGISTRY.parent / f"{region_id}.json"
+    if not path.exists():
+        raise ValueError(f"no region registry {path}")
+    REGISTRY = path
+
+
 def load() -> dict:
     return json.loads(REGISTRY.read_text())
+
+
+def has_layers(reg: dict) -> bool:
+    """Whether the region publishes its own map layers (currents, SST, HRRR wind, NECOFS waves): the Piscataqua
+    Region does; the shelf's box is too large for KV files, and its model fields are the ocean-models page's."""
+    return reg["waterway"].get("layers", True) is not False
 
 
 def key(reg: dict, rel: str) -> str:
@@ -201,6 +220,108 @@ def buoys(prev: dict, end: datetime, reg: dict, server: Erddap) -> dict:
 
 
 # ---------------------------------------------------------------------------------------------
+# NDBC buoys (the shelf): water temperature, weather and waves from the 45-day real-time file
+
+NDBC_REALTIME = "https://www.ndbc.noaa.gov/data/realtime2/{sid}.txt"
+NDBC_PACE_S = 1.0  # NDBC asks automated clients for no more than one request a second
+WAVE_COLUMNS = ["wave_m", "period_s", "wave_dir"]
+
+
+def _ndbc_get(url: str) -> str | None:
+    """One NDBC file as text, None when NDBC does not have it (404)."""
+    import time
+
+    import requests
+
+    from .merlin import USER_AGENT
+
+    time.sleep(NDBC_PACE_S)
+    r = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=60)
+    if r.status_code == 404:
+        return None
+    r.raise_for_status()
+    return r.text
+
+
+def _vector_mean_dir(deg: pd.Series) -> pd.Series:
+    """Hourly mean of a direction (degrees), by unit vectors."""
+    r = np.deg2rad(deg)
+    e, n = np.sin(r).resample("h").mean(), np.cos(r).resample("h").mean()
+    out = (np.rad2deg(np.arctan2(e, n)) + 360) % 360
+    return out.where(np.hypot(e, n) > 0.1)  # directions that cancel out have no mean
+
+
+def ndbc_frame(df: pd.DataFrame) -> tuple[pd.DataFrame, dict | None]:
+    """An NDBC standard meteorological file (insitukit.ndbc.parse) as hourly columns in the region's units (shore.hourly:
+    water and air F, wind and gust kt, direction, pressure mbar) plus the waves (height m, dominant period s, mean
+    direction from), and the newest reading."""
+    if df.empty:
+        return pd.DataFrame(), None
+    df = df.sort_values("time").drop_duplicates("time").reset_index(drop=True)  # NDBC writes the newest row first
+    col = lambda name: df[name].astype(float) if name in df else pd.Series(np.nan, index=df.index)  # noqa: E731
+    work = pd.DataFrame({
+        "time": df["time"], "water_c": col("WTMP"), "air_c": col("ATMP"), "wind_kt": col("WSPD") * MS_TO_KT,
+        "gust_kt": col("GST") * MS_TO_KT, "dir_deg": col("WDIR"), "pressure_mb": col("PRES"), "level_ft": np.nan,
+    })
+    work = shore.qc(work)
+    met = shore.hourly(work).drop(columns=["level_ft"], errors="ignore")
+    w = df.set_index("time")
+    height = w["WVHT"].where(w["WVHT"].between(0, 25)) if "WVHT" in w else pd.Series(np.nan, index=w.index)
+    period = w["DPD"].where(w["DPD"].between(1, 30)) if "DPD" in w else pd.Series(np.nan, index=w.index)
+    wdir = w["MWD"].where(w["MWD"].between(0, 360)) if "MWD" in w else pd.Series(np.nan, index=w.index)
+    waves = pd.DataFrame({"wave_m": height.resample("h").mean(), "period_s": period.resample("h").mean(),
+                          "wave_dir": _vector_mean_dir(wdir)})
+    frame = met.join(waves, how="outer").dropna(how="all")
+    obs = shore.last_observation(work)
+    last = None
+    if obs or height.notna().any():
+        last = {k: obs[k] for k in ("time", "water_f", "air_f", "wind_kt", "gust_kt", "dir_deg", "pressure_mb")} if obs else {}
+        good = pd.DataFrame({"h": height, "p": period, "d": wdir}).dropna(subset=["h"])
+        if not good.empty:
+            t = good.index[-1]
+            last["wave"] = {"time": iso(t), "wave_m": round(float(good["h"].iloc[-1]), 1),
+                            "period_s": None if pd.isna(good["p"].iloc[-1]) else round(float(good["p"].iloc[-1]), 1),
+                            "wave_dir": None if pd.isna(good["d"].iloc[-1]) else int(good["d"].iloc[-1])}
+            last.setdefault("time", iso(t))
+    return frame, last
+
+
+def ndbc_buoys(prev: dict, end: datetime, reg: dict, get=None) -> dict:
+    """NDBC buoys: hourly water temperature, weather and waves for the last WINDOW_DAYS, from each buoy's real-time file
+    (one request per buoy; the file holds 45 days, so a missed run loses nothing). ``get(url)`` stands in for the
+    network in tests."""
+    from insitukit import ndbc
+
+    get = get or _ndbc_get
+    out = {}
+    met_cols = [c for c in shore.COLUMNS if c != "level_ft"]
+    for b in reg["ndbc_buoys"]:
+        before = prev.get(b["id"], {})
+        held = _held(before, [*met_cols, *WAVE_COLUMNS])
+        last_obs, error, rows = before.get("last_obs"), None, None
+        try:
+            url = NDBC_REALTIME.format(sid=b["ndbc_id"].upper())
+            a = _fetch_start(held, end)
+            with ledger.poll("ndbc", b["ndbc_id"], a, end) as p:
+                text = get(url)
+                df = ndbc.parse(text) if text else pd.DataFrame({"time": pd.Series(dtype="datetime64[ns, UTC]")})
+                df = df[df["time"] >= pd.Timestamp(end).floor("h") - pd.Timedelta(days=WINDOW_DAYS)]
+                p.received(df, key_col=None)
+            rows = len(df)
+            fresh, newest = ndbc_frame(df)
+            if not fresh.empty:
+                held = _merge(fresh, held, end)
+            last_obs = newest or last_obs
+        except Exception as exc:  # keep the window we hold
+            log.warning("%s NDBC fetch failed: %s", b["id"], exc)
+            error = f"{exc.__class__.__name__}: {exc}"
+        obj = encode_frame(held.reindex(columns=[*met_cols, *WAVE_COLUMNS]), {"wave_m": 1, "period_s": 1, "wave_dir": 0, "dir_deg": 0})
+        obj.update({"last_obs": last_obs, "status": _status(before.get("status"), end, error, rows)})
+        out[b["id"]] = obj
+    return out
+
+
+# ---------------------------------------------------------------------------------------------
 # NOAA currents: the PORTS meter and the predictions
 
 
@@ -270,12 +391,16 @@ def live(store: Store, end: datetime | None = None) -> list[str]:
         "current_predictions": lambda: current_predictions(prev.get("current_predictions") or {}, end, reg),
         "levels": lambda: levels(prev.get("levels") or {}, end, reg, server),
         "buoys": lambda: buoys(prev.get("buoys") or {}, end, reg, server),
+        "ndbc_buoys": lambda: ndbc_buoys(prev.get("ndbc_buoys") or {}, end, reg),
         "rivers": lambda: rivers.live(prev.get("rivers"), end, registry=reg["rivers"]),
         "asos": lambda: asos.live(prev.get("asos"), end, registry=reg["asos"]),
         # NWS's marine warnings and advisories in force for the region's zone, for the page's banner: in live.json, so
         # the banner costs no write of its own.
         "advisories": lambda: advisories.now(reg["advisories"]["zones"], reg["advisories"]["office"]),
     }
+    # The registry's parts only ("currents" holds both the meters and the predictions).
+    needs = {"current_meters": "currents", "current_predictions": "currents"}
+    parts = {name: run for name, run in parts.items() if needs.get(name, name) in reg}
     for name, run in parts.items():
         try:
             doc[name] = run()
@@ -382,6 +507,8 @@ def daily(store: Store, end: datetime | None = None) -> list[str]:
     rel = key(reg, "history.json")
     prev = store.read_json(rel) or {}
     failed = []
+    if not ("rivers" in reg or "buoys" in reg):
+        return failed  # no daily records in this registry (the shelf's buoys keep their 30-day window in live.json)
     doc = {"schema": SCHEMA, "waterway": reg["waterway"]["id"], "generated_at": iso(end)}
     try:
         doc["rivers"] = rivers.history(prev.get("rivers"), end, registry=reg["rivers"])
@@ -418,6 +545,8 @@ def publish_fields(store: Store, end: datetime | None = None) -> list[str]:
     """The NECOFS currents over the box (hourly) and the SST raster and its 90-day history, cut to the model's water."""
     end = end or now_utc()
     reg = load()
+    if not has_layers(reg):
+        return []
     bbox = reg["waterway"]["bbox"]
     failed, water = [], None
     try:
@@ -447,6 +576,17 @@ def publish_fields(store: Store, end: datetime | None = None) -> list[str]:
 def publish_wind(store: Store) -> list[str]:
     """The HRRR 10 m wind over the box (with a margin for the map's wider views), then the buoys' HRRR stand-in."""
     reg = load()
+    if not has_layers(reg):  # the stations' HRRR forecast, then the fishery-gear bottom temperatures where listed
+        failed: list[str] = []
+        try:
+            hrrr_forecast(store)
+        except Exception as exc:
+            outages.record(failed, "region forecast-hrrr", exc, log)
+        try:
+            failed.extend(fleet(store))
+        except Exception as exc:  # the held file stays
+            outages.record(failed, "region fleet", exc, log)
+        return failed
     x0, y0, x1, y1 = reg["waterway"]["bbox"]
     # Wider to the east (to 70.25 W): a wide window's home view reaches past 70.4 W, and the open Gulf adds few cells
     # (NECOFS waves 3,692 to 3,751 nodes, 522 to 531 KB, 2026-12-03).
@@ -481,6 +621,17 @@ def publish_wind(store: Store) -> list[str]:
     return failed
 
 
+def fleet(store: Store, end: datetime | None = None) -> list[str]:
+    """fleet.json: the registry's fishery-gear and glider bottom temperatures (region_fleet.py); none without a
+    ``fleet`` part."""
+    from . import region_fleet
+
+    reg = load()
+    if "fleet" not in reg:
+        return []
+    return region_fleet.publish(store, reg, key(reg, "fleet.json"), end)
+
+
 def wind_against_tide(store: Store, reg: dict, end: datetime | None = None, waves: dict | None = None) -> None:
     """Wind against tide on NECOFS's wave nodes (wat.build_nodes), from the waves doc given (the one publish_wind just
     wrote) or else the held waves file, and the held currents; written only when either is newer than the ones the
@@ -510,7 +661,7 @@ def forecast_points(reg: dict) -> dict[str, tuple[float, float]]:
         v = reg.get(part) or []
         return v.get("stations", []) if isinstance(v, dict) else v
 
-    return {s["id"]: (s["lon"], s["lat"]) for part in ("buoys", "shore", "levels", "asos") for s in stations(part)}
+    return {s["id"]: (s["lon"], s["lat"]) for part in ("buoys", "ndbc_buoys", "shore", "levels", "asos") for s in stations(part)}
 
 
 def hrrr_forecast(store: Store, end: datetime | None = None, lookback_hours: int = FORECAST_LOOKBACK_H, fetch=None, complete=None) -> list[str]:

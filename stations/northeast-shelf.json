@@ -1,0 +1,67 @@
+{
+  "waterway": {
+    "id": "northeast-shelf",
+    "name": "Northeast Shelf",
+    "bbox": [-76.0, 35.0, -65.0, 45.5],
+    "prefix": "v1/northeast-shelf/",
+    "layers": false,
+    "note": "The Northeast U.S. Shelf from Cape Hatteras to the eastern Gulf of Maine. Buoy positions from NDBC's station list (activestations.xml, 2026-12-07); the buoys listed reported on 2026-12-07. Not listed while their real-time files return 404 (2026-12-07): 44005, 44017, 44018, 44024, 44066, 44070."
+  },
+  "ndbc_buoys": [
+    {"id": "NDBC-44027", "ndbc_id": "44027", "name": "Jonesport", "place": "20 nm SE of Jonesport, ME", "operator": "NOAA NDBC", "lat": 44.284, "lon": -67.301},
+    {"id": "NDBC-44037", "ndbc_id": "44037", "name": "Jordan Basin (M01)", "place": "Gulf of Maine", "operator": "NERACOOS", "lat": 43.497, "lon": -67.876},
+    {"id": "NDBC-44034", "ndbc_id": "44034", "name": "Eastern Maine Shelf (I01)", "place": "Gulf of Maine", "operator": "NERACOOS", "lat": 44.103, "lon": -68.112},
+    {"id": "NDBC-44032", "ndbc_id": "44032", "name": "Central Maine Shelf (E01)", "place": "Gulf of Maine", "operator": "NERACOOS", "lat": 43.715, "lon": -69.355},
+    {"id": "NDBC-44007", "ndbc_id": "44007", "name": "Portland", "place": "12 nm SE of Portland, ME", "operator": "NOAA NDBC", "lat": 43.525, "lon": -70.14},
+    {"id": "NDBC-44030", "ndbc_id": "44030", "name": "Western Maine Shelf (B01)", "place": "Gulf of Maine", "operator": "NERACOOS", "lat": 43.179, "lon": -70.426},
+    {"id": "NDBC-44098", "ndbc_id": "44098", "name": "Jeffreys Ledge", "place": "off New Hampshire", "operator": "CDIP", "lat": 42.8, "lon": -70.169},
+    {"id": "NDBC-44029", "ndbc_id": "44029", "name": "Massachusetts Bay (A01)", "place": "Massachusetts Bay", "operator": "NERACOOS", "lat": 42.523, "lon": -70.566},
+    {"id": "NDBC-44013", "ndbc_id": "44013", "name": "Boston", "place": "16 nm E of Boston, MA", "operator": "NOAA NDBC", "lat": 42.346, "lon": -70.651},
+    {"id": "NDBC-44011", "ndbc_id": "44011", "name": "Georges Bank", "place": "170 nm E of Hyannis, MA", "operator": "NOAA NDBC", "lat": 41.088, "lon": -66.546},
+    {"id": "NDBC-44008", "ndbc_id": "44008", "name": "Nantucket", "place": "54 nm SE of Nantucket, MA", "operator": "NOAA NDBC", "lat": 40.5, "lon": -69.254},
+    {"id": "NDBC-44097", "ndbc_id": "44097", "name": "Block Island", "place": "south of Block Island, RI", "operator": "CDIP", "lat": 40.966, "lon": -71.123},
+    {"id": "NDBC-44025", "ndbc_id": "44025", "name": "Long Island", "place": "30 nm S of Islip, NY", "operator": "NOAA NDBC", "lat": 40.258, "lon": -73.175},
+    {"id": "NDBC-44065", "ndbc_id": "44065", "name": "New York Harbor Entrance", "place": "15 nm SE of Breezy Point, NY", "operator": "NOAA NDBC", "lat": 40.368, "lon": -73.701},
+    {"id": "NDBC-44091", "ndbc_id": "44091", "name": "Barnegat", "place": "off Barnegat, NJ", "operator": "CDIP", "lat": 39.772, "lon": -73.769},
+    {"id": "NDBC-44009", "ndbc_id": "44009", "name": "Delaware Bay", "place": "26 nm SE of Cape May, NJ", "operator": "NOAA NDBC", "lat": 38.46, "lon": -74.692},
+    {"id": "NDBC-44099", "ndbc_id": "44099", "name": "Cape Henry", "place": "off Cape Henry, VA", "operator": "CDIP", "lat": 36.915, "lon": -75.722},
+    {"id": "NDBC-44014", "ndbc_id": "44014", "name": "Virginia Beach", "place": "64 nm E of Virginia Beach, VA", "operator": "NOAA NDBC", "lat": 36.603, "lon": -74.837},
+    {"id": "NDBC-44100", "ndbc_id": "44100", "name": "Duck, 26 m", "place": "off Duck, NC", "operator": "CDIP", "lat": 36.257, "lon": -75.593},
+    {"id": "NDBC-44095", "ndbc_id": "44095", "name": "Oregon Inlet", "place": "off Oregon Inlet, NC", "operator": "CDIP", "lat": 35.75, "lon": -75.33},
+    {"id": "NDBC-41025", "ndbc_id": "41025", "name": "Diamond Shoals", "place": "off Cape Hatteras, NC", "operator": "NOAA NDBC", "lat": 35.026, "lon": -75.38}
+  ],
+  "fleet": {
+    "server": "https://erddap.ondeckdata.com/erddap",
+    "fetch_days": 14,
+    "window_days": 30,
+    "exact_zoom": 7,
+    "grid_deg": 0.1,
+    "sources": [
+      {"id": "fishbot", "dataset": "fishbot_realtime", "name": "FIShBOT daily grid", "kind": "grid", "operator": "CFRF and NOAA", "provider_column": "data_provider", "depth_column": "depth", "count_column": "temperature_count", "depth_meaning": "grid", "cadence": "daily", "overlaps": ["fixed_gear", "gliders"], "note": "Bottom temperature from fishing gear and gliders, averaged per day on a fixed grid; each cell's depth is the grid's. It already includes the CFRF fixed gear and the Rutgers gliders, so its counts are never added to theirs."},
+      {"id": "fixed_gear", "dataset": "fixed_gear_oceanography", "name": "Fixed gear", "kind": "fixed gear", "operator": "CFRF", "provider_column": "project_id", "depth_column": "sea_pressure", "depth_meaning": "seabed", "cadence": "hourly while the gear is set", "note": "Temperature-depth sensors on lobster and crab traps, on the seabed, reported when the gear is hauled or by telemetry."},
+      {"id": "gliders", "dataset": "demersal_gliders_aggregated", "name": "Demersal gliders", "kind": "glider", "operator": "IOOS Glider DAC", "provider_column": "institution", "depth_column": "depth", "water_depth_column": "bottom_depth", "depth_meaning": "deepest point", "cadence": "each dive", "note": "Each glider dive's deepest readings, as aggregated by CFRF from the IOOS Glider DAC; the deepest point may sit above the seabed on a slope."},
+      {"id": "mobile_gear", "dataset": "mobile_gear_oceanography", "name": "Mobile gear casts", "kind": "cast", "operator": "CFRF", "provider_column": "project_id", "cast_column": "tow_id", "pressure_column": "pressure", "depth_meaning": "deepest point", "cadence": "per haul", "note": "Sensors on gear lowered and hauled through the water: the deepest 2 dbar of each cast, averaged."},
+      {"id": "shelf_fleet", "dataset": "shelf_fleet_profiles_1m_binned", "name": "Shelf Research Fleet CTD", "kind": "cast", "operator": "CFRF and WHOI", "provider_column": "project_id", "cast_column": "profile_id", "pressure_column": "sea_pressure", "depth_meaning": "deepest point", "cadence": "per cast", "note": "CTD casts from fishing vessels of the Shelf Research Fleet: the deepest 2 dbar of each cast, averaged."}
+    ],
+    "providers": {
+      "lobcrab_research_fleet": "CFRF lobster and crab fleet",
+      "ME DMR": "Maine DMR",
+      "cccfa_outer_cape": "CCCFA Outer Cape fleet",
+      "eMOLT": "eMOLT",
+      "MCFAS": "MCFAS",
+      "CFRF": "CFRF",
+      "glider_OOI": "OOI glider",
+      "glider_RU": "Rutgers glider",
+      "glider_SBU": "Stony Brook glider",
+      "OOI Coastal & Global Scale Nodes (CGSN)": "OOI",
+      "Rutgers University": "Rutgers",
+      "Stony Brook University": "Stony Brook",
+      "Woods Hole Oceanographic Institution": "WHOI"
+    }
+  },
+  "credits": [
+    "NOAA National Data Buoy Center, with buoys of NERACOOS, CDIP (Scripps Institution of Oceanography), the University of New Hampshire, the U.S. Army Corps of Engineers and the UNC Coastal Studies Institute",
+    "Bottom observations: FIShBOT (CFRF, NOAA), with eMOLT (NOAA NEFSC and the Gulf of Maine Lobster Foundation), MCFAS, the CFRF fleets, Maine DMR and IOOS Glider DAC gliders (Rutgers, Stony Brook, OOI), served by the CFRF ondeckdata ERDDAP; thanks to the captains and crews of the participating vessels",
+    "NOAA HRRR forecast at the buoys"
+  ]
+}

@@ -81,7 +81,9 @@ done
 
 # The Northeast Shelf's observations page (region.py on stations/northeast-shelf.json): `nes-live` hourly (the NDBC
 # buoys, one request each), `nes-wind` every 3 hours (HRRR at the buoys, then the fishery-gear bottom temperatures
-# from CFRF's ondeckdata ERDDAP, region_fleet.py).
+# from CFRF's ondeckdata ERDDAP, region_fleet.py). `nes-wind` gets 2 GiB as `region-wind` does: at 1 GiB its first
+# run was stopped out of memory (2026-12-08).
+declare -A NES_MEMORY=([nes-live]=1Gi [nes-wind]=2Gi)
 for pair in nes-live:region-live nes-wind:region-wind; do
   name="${pair%%:*}"; mode="${pair#*:}"
   gcloud run jobs deploy "lhzn-blue-${name}" \
@@ -90,7 +92,7 @@ for pair in nes-live:region-live nes-wind:region-wind; do
     --set-env-vars "LHZN_BLUE_OUT=${DATA_STORE},LEDGER_STORE=${LEDGER_STORE}" \
     --set-secrets "$SECRETS" \
     --tasks 1 --max-retries 1 --task-timeout 15m \
-    --cpu 1 --memory 1Gi
+    --cpu 1 --memory "${NES_MEMORY[$name]}"
 done
 
 # The Northeast U.S. Shelf (shelf.py): its own job, with its own memory (3.3 GB at its peak, reading NECOFS's 45 layers

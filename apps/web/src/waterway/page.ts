@@ -2083,7 +2083,7 @@ function fieldData(kind: FieldKind): Promise<FieldData> {
   if (!CFG.fields.layers.includes(kind)) return Promise.reject(new Error(`no ${kind} layer`));
   if (!fieldCache.has(kind)) {
     const load: Promise<FieldData> =
-      CFG.fields.source === "shelf" && (kind === "currents" || kind === "wind" || kind === "waves")
+      CFG.fields.source === "shelf" && (kind === "currents" || kind === "wind" || kind === "waves" || kind === "sst")
         ? shelfFieldData(kind)
         : kind === "wat"
         ? getJson<FieldData["wat"]>(`${DATA}/fields/wind-against-tide.json`).then((wat) => ({ wat }))
@@ -2106,9 +2106,10 @@ function fieldData(kind: FieldKind): Promise<FieldData> {
 
 /** The Northeast Shelf's currents, wind and waves, from the shelf tile store on each model's own cells
  * (waterway/shelf-fields.ts). */
-async function shelfFieldData(kind: "currents" | "wind" | "waves"): Promise<FieldData> {
+async function shelfFieldData(kind: "currents" | "wind" | "waves" | "sst"): Promise<FieldData> {
   const [s, f] = await Promise.all([import("./shelf-fields"), import("../fields")]);
   if (kind === "currents") return s.shelfCurrents();
+  if (kind === "sst") return { raster: await s.shelfSst() };
   const w = await (kind === "waves" ? s.shelfWaves() : s.shelfWind());
   return { wind: f.decodedWindField(w.mesh, w.frames, w.meta, kind === "waves" ? "gfswave" : "gfs") };
 }
@@ -2186,6 +2187,7 @@ function windHistoryData(): Promise<import("../fields").WindHistory> {
 /** The 90-day history behind a satellite layer, loaded after the layer shows (null when it is not published). */
 const historyCache = new Map<FieldKind, Promise<RasterHistory | null>>();
 function historyData(kind: FieldKind): Promise<RasterHistory | null> {
+  if (CFG.fields.source === "shelf") return Promise.resolve(null); // the shelf's SST has its newest day only, so far
   if (!historyCache.has(kind)) {
     historyCache.set(
       kind,

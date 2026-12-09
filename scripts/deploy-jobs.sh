@@ -22,8 +22,8 @@
 #   TILES_R2_BUCKET, TILES_R2_ENDPOINT  optional: the R2 bucket and S3 endpoint for the `shelf` job's tiles (shelf.py, tiles.py);
 #                    without them the `shelf` job is not deployed. Its keys are in Secret Manager (setup-gcp.sh).
 # `shelf` (daily): the Northeast U.S. Shelf's currents to the R2 tile store, only when R2 is configured;
-# `shelf-wind` (every 6 hours): HRRR and GFS wind over the same domain, then GFS-Wave's waves (shelf_waves.py), to the
-# same store.
+# `shelf-wind` (every 6 hours): HRRR and GFS wind over the same domain, then GFS-Wave's waves (shelf_waves.py) and
+# MUR's SST for the map (shelf_mur.py, once a day when MUR posts), to the same store.
 # Scheduling is separate (scripts/schedule-jobs.sh), so redeploying code does not touch triggers.
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -109,7 +109,8 @@ if [ -n "${TILES_R2_BUCKET:-}" ] && [ -n "${TILES_R2_ENDPOINT:-}" ]; then
   # Wind over the shelf (shelf_wind.py): HRRR and GFS every 6 hours, to the same tile store. About 300 MB of byte-range
   # reads and under a minute of decoding a run; 2 GiB holds one lead at a time. The same job then folds the new NWPS
   # and NECOFS runs from our archives into the waves' day files (waves_days.py): about 2 minutes per NWPS run. GFS-Wave
-  # over the shelf (shelf_waves.py) runs between the two: three messages an hour, under 2 minutes.
+  # over the shelf (shelf_waves.py) runs between the two: three messages an hour, under 2 minutes; then MUR's SST for
+  # the map (shelf_mur.py): one 2-day composite read, seconds, written once a day.
   gcloud run jobs deploy "lhzn-blue-shelf-wind" \
     --project "$GCP_PROJECT" --region "$GCP_REGION" --image "$IMAGE" \
     --service-account "$JOB_SA" --args "shelf-wind" \

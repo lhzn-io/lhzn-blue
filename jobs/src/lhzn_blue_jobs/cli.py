@@ -1,4 +1,4 @@
-"""Command line: ``lhzn-blue-jobs {history,live,latest,fields,shelf,shelf-wind,shelf-waves,snapshot,hfradar,forecast,forecast-backfill,gfs-backfill,hrdps-backfill,hrrr-wind-backfill,import-verification,import-archive,import-waves,import-weather} --out <store>``.
+"""Command line: ``lhzn-blue-jobs {history,live,latest,fields,shelf,shelf-wind,shelf-waves,shelf-mur,snapshot,hfradar,forecast,forecast-backfill,gfs-backfill,hrdps-backfill,hrrr-wind-backfill,import-verification,import-archive,import-waves,import-weather} --out <store>``.
 
 ``live`` and ``history`` also refresh the shore stations (``shore.json``, ``shore-history.json``) and the
 rivers (``rivers.json``, ``rivers-history.json``) after the buoys; a failure there is logged and never stops
@@ -19,7 +19,7 @@ from . import build, ledger, merlin, outages, rivers, shore, tides, turbidity, u
 
 def _main() -> None:
     parser = argparse.ArgumentParser(prog="lhzn-blue-jobs")
-    parser.add_argument("command", choices=["history", "live", "latest", "fields", "shelf", "shelf-wind", "shelf-waves", "waves-days", "shelf-days", "shelf-prov", "shelf-sst", "shelf-obs", "shelf-pane", "shelf-week", "snapshot", "forecast", "forecast-backfill", "gfs-backfill", "hrdps-backfill", "hrrr-history-seed", "hrrr-wind-backfill", "panels", "region-live", "region-daily", "region-wind", "region-fleet", "import-verification", "import-archive", "import-waves", "import-weather", "hfradar", "reliability"])
+    parser.add_argument("command", choices=["history", "live", "latest", "fields", "shelf", "shelf-wind", "shelf-waves", "shelf-mur", "waves-days", "shelf-days", "shelf-prov", "shelf-sst", "shelf-obs", "shelf-pane", "shelf-week", "snapshot", "forecast", "forecast-backfill", "gfs-backfill", "hrdps-backfill", "hrrr-history-seed", "hrrr-wind-backfill", "panels", "region-live", "region-daily", "region-wind", "region-fleet", "import-verification", "import-archive", "import-waves", "import-weather", "hfradar", "reliability"])
     parser.add_argument(
         "--out",
         default=os.environ.get("LHZN_BLUE_OUT", "out"),
@@ -137,6 +137,10 @@ def _main() -> None:
         from . import shelf_waves  # GFS-Wave over the shelf alone, by hand (the shelf-wind job runs it after the wind)
 
         _failed.extend(shelf_waves.publish(store))
+    elif args.command == "shelf-mur":
+        from . import shelf_mur  # MUR SST over the shelf alone, by hand (the shelf-wind job runs it after the waves)
+
+        _failed.extend(shelf_mur.publish(store))
     elif args.command == "shelf-wind":
         from . import shelf_wind  # HRRR and GFS 10 m wind over the shelf, to the tile store
 
@@ -144,6 +148,9 @@ def _main() -> None:
         from . import shelf_waves  # GFS-Wave over the shelf, to the same tile store, from the same cycles
 
         _shore(lambda: _failed.extend(shelf_waves.publish(store)), "shelf waves")
+        from . import shelf_mur  # MUR SST over the shelf for the map, written only when MUR posts a new day
+
+        _shore(lambda: _failed.extend(shelf_mur.publish(store)), "shelf sst")
         # The waves' past and future by day, for the Waves maps (waves_days.py), to the same tile store.
         from . import tiles, waves_days
 

@@ -671,6 +671,11 @@ function clear(map: maplibregl.Map): void {
   windFlow = null;
   for (const id of LAYER_IDS) if (map.getLayer(id)) map.removeLayer(id);
   for (const id of SOURCE_IDS) if (map.getSource(id)) map.removeSource(id);
+  for (const id of rasterStrips) {
+    if (map.getLayer(id)) map.removeLayer(id);
+    if (map.getSource(id)) map.removeSource(id);
+  }
+  rasterStrips = [];
 }
 
 /** The first symbol layer of the basemap: fields draw beneath place names. */
@@ -678,7 +683,7 @@ const beneathLabels = (map: maplibregl.Map) => map.getStyle().layers?.find((l) =
 
 /* ---------- Rasters ---------- */
 
-function rasterImage(f: RasterField, meta: Meta): string {
+function rasterCanvas(f: RasterField, meta: Meta): HTMLCanvasElement {
   const { nx, ny } = f.grid;
   const values = f.values.map((v) => (v == null ? NaN : v * f.scale));
   range = data.history ? historyRange(data.history) : rangeOf(meta, values);
@@ -703,21 +708,54 @@ function rasterImage(f: RasterField, meta: Meta): string {
     }
   }
   ctx.putImageData(img, 0, 0);
-  return canvas.toDataURL("image/png");
+  return canvas;
+}
+
+type Corners = [[number, number], [number, number], [number, number], [number, number]];
+/** The image strips beyond the first ("field-raster"), removed with the field. */
+let rasterStrips: string[] = [];
+const stripId = (k: number) => (k ? `field-raster-${k}` : "field-raster");
+/** A raster's image in strips of rows, each between its own corners. The map places an image linearly in Web Mercator,
+ * so rows evenly spaced in latitude drift from their places across a tall raster (about 24 km in the middle of the
+ * Northeast Shelf's 10.5 degrees): a raster taller than 2 degrees is cut into strips of 0.5 degree (each within a few
+ * meters); a shorter one (the Sound's, the Piscataqua Region's) stays one image. */
+function rasterParts(f: RasterField, meta: Meta): { url: string; coordinates: Corners }[] {
+  const { lon0, lat0, dlon, dlat, nx, ny } = f.grid;
+  const w = lon0 - dlon / 2;
+  const e = lon0 + (nx - 0.5) * dlon;
+  const full = rasterCanvas(f, meta);
+  const rows = ny * dlat > 2 ? Math.max(1, Math.round(0.5 / dlat)) : ny;
+  const parts: { url: string; coordinates: Corners }[] = [];
+  for (let j0 = 0; j0 < ny; j0 += rows) {
+    const j1 = Math.min(ny, j0 + rows);
+    const s = lat0 + (j0 - 0.5) * dlat;
+    const n = lat0 + (j1 - 0.5) * dlat;
+    let url: string;
+    if (rows === ny) url = full.toDataURL("image/png");
+    else {
+      // Canvas rows run from the north: the strip's rows j0 to j1 (from the south) sit at ny - j1 to ny - j0.
+      const c = document.createElement("canvas");
+      c.width = nx;
+      c.height = j1 - j0;
+      c.getContext("2d")!.drawImage(full, 0, ny - j1, nx, j1 - j0, 0, 0, nx, j1 - j0);
+      url = c.toDataURL("image/png");
+    }
+    parts.push({ url, coordinates: [[w, n], [e, n], [e, s], [w, s]] });
+  }
+  return parts;
 }
 
 function addRaster(map: maplibregl.Map, f: RasterField): void {
   const meta = META[f.kind];
-  const { lon0, lat0, dlon, dlat, nx, ny } = f.grid;
-  const w = lon0 - dlon / 2;
-  const e = lon0 + (nx - 0.5) * dlon;
-  const s = lat0 - dlat / 2;
-  const n = lat0 + (ny - 0.5) * dlat;
-  map.addSource("field-raster", { type: "image", url: rasterImage(f, meta), coordinates: [[w, n], [e, n], [e, s], [w, s]] });
-  map.addLayer(
-    { id: "field-raster", type: "raster", source: "field-raster", paint: { "raster-opacity": 0.85, "raster-resampling": "nearest", "raster-fade-duration": 0 } },
-    beneathLabels(map),
-  );
+  const parts = rasterParts(f, meta);
+  parts.forEach((p, k) => {
+    map.addSource(stripId(k), { type: "image", url: p.url, coordinates: p.coordinates });
+    map.addLayer(
+      { id: stripId(k), type: "raster", source: stripId(k), paint: { "raster-opacity": 0.85, "raster-resampling": "nearest", "raster-fade-duration": 0 } },
+      beneathLabels(map),
+    );
+  });
+  rasterStrips = parts.slice(1).map((_, k) => stripId(k + 1));
   if (f.kind !== "sst") return;
   map.addSource("sst-iso", { type: "geojson", data: isothermGeoJSON(f) });
   map.addLayer(
@@ -762,12 +800,7 @@ async function repaintRaster(): Promise<void> {
   const map = await mapReady();
   const src = map.getSource("field-raster") as maplibregl.ImageSource | undefined;
   if (src) {
-    const { lon0, lat0, dlon, dlat, nx, ny } = data.raster.grid;
-    const w = lon0 - dlon / 2;
-    const e = lon0 + (nx - 0.5) * dlon;
-    const s = lat0 - dlat / 2;
-    const n = lat0 + (ny - 0.5) * dlat;
-    src.updateImage({ url: rasterImage(data.raster, META[data.raster.kind]), coordinates: [[w, n], [e, n], [e, s], [w, s]] });
+    rasterParts(data.raster, META[data.raster.kind]).forEach((p, k) => (map.getSource(stripId(k)) as maplibregl.ImageSource | undefined)?.updateImage(p));
     if (data.raster.kind === "sst") (map.getSource("sst-iso") as maplibregl.GeoJSONSource | undefined)?.setData(isothermGeoJSON(data.raster));
   }
   if (popup && probeAt) popup.setHTML(rasterText(data.raster, probeAt.lng, probeAt.lat) ?? "no value on this day");
@@ -3274,8 +3307,9 @@ function renderPanel(fallback: HTMLElement): void {
     const tf = wt && watFrame >= 0 ? wt.frames[watFrame] : null;
     // The dates of the data, not of the job: from the oldest pixel in a composite to the newest.
     const ages = r ? r.age_days.filter((a): a is number => a != null) : [];
-    const newest = ages.length ? Math.min(...ages) : 0;
-    const oldest = ages.length ? Math.max(...ages) : 0;
+    // A loop, not Math.min(...ages): the shelf's raster holds about 800,000 ages, past the engine's argument limit.
+    const newest = ages.length ? ages.reduce((m, x) => (x < m ? x : m), Infinity) : 0;
+    const oldest = ages.length ? ages.reduce((m, x) => (x > m ? x : m), -Infinity) : 0;
     const day = (age: number) => new Date(Date.parse(r!.time) - age * 86400e3);
     const wf = w && windFrame >= 0 ? w.frames[windFrame] : null;
     const cm = data.comfort;

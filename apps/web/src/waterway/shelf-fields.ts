@@ -5,12 +5,14 @@
  *   two triangles carrying the cell's one value (the engine fills and traces triangles), with one arrow per cell.
  * - Wind: GFS's 10 m wind on its 0.25 degree cells near DOPPIO's water, the whole shelf in one blob. Each cell is drawn
  *   as its own quadrilateral; the streamlines run through triangles between the cell centers.
+ * - SST: NASA JPL's MUR analysis on its 0.01 degree pixels over the shelf's box, the newest day, water only (the jobs'
+ *   shelf_mur.py), as the engine's SST raster.
  * - Waves: GFS-Wave's significant height on its 0.16 degree cells near DOPPIO's water, drawn as the wind's cells, with
  *   the primary waves' direction of travel and mean period.
  *
  * Nothing is regridded: a value belongs to the model cell that holds it. NECOFS's currents (265,000 elements) and HRRR's
  * wind (92,000 cells) stay on the ocean-models and wind-models pages, which load them by tile. */
-import type { CurrentsField, CurrentsMesh, WindField } from "../fields";
+import type { CurrentsField, CurrentsMesh, RasterField, WindField } from "../fields";
 import { pointLevels } from "../dual-cells";
 import { loadCells, loadShelfJson, loadValues, type ShelfCells } from "../shelf-blobs";
 
@@ -195,4 +197,35 @@ export async function shelfWaves(): Promise<GridField> {
   const g = wl.models.gfswave;
   if (!g) throw new Error("shelf waves-latest.json: no GFS-Wave entry");
   return gridField(g, wl.generated_at, "NOAA GFS-Wave", 12);
+}
+
+interface SstLatest {
+  generated_at: string;
+  day: string;
+  file: string;
+  grid: RasterField["grid"];
+  window_days: number;
+  units: string;
+  products: string[];
+  attribution: string;
+}
+
+/** MUR's sea surface temperature from sst-latest.json: the newest day on MUR's own pixels, in the Sound's raster form
+ * (values in steps of 0.01 deg C, each pixel's age in days at the run that wrote the day, as fields.raster gives it). */
+export async function shelfSst(): Promise<RasterField> {
+  const l = await loadShelfJson<SstLatest>("sst-latest.json");
+  const v = await loadValues(l.file);
+  const n = l.grid.nx * l.grid.ny;
+  const sst = v.s.sst;
+  const age = v.f.age;
+  if (!sst || v.m !== n) throw new Error("shelf sst: the day's file does not match its grid");
+  const values = new Array<number | null>(n);
+  const ages = new Array<number | null>(n);
+  for (let i = 0; i < n; i++) {
+    const q = sst.q[i];
+    values[i] = q === 65535 ? null : Math.round((sst.offset + q * sst.scale) / 0.01);
+    const a = age ? age.q[i] : 255;
+    ages[i] = a === 255 || !age ? null : Math.round((age.offset + a * age.scale) * 10) / 10;
+  }
+  return { kind: "sst", units: l.units, scale: 0.01, time: l.generated_at, window_days: l.window_days, grid: l.grid, values, age_days: ages, attribution: l.attribution, products: l.products };
 }

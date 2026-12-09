@@ -49,6 +49,7 @@ import json
 import logging
 import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, time, timedelta, timezone
 
 import numpy as np
@@ -63,6 +64,7 @@ WRITABLE = re.compile(r"state/[a-z0-9-]+/[A-Za-z0-9_.,/-]+\.json|reliability\.js
                       r"|upstream/[a-z0-9-]+/[A-Za-z0-9_.,-]+/(\d{4}-\d{2}|index)\.json")
 MAX_OBJECT_BYTES = 8 * 1024 * 1024
 MAX_RELIABILITY_BYTES = 48 * 1024 * 1024  # whole records back to 1975 (the shelf buoys); read only by the page build
+MONTH_READERS = 10  # month files read at once (the storage client's connection pool holds 10)
 ARCHIVE_JOBS = {"snapshot": "s", "upstream": "u"}  # archive counts that are not polls, and their hash kind
 ARCHIVE_FIELDS = ("up0", "h0", "up", "h", "hk", "n", "filled", "lost", "restated", "t_fill", "t_rest")
 RECORD_DAYS = 14  # real-time records kept per series for latency, late and restated records
@@ -107,8 +109,12 @@ class Files:
 
     def read(self, rel: str) -> bytes | None:
         if self.bucket is not None:
-            blob = self.bucket.blob(self._name(rel))
-            return blob.download_as_bytes() if blob.exists() else None
+            from google.api_core.exceptions import NotFound
+
+            try:  # one request; a missing object is None
+                return self.bucket.blob(self._name(rel)).download_as_bytes()
+            except NotFound:
+                return None
         path = os.path.join(self.root, rel)
         return open(path, "rb").read() if os.path.exists(path) else None
 
@@ -387,19 +393,21 @@ def snapshot_entries(snap: Files, folder: str, by_ds: dict[str, Source], before_
     return out
 
 
-def upstream_entries(files: Files, s: Source, state: dict) -> list[dict]:
+def upstream_entries(files: Files, s: Source, state: dict, pool: ThreadPoolExecutor | None = None) -> list[dict]:
     """The series' upstream months (upstream.py) fetched since the last fold, as archive counts of job ``upstream``;
     ``state["upf"]`` keeps each month's ``fetched`` as folded. When a series' first months arrive, a day the earlier
     method (the nightly 75-day audit) counted differently restarts from the month count, so a change of what is counted
     (IEM: every report, then hours with a routine report) never reads as records withdrawn; a day counted the same
-    keeps its record, fills and restatements included."""
+    keeps its record, fills and restatements included. With ``pool`` the month files are read concurrently (a first
+    fold reads every month of every series: 21,450 files on 2026-12-09, 46 minutes one at a time)."""
     fresh = not state.get("upf")
     seen = state.setdefault("upf", {})
     out = []
-    for ym, fetched in sorted(((files.read_json(upstream.index_name(s)) or {}).get("months") or {}).items()):
-        if seen.get(ym, "") >= fetched:
-            continue
-        doc = files.read_json(upstream.month_name(s, ym))
+    todo = [(ym, fetched) for ym, fetched in sorted(((files.read_json(upstream.index_name(s)) or {}).get("months")
+                                                        or {}).items()) if seen.get(ym, "") < fetched]
+    names = [upstream.month_name(s, ym) for ym, _ in todo]
+    docs = list(pool.map(files.read_json, names) if pool is not None else map(files.read_json, names))
+    for (ym, fetched), doc in zip(todo, docs):
         seen[ym] = fetched
         if not doc or not doc.get("days"):
             continue
@@ -481,11 +489,12 @@ def fold(files: Files, sources: list[Source], now: datetime, snapshots: Files | 
                 continue
             new_snaps.append(folder)
     months = 0
-    for s in sources:  # the operator's archive by month (upstream.py): the months fetched since the last fold
-        if s.audit in upstream.METHODS:
-            got = upstream_entries(files, s, state_for((s.src, s.ds)))
-            months += len(got)
-            entries += got
+    with ThreadPoolExecutor(MONTH_READERS) as pool:
+        for s in sources:  # the operator's archive by month (upstream.py): the months fetched since the last fold
+            if s.audit in upstream.METHODS:
+                got = upstream_entries(files, s, state_for((s.src, s.ds)), pool)
+                months += len(got)
+                entries += got
     for e in sorted(entries, key=lambda x: x["t"]):  # in time order: snapshots interleave with the polls
         s = by_key[(e["src"], e["ds"])]
         # Snapshot and upstream counts reach back before began; the nightly fetches start there.

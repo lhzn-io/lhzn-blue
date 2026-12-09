@@ -199,3 +199,45 @@ def test_a_refused_write_is_a_fault_not_a_crash(tmp_path, monkeypatch):
     monkeypatch.setattr(files, "write_json", refuse)
     failed = upstream.refresh(files, [s], NOW)
     assert set(failed) == {"upstream test-model/archive", "upstream test-model/archive index"}
+
+
+def test_month_reads_with_a_pool_match_one_at_a_time(tmp_path, monkeypatch):
+    files = reliability.Files(str(tmp_path))
+    vals = np.arange(0, 24 * 120, dtype=float)  # hourly over four months
+    text = "ocean_time[%d]\n" % len(vals) + ", ".join(str(v) for v in vals) + "\n"
+    fake(monkeypatch, lambda url: text)
+    s = arch(method="grid_times", per="whole", first="2026-08-01",
+             axes=[{"url": "https://tds.example/dodsC/m", "var": "ocean_time", "units": "hours since 2026-08-01"}])
+    upstream.refresh(files, [s], NOW)
+    one, many = reliability.new_state(), reliability.new_state()
+    serial = reliability.upstream_entries(files, s, one)
+    with reliability.ThreadPoolExecutor(4) as pool:
+        pooled = reliability.upstream_entries(files, s, many, pool)
+    assert len(serial) >= 4 and pooled == serial and many == one
+    assert reliability.upstream_entries(files, s, one) == []  # read once: the next fold has nothing new
+
+
+def test_a_missing_store_object_is_none_in_one_request():
+    from google.api_core.exceptions import NotFound
+
+    calls = []
+
+    class Blob:
+        def __init__(self, name):
+            self.name = name
+
+        def download_as_bytes(self):
+            calls.append(self.name)
+            if self.name.endswith("gone.json"):
+                raise NotFound("no such object")
+            return b'{"a": 1}'
+
+    class Bucket:
+        def blob(self, name):
+            return Blob(name)
+
+    files = reliability.Files("/unused")
+    files.bucket, files.prefix = Bucket(), "ledger"
+    assert files.read_json("upstream/x/gone.json") is None
+    assert files.read_json("upstream/x/here.json") == {"a": 1}
+    assert calls == ["ledger/upstream/x/gone.json", "ledger/upstream/x/here.json"]

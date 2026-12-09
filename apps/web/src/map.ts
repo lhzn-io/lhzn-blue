@@ -7,6 +7,7 @@
 import "maplibre-gl/dist/maplibre-gl.css";
 import maplibregl from "maplibre-gl";
 import { BASEMAP_STYLES } from "./basemap";
+import { clampToBox, type MapView } from "./map-view";
 
 // partial: weather live, water sensors offline; asof: observed at the timeline cursor's time
 type PinState = "live" | "delayed" | "offline" | "partial" | "asof" | "virtual"; // virtual: a point read from the models, with no readings of its own
@@ -235,15 +236,26 @@ function marker(map: maplibregl.Map, p: Pin, go: string): maplibregl.Marker {
   return new maplibregl.Marker({ element: el, anchor: "center" }).setLngLat([p.lon, p.lat]).addTo(map);
 }
 
-/** Draw the map: on the home view, or on `start` (a station's page opens on its station, without a flight), at its own
- * zoom where it gives one (a current meter's page opens close in, on its harbour). */
-export function drawMap(container: HTMLElement, pins: Pin[], onSelect: (id: string) => void, initial: Theme, start?: { lon: number; lat: number; zoom?: number }): void {
+/** Moves the reader made, for the page's address. */
+const readerMoves: ((v: MapView) => void)[] = [];
+
+/** Call fn with the map's view after each move the reader makes (drag, wheel, pinch, the zoom buttons, the keys); not
+ * after the page's own moves (a station's page centering on its station). */
+export function onReaderMove(fn: (v: MapView) => void): void {
+  readerMoves.push(fn);
+}
+
+/** Draw the map: on `linked` (a link's view, its center kept near the waterway), else on the home view or on `start`
+ * (a station's page opens on its station, without a flight), at its own zoom where it gives one (a current meter's
+ * page opens close in, on its harbor). */
+export function drawMap(container: HTMLElement, pins: Pin[], onSelect: (id: string) => void, initial: Theme, start?: { lon: number; lat: number; zoom?: number }, linked?: MapView | null): void {
   theme = initial;
   select = onSelect;
+  const view = linked ? clampToBox(linked, NEAR) : null;
   const map = new maplibregl.Map({
     container,
     style: STYLES[initial],
-    ...(start ? { center: [start.lon, start.lat] as [number, number], zoom: start.zoom ?? PLACE_ZOOM } : { bounds: HOME, fitBoundsOptions: { padding: container.clientWidth < 560 ? 6 : 24 } }),
+    ...(view ? { center: [view.lon, view.lat] as [number, number], zoom: view.zoom } : start ? { center: [start.lon, start.lat] as [number, number], zoom: start.zoom ?? PLACE_ZOOM } : { bounds: HOME, fitBoundsOptions: { padding: container.clientWidth < 560 ? 6 : 24 } }),
     canvasContextAttributes: { preserveDrawingBuffer: true }, // Collect paints the map into its image
     // Credits behind the (i) button; set explicitly so they never depend on the style loading.
     attributionControl: {
@@ -260,6 +272,17 @@ export function drawMap(container: HTMLElement, pins: Pin[], onSelect: (id: stri
   });
   current = map;
   map.touchZoomRotate.disableRotation();
+  // A move with an input event behind it is the reader's; the page's own moves (jumpTo, flyTo, fitBounds) have none. A
+  // wheel zoom's end comes from a timer, without the event, so the move is marked at its start.
+  let byReader = false;
+  map.on("movestart", (e) => (byReader = !!e.originalEvent));
+  map.on("moveend", (e) => {
+    const reader = byReader || !!e.originalEvent;
+    byReader = false;
+    if (!reader) return;
+    const c = map.getCenter();
+    for (const fn of readerMoves) fn({ lat: c.lat, lon: c.lng, zoom: map.getZoom() });
+  });
   // Map credits stay behind the (i) button until asked for (MapLibre opens them on load by default).
   const collapse = () => container.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");
   map.once("load", collapse);

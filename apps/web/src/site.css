@@ -659,6 +659,23 @@ figure.linked, .station.linked { outline: 2px solid var(--accent-line); outline-
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18); transition: opacity 0.4s;
 }
 .map-toast.out { opacity: 0; }
+/* What the layer's source does not hold at the time bar's time (fields.ts syncHeld): at the map's top, with a link. */
+.map-held {
+  position: absolute; z-index: 4; top: 10px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 96px);
+  padding: 5px 10px; font: 400 11.5px/1.45 var(--sans); letter-spacing: 0.02em; color: var(--ink);
+  background: var(--panel, var(--bg)); border: 1px solid var(--rule); border-left: 2px solid var(--delayed, var(--accent));
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+}
+.map-held a { color: inherit; }
+/* The time row's day steps and date field. */
+.tl-day { cursor: pointer; margin-right: 4px; padding: 1px 5px; font: 10px/1.2 var(--mono); color: var(--dim); background: none; border: 1px solid var(--rule); border-radius: 3px; }
+.tl-day:hover:not(:disabled) { color: var(--ink); border-color: var(--dim); }
+.tl-day:disabled { opacity: 0.35; cursor: default; }
+.tl-day[hidden] { display: none; }
+.tl-date { margin: 0 6px; padding: 0 2px; font: 10px/1.2 var(--mono); color: var(--dim); background: none; border: 1px solid var(--rule); border-radius: 3px; color-scheme: light dark; }
+.tl-date:hover, .tl-date:focus { color: var(--ink); border-color: var(--dim); }
+.timeline.tl-window .tl-label { color: var(--ink); }
+@media (pointer: coarse) { .tl-day { min-width: 46px; min-height: 34px; margin-right: 6px; font-size: 13px; } .tl-date { min-height: 34px; font-size: 13px; } }
 @media (prefers-reduced-motion: reduce) { .map-toast { transition: none; } }
 
 /* The top bar at every width: the data's age (opens the full freshness line), the views, Collect and a menu

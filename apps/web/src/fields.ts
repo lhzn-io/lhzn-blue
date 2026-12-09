@@ -347,6 +347,8 @@ export interface FieldControls {
   /** NWPS waves for one UTC day ("YYYY-MM-DD") before the main waves file, from the tile store: fetched when the time
    * bar goes back past the main file. */
   waveDay?: (day: string, model: "nwps" | "necofs") => Promise<WaveDay>;
+  /** A link asking for a day a layer's source does not hold ("2026-09-14", the layer's name), or none. */
+  requestDay?: (day: string, layer: string) => string;
   /** The waves layer's model (the key's NWPS | NECOFS switch): the page loads that model's field and draws it again. */
   setWaveModel?: (model: "nwps" | "necofs") => void;
   /** HRRR wind for the streamlines over the wave crests: loaded when they are turned on. */
@@ -596,6 +598,7 @@ function historyIndex(h: RasterHistory): number {
   const days = h.header.days;
   if (fieldT == null) return days.length - 1;
   const day = nyDay.format(new Date(fieldT * 1000));
+  if (!days.length || day < days[0]) return -1; // before the file's first day: nothing, not its oldest frame
   let k = days.length - 1;
   while (k > 0 && days[k] > day) k--;
   return k;
@@ -788,6 +791,10 @@ async function showHistoryFrame(k: number): Promise<void> {
   const h = data.history;
   if (!h || k === histIndex) return;
   histIndex = k;
+  // A day the file does not hold (-1): the raster and its isotherms are hidden, and the map says so (syncHeld).
+  const map = await mapReady();
+  for (const id of [...rasterStrips, "sst-iso"]) if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", k < 0 ? "none" : "visible");
+  if (k < 0) return;
   data.raster = historyRaster(h, k);
   await repaintRaster();
 }
@@ -2964,6 +2971,7 @@ export async function setFieldTime(t: number | null): Promise<void> {
   fieldT = t;
   void maybeWindHistory();
   void maybeWaveDays();
+  syncHeld(); // after the loads above have marked what they fetch
   if (probePoint) refreshPopup();
   if (cellAt && cellCursor == null) renderCell();
   if (data.history) return showHistoryFrame(historyIndex(data.history));
@@ -3102,6 +3110,7 @@ async function maybeWindHistory(): Promise<void> {
     windHistFailedAt = Date.now();
     note.close("HRRR history unavailable", 4000);
   }
+  syncHeld();
 }
 
 /* Waves before the main file: one day file per UTC day, fetched when the time bar goes back past the main file's
@@ -3167,6 +3176,7 @@ async function maybeWaveDays(): Promise<void> {
   if (got) note.close();
   else note.close("No past waves for this day", 4000);
   if (data.wind && mergeWaveDays(data.wind)) await refreshWindFrames();
+  syncHeld();
 }
 
 /** Work out the HRRR frames on the map again after a merge, and redraw the key, the field and any open readout. */
@@ -3174,6 +3184,48 @@ async function refreshWindFrames(): Promise<void> {
   windFrame = -2;
   comfortHour = -3;
   await setFieldTime(fieldT);
+}
+
+/** Whether the layer on the map has a frame at the time bar's time: false when its source holds nothing for it, null
+ * at now, with no time-varying layer, or while a past file loads. */
+function layerHolds(): boolean | null {
+  if (fieldT == null || !active) return null;
+  if (data.history) return historyIndex(data.history) >= 0;
+  if (data.comfort) return data.comfort.wind ? windFrameAt(data.comfort.wind) >= 0 : null;
+  if (data.wat) return watFrameAt(data.wat) >= 0;
+  if (data.wind) {
+    if (windHist === "loading" || [...waveDays.values()].includes("loading")) return null;
+    return windFrameAt(data.wind) >= 0;
+  }
+  if (data.radar) return radarFrameAt(data.radar) >= 0;
+  if (data.currents) return frameAt(data.currents) >= 0;
+  return null;
+}
+
+const fmtHeldDay = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", year: "numeric" });
+
+/** "Not archived for Sep 14, 2026: Waves." over the map while the layer's source holds nothing for the time bar's
+ * time, with a link that asks for the day (an email to the page's address; the site keeps nothing). Nothing is drawn
+ * in the layer's place. */
+function syncHeld(): void {
+  const box = document.getElementById("map");
+  if (!box) return;
+  let el = box.querySelector<HTMLElement>(".map-held");
+  if (layerHolds() !== false) return el?.remove();
+  const when = new Date(fieldT! * 1000);
+  const day = nyDay.format(when);
+  const name = controls?.choices.find((c) => c.kind === active)?.label ?? String(active);
+  const ask = controls?.requestDay?.(day, name);
+  if (!el) {
+    el = document.createElement("div");
+    el.className = "map-held";
+    el.setAttribute("role", "status");
+    box.append(el);
+  }
+  const key = `${day}|${name}`;
+  if (el.dataset.key === key) return;
+  el.dataset.key = key;
+  el.innerHTML = `Not archived for ${fmtHeldDay.format(when)}: ${name}.${ask ? ` <a href="${ask}">Request this day</a>` : ""}`;
 }
 
 /** A short notice over the map (styled as the hover hints). close() removes it; with a message, it shows that and
@@ -3279,6 +3331,7 @@ function daySpan(from: Date, to: Date): string {
 
 
 function renderPanel(fallback: HTMLElement): void {
+  syncHeld(); // a new layer or frame
   // Below the map when the page has the slot (the key never covers the field), on the map otherwise.
   const container = document.getElementById("map-foot") ?? fallback;
   panel?.remove();

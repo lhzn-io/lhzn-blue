@@ -22,6 +22,7 @@ import { zoned } from "@lhzn-io/timecharts/dst";
 import { canFullScreen, FULL_SCREEN_ICON, wireFullScreen } from "@lhzn-io/timecharts/fullscreen";
 import { AT, atFuture, atLabel, setAt, sparklineOf } from "./cursor";
 import { holdRoom } from "./room";
+import { formatMapView, parseMapView, type MapView } from "../map-view";
 import { pinTimeline } from "./pin-time";
 import { datumOf, DEPTH_LABEL, isWater, noWaterSensor, obsState, overallState, type StationData, stationState, type VarKey, WATER_VARS } from "./station-data";
 import { stationPin, stationTables } from "./cells";
@@ -174,6 +175,9 @@ function currentTheme(): Theme {
 let VK: VarKey = "wind"; // a first visit opens on Wind & waves (the waves map); a link or a remembered view wins
 /** What a link asked for: ?view=oxygen&layer=sst&t=-30d#WLIS-col (see linkUrl). */
 const LINK = new URLSearchParams(location.search);
+/** The map's view where a reader moved it or a link names it ("map=41.0512,-72.8034,9.60"); null for the page's own view
+ * (the waterway, or a station's page on its station). */
+let mapLink: MapView | null = parseMapView(LINK.get("map"));
 let VIEW_ASKED = !!LINK.get("view"); // a link or a remembered view; otherwise the waterway's own first view
 try {
   const saved = LINK.get("view") ?? localStorage.getItem("lhzn-blue-water-var");
@@ -1206,7 +1210,7 @@ function syncMeterHero(): void {
     const place = meterPlace();
     void import("../map").then((m) => {
       m.refitMap();
-      if (place) void m.focusOn(place, true);
+      if (place && !mapLink) void m.focusOn(place, true); // a view the reader chose or a link named stays
     });
   }
   let hero = document.getElementById("meter-hero");
@@ -1513,8 +1517,12 @@ async function overviewMap(stations: StationData[]): Promise<void> {
   const box = $("map");
   void wireTimeline(box);
   try {
-    const { configureMap, drawMap } = await import("../map");
+    const { configureMap, drawMap, onReaderMove } = await import("../map");
     if (CFG.map) configureMap(CFG.map);
+    onReaderMove((v) => {
+      mapLink = v;
+      syncUrl(true);
+    });
     drawMap(
       box,
       [...stations.map(stationPin), ...virtualPins()],
@@ -1522,6 +1530,7 @@ async function overviewMap(stations: StationData[]): Promise<void> {
       (id) => (PAGES ? void (id !== STATION_ID && hasPage(id) && goToPlace?.(id, true)) : navigateTo(id)),
       currentTheme(),
       meterPlace() ?? (VIRTUAL ?? STATIONS.find((d) => d.meta.id === STATION_ID))?.meta,
+      mapLink,
     );
     void syncMap();
   } catch {
@@ -1965,10 +1974,17 @@ let fieldPick: FieldKind | "none" = "none";
 const LINK_OV = (LINK.get("ov") ?? "").split(",");
 let overlayWat = LINK_OV.includes("wat") || LINK.get("layer") === "wat";
 let overlayHaz = LINK_OV.includes("dz");
-/** A linked time ("-6h", "+12h", "-30d"), applied once the time bar has the scale it belongs to. */
-let pendingOffset: { hours: number; scale: "hours" | "days" } | null = (() => {
-  const m = /^([+-]?\d+)([hd])$/.exec((LINK.get("t") ?? "").replace(/^ /, "+")); // a "+" in a query string reads as a space
-  return m ? { hours: Number(m[1]) * (m[2] === "d" ? 24 : 1), scale: m[2] === "d" ? "days" : "hours" } : null;
+/** A linked time, as epoch seconds: an hour in UTC ("20260914T1400Z", what the page writes), or from an older link,
+ * hours or days from now ("-6h", "+12h", "-30d"), applied once the time bar has the scale it belongs to (an hour in
+ * UTC: either). A time older than the time bar's reach opens a date window around it. */
+let pendingOffset: { at: number; scale: "hours" | "days" | "any" } | null = (() => {
+  const v = (LINK.get("t") ?? "").replace(/^ /, "+"); // a "+" in a query string reads as a space
+  const m = /^([+-]?\d+)([hd])$/.exec(v);
+  if (m) return { at: Math.round(Date.now() / 3.6e6) * 3600 + Number(m[1]) * (m[2] === "d" ? 24 : 1) * 3600, scale: m[2] === "d" ? "days" : "hours" };
+  const a = /^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)?Z$/.exec(v);
+  if (!a) return null;
+  const at = Date.UTC(+a[1], +a[2] - 1, +a[3], +a[4], +(a[5] ?? 0)) / 1000;
+  return Number.isFinite(at) ? { at, scale: "any" } : null;
 })();
 
 /** How the currents and waves layers draw, as fields.ts last announced it (lhzn-flow): "flow=arrows" or "anim=0",
@@ -1994,10 +2010,11 @@ function linkUrl(plot?: string): string {
   if (fieldPick !== "none" && !EMBED) p.set("layer", fieldPick); // a plot page or an embed has no map
   const ovs = VIEW_LAYERS[VK].overlay ? [overlayWat && "wat", overlayHaz && "dz"].filter(Boolean) : [];
   if (ovs.length && !EMBED) p.set("ov", ovs.join(","));
+  if (mapLink && !EMBED && !PLOT_PAGE) p.set("map", formatMapView(mapLink));
   if ((fieldPick === "currents" || fieldPick === "radar" || fieldPick === "waves" || fieldPick === "wind") && !EMBED) for (const [k, v] of flowLink) p.set(k, v);
   if (fieldPick === "waves" && waveModel !== CFG.fields.waves.models[0] && !EMBED) p.set("wm", waveModel);
-  const tl = timelineModule?.position();
-  if (tl && tl.offset !== 0) p.set("t", tl.scale === "days" ? `${Math.round(tl.offset / 24)}d` : `${tl.offset > 0 ? "+" : ""}${tl.offset}h`);
+  const lt = timelineModule?.linkTime(); // the hour in UTC, so the link does not drift with the clock
+  if (lt) p.set("t", lt);
   if (PLOT_PAGE && PLOT_DEPTH) p.set("depth", PLOT_DEPTH.toLowerCase()); // a plot page's depth tab
   if (VK === "fleet") for (const [k, v] of FLEET?.linkParams() ?? []) p.set(k, v); // the Bottom view's mode and window
   // A link to one plot ("WLIS-yoy") keeps the depth its tabs show, where that is not the first.
@@ -2008,7 +2025,7 @@ function linkUrl(plot?: string): string {
   const run = EMBED ? chosenRun(EMBED_STATION) : null;
   if (run != null) p.set("run", new Date(run * 1000).toISOString().slice(0, 13).replace(/\D/g, ""));
   if (EMBED && LINK.get("embed")) p.set("embed", LINK.get("embed")!);
-  const q = p.toString();
+  const q = p.toString().replace(/%2C/g, ","); // commas read better in a link
   return `${location.origin}${location.pathname}${q ? `?${q}` : ""}${plot ? `#${plot}` : ""}`;
 }
 
@@ -2023,8 +2040,8 @@ let timelineModule: typeof import("../timeline") | null = null;
 
 /** Apply a linked time once the time bar is on the scale the link was made in. */
 function applyPendingOffset(scale: "hours" | "days"): void {
-  if (!pendingOffset || !timelineModule || pendingOffset.scale !== scale) return;
-  timelineModule.setOffset(pendingOffset.hours);
+  if (!pendingOffset || !timelineModule || (pendingOffset.scale !== "any" && pendingOffset.scale !== scale)) return;
+  timelineModule.goTo(pendingOffset.at);
   pendingOffset = null;
 }
 
@@ -2214,7 +2231,7 @@ function applyWide(): void {
     main.classList.toggle("map-only", only);
     if (!STATION_ID && !VIRTUAL) void import("../map").then(async (m) => {
       m.refitMap();
-      await m.focusOn(null, true);
+      if (!mapLink) await m.focusOn(null, true); // a view the reader chose or a link named stays
     });
   }
 }
@@ -2300,6 +2317,11 @@ function fieldControls(): import("../fields").FieldControls {
       : undefined,
     windHistory: VIEW_LAYERS[VK].overlay ? windHistoryData : undefined,
     waveDay: VIEW_LAYERS[VK].overlay ? waveDayData : undefined,
+    requestDay: (day, layer) => {
+      const subject = `Request: ${layer}, ${CFG.name}, ${day}`;
+      const body = `Please archive ${layer} for ${day} on the ${CFG.name} page, if its source still holds it.\n\n${linkUrl()}\n`;
+      return `mailto:${CFG.collect.mailTo}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    },
     setWaveModel: VIEW_LAYERS[VK].overlay && CFG.fields.waves.models.length > 1
       ? (m) => {
           waveModel = m;
@@ -2583,6 +2605,7 @@ async function main(): Promise<void> {
         fieldPick = viewDef(VK);
       }
       STATION_ID = id;
+      mapLink = null; // a place opens on its own view
       if (push) history.pushState(null, "", placeUrl(id));
       OUTLOOK.pin = id ?? CFG.defaults.outlookStation;
       showViews(views);
@@ -2706,8 +2729,8 @@ async function main(): Promise<void> {
     // restores the scroll; the time comes back from the address.
     window.addEventListener("popstate", () => {
       if (PAGES && goToPlace) void goToPlace(placeFromPath(), false);
-      const m = /^([+-]?\d+)([hd])$/.exec((new URLSearchParams(location.search).get("t") ?? "").replace(/^ /, "+"));
-      timelineModule?.setOffset(m ? Number(m[1]) * (m[2] === "d" ? 24 : 1) : 0);
+      const lt = timelineModule?.parseLinkTime(new URLSearchParams(location.search).get("t"));
+      timelineModule?.goTo(Date.now() / 1000 + (lt ? lt.hours * 3600 : 0)); // no time: now, on the row ending at now
     });
     updatedStrip(meta, live, CFG.outage);
     about(meta);
@@ -2781,14 +2804,22 @@ const hasPage = (id: string) => {
 /** A place's path: a station's (/<waterway>/<station>/), or the virtual buoy's point (/<waterway>/at/<lat>,<lon>/). */
 const placePath = (id: string) =>
   id === VIRTUAL_ID && VIRTUAL ? virtualPath(PAGES!.base, VIRTUAL.meta.lat, VIRTUAL.meta.lon) : `${PAGES!.base}${id.toLowerCase()}/`;
+/** The page's query without its map view: another place opens on its own view, and a plot page has no map. */
+const searchSansMap = () => {
+  const q = new URLSearchParams(location.search);
+  q.delete("map");
+  const s = q.toString().replace(/%2C/g, ",");
+  return s ? `?${s}` : "";
+};
 /** A station's page (or the overview, for null), keeping the page's time and view. */
-const placeUrl = (id: string | null) => `${id ? placePath(id) : PAGES!.base}${location.search}`;
+const placeUrl = (id: string | null) => `${id ? placePath(id) : PAGES!.base}${searchSansMap()}`;
 /** A station's plot page (/<waterway>/<station>/<plot>/), keeping the page's time, view and units; not the map's layer,
  * which a plot page does not draw. */
 const plotUrl = (id: string, slug: string, depth = "") => {
   const q = new URLSearchParams(location.search);
   q.delete("layer");
   q.delete("ov");
+  q.delete("map");
   if (depth) q.set("depth", depth.toLowerCase());
   else q.delete("depth");
   const s = q.toString();
@@ -2982,6 +3013,7 @@ function plotMenu(): string {
     const q = new URLSearchParams(location.search);
     q.delete("depth");
     q.delete("run");
+    q.delete("map");
     return withView(gauge ? `${base}?${q}#${id}` : `${placePath(id)}?${q}`, v);
   };
   const fits = (fig: Kind, v: VarKey) =>

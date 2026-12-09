@@ -33,8 +33,9 @@ function loadWaveModel(file: string, set: (m: WaveModel) => void): Promise<void>
 
 let nwpsOn = true;
 /** Whether the waterway publishes NWPS at its buoys (waves-nwps.json); without it NWPS stays null, never asked for. */
-export function configureNwps(on: boolean): void {
+export function configureNwps(on: boolean, necofsBuoys = false): void {
   nwpsOn = on;
+  necofsOn = necofsBuoys;
 }
 
 export function loadNwps(): Promise<void> {
@@ -81,7 +82,9 @@ export function nwpsSeries(id: string, xs: number[]): number[] {
  * plot, the newest run stitched as NWPS's, its period the mean period (T0m1), not a peak period. */
 export let NECOFS_WAVES: WaveModel | null = null;
 let necofsLoading: Promise<void> | null = null;
+let necofsOn = true;
 export function loadNecofsWaves(): Promise<void> {
+  if (!necofsOn) return (necofsLoading ??= Promise.resolve());
   necofsLoading ??= loadWaveModel("waves-necofs.json", (m) => (NECOFS_WAVES = m));
   return necofsLoading;
 }

@@ -28,17 +28,19 @@ export interface StationDataWaterway {
    * (the Sound's own where absent). */
   map?: { home: Box; near: Box };
   /** The advisory banner: the NWS office its hint names. Its alerts come from the adapter (alertsNow) where it has
-   * them, else from the shared advisories-now.json. */
-  advisories: { office: string };
+   * them, else from the shared advisories-now.json. archive: the waterway publishes the IEM VTEC record
+   * (<data>/advisories.json) shaded behind the wind; without it nothing asks for the file. */
+  advisories: { office: string; archive?: boolean };
   /** The views the page offers. The page's buttons for the others are hidden, and a link or a remembered view outside
    * them opens the first. */
   views: VarKey[];
   /** Its map: the layers it publishes (under <data>/fields/; "wat" is the wind-against-tide overlay), and its waves
    * model or models (with both, the key has an NECOFS | NWPS switch and the first listed leads) with the NECOFS
-   * waves file. */
+   * waves file, and whether it publishes NECOFS waves at the buoys (<data>/waves-necofs.json, the buoys' waves plots'
+   * second model line). A layer not listed is never requested. */
   fields: {
     layers: FieldKind[];
-    waves: { models: ("nwps" | "necofs")[]; necofsFile: string };
+    waves: { models: ("nwps" | "necofs")[]; necofsFile: string; buoys?: boolean };
     /** "shelf": the currents and wind layers come from the shelf tile store on each model's own cells
      * (waterway/shelf-fields.ts: DOPPIO currents, GFS wind) in place of <data>/fields/. */
     source?: "shelf";

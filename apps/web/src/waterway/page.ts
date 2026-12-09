@@ -37,7 +37,7 @@ import { configureNwps, loadNecofsWaves, loadNwps, mountNwpsVintage, NECOFS_WAVE
 import { OUTLOOK, outlookHtml } from "./outlook";
 import { longRange, mountLongRange, NEXT48, onLongRange } from "./next48";
 import { mountRevisions, revisionsOn, setRevisionTime } from "./revisions";
-import { ADV, ADV_WIND, advisoriesFor, loadAdvisories, zoneOf, zonesInForce } from "./advisories";
+import { ADV, ADV_WIND, advisoriesFor, configureAdvisories, loadAdvisories, zoneOf, zonesInForce } from "./advisories";
 import { fitStripDates, hideWsTip, moveStripCursor, showWsTip, windAcrossHtml, WS_BACK, wsPoint } from "./wind-strip";
 import { windRoseHtml } from "./wind-rose";
 import { DEPARTURE, loadTides, onTides, predictedHour, TIDES } from "./tides";
@@ -2078,8 +2078,9 @@ function comfortData(): Promise<FieldData> {
 
 function fieldData(kind: FieldKind): Promise<FieldData> {
   if (kind === "comfort") return comfortData();
-  // A waterway without wind against tide (no NWPS grid) never asks for its file; comfort and the readout go without.
-  if (kind === "wat" && !CFG.fields.layers.includes("wat")) return Promise.reject(new Error("no wind-against-tide layer"));
+  // A layer the waterway does not publish (wind against tide without an NWPS grid, SST on the shelf) is never asked
+  // for; comfort and the click readout go without it.
+  if (!CFG.fields.layers.includes(kind)) return Promise.reject(new Error(`no ${kind} layer`));
   if (!fieldCache.has(kind)) {
     const load: Promise<FieldData> =
       CFG.fields.source === "shelf" && (kind === "currents" || kind === "wind" || kind === "waves")
@@ -3585,7 +3586,8 @@ export function mountWaterwayPage(config: StationDataWaterway, parts: PageParts,
   if (!published("radar")) FIGS.vcur = VCURRENT;
   if (!CFG.fields.waves.models.includes(waveModel) || !LINK.get("wm")) waveModel = CFG.fields.waves.models[0];
   configureData({ data: DATA, forecastPage: CFG.forecastPage, forecasts: CFG.forecasts });
-  configureNwps(CFG.fields.waves.models.includes("nwps"));
+  configureNwps(CFG.fields.waves.models.includes("nwps"), CFG.fields.waves.buoys === true);
+  configureAdvisories(CFG.advisories.archive === true);
   OUTLOOK.pin = CFG.defaults.outlookStation;
   PARTS.diagram?.configure({ stations: () => STATIONS, redrawTable: () => statusGrid(STATIONS) });
   configureModels({

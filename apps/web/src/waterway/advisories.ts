@@ -19,7 +19,14 @@ const ADV_CACHE = new Map<string, Advisory[]>();
 // Shaded behind the wind: small craft (lighter), gale and stronger (darker). Fog and the rest are not about wind.
 export const ADV_WIND: Record<string, 0 | 1> = { "SC.Y": 0, "SE.W": 0, "GL.W": 1, "SR.W": 1, "HF.W": 1, "TR.W": 1, "HU.W": 1 };
 
+let advOn = true;
+/** Whether the waterway publishes the advisories record (config advisories.archive); without it ADV stays null. */
+export function configureAdvisories(on: boolean): void {
+  advOn = on;
+}
+
 export function loadAdvisories(): Promise<void> {
+  if (!advOn) return (advLoading ??= Promise.resolve());
   advLoading ??= getJson<Advisories>(`${DATA}/advisories.json`)
     .then((a) => {
       ADV = a;

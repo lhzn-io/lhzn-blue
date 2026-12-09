@@ -3108,8 +3108,12 @@ async function maybeWindHistory(): Promise<void> {
  * first hour, and merged into whichever waves field is drawn (the near file is replaced by the whole one). */
 const waveDays = new Map<string, WindField["frames"] | "loading" | "failed">(); // keyed "model:YYYY-MM-DD"
 const waveDaysMerged = new WeakMap<WindField, Set<string>>();
+// The main file's first hour (s), noted before any day is merged in: days merged earlier must not hide the days
+// between them and the main file (a link to 300 h back once loaded only that day, and every later day was skipped).
+const waveMainStart = new WeakMap<WindField, number>();
 
 function mergeWaveDays(w: WindField): boolean {
+  if (!waveMainStart.has(w) && w.frames.length) waveMainStart.set(w, Date.parse(w.frames[0].valid_time) / 1000);
   const done = waveDaysMerged.get(w) ?? new Set<string>();
   waveDaysMerged.set(w, done);
   const have = new Set(w.frames.map((f) => f.valid_time));
@@ -3136,7 +3140,8 @@ async function maybeWaveDays(): Promise<void> {
   const load = controls?.waveDay;
   if (!isWaves() || !w || !load || fieldT == null || w.model === "gfswave") return; // GFS-Wave: no daily files
   if (mergeWaveDays(w)) void refreshWindFrames();
-  if (!w.frames.length || fieldT >= Date.parse(w.frames[0].valid_time) / 1000) return;
+  const start = waveMainStart.get(w);
+  if (start == null || fieldT >= start) return;
   // The day of the time bar, and its neighbour when the hour sits at a day's edge.
   const days = [...new Set([fieldT - 3600, fieldT, fieldT + 3600].map((t) => new Date(t * 1000).toISOString().slice(0, 10)))];
   const model = w.model === "necofs" ? "necofs" : "nwps"; // waves only: the days hold NWPS or NECOFS

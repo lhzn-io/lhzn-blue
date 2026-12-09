@@ -267,10 +267,15 @@ function sync(): void {
     b.hidden = scale === "days";
     b.disabled = back ? first < 24 : offset + 24 > s.ahead;
   });
+  // The date field, left alone while the reader is in it: setting its value or limits resets a day half typed.
   const date = dateEl!;
-  date.min = isoDay.format(new Date(earliest * 1000));
-  date.max = isoDay.format(new Date((Date.now() / 1000 + Math.max(0, s.ahead) * 3600) * 1000));
-  if (document.activeElement !== date) date.value = isoDay.format(new Date(t * 1000));
+  if (document.activeElement !== date) {
+    const min = isoDay.format(new Date(earliest * 1000));
+    const max = isoDay.format(new Date((Date.now() / 1000 + Math.max(0, s.ahead) * 3600) * 1000));
+    if (date.min !== min) date.min = min;
+    if (date.max !== max) date.max = max;
+    date.value = isoDay.format(new Date(t * 1000));
+  }
   const f0 = Math.max(lo, offset - frame.back);
   const f1 = Math.min(hi, offset + frame.ahead);
   const band = root.querySelector<HTMLElement>(".tl-frame")!;
@@ -369,14 +374,32 @@ export function mountTimeline(box: HTMLElement): void {
       shift(Number(b.dataset.dir) * 24);
     }),
   );
-  // A date: the same clock hour on that day.
-  dateEl!.addEventListener("change", () => {
+  // A date: the same clock hour on that day. Typed, it applies when the reader pauses (1.2 s), presses Enter or leaves
+  // the field, not at each digit: the field reports a whole date after the first digit of a day ("2" of "26"), and
+  // moving the bar there would cut the day short. Picked from the calendar, at once.
+  let typedAt = 0;
+  let dateTimer = 0;
+  const applyDate = () => {
+    window.clearTimeout(dateTimer);
     const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(dateEl!.value);
     if (!m) return;
     const t = asOf() ?? nowHour();
     const [y, mo, d] = isoDay.format(new Date(t * 1000)).split("-").map(Number);
     const days = Math.round((Date.UTC(+m[1], +m[2] - 1, +m[3]) - Date.UTC(y, mo - 1, d)) / 864e5);
     if (days) goTo(t + days * 86400);
+  };
+  dateEl!.addEventListener("keydown", (e) => {
+    typedAt = performance.now();
+    if (e.key === "Enter") applyDate();
+  });
+  dateEl!.addEventListener("change", () => {
+    window.clearTimeout(dateTimer);
+    if (performance.now() - typedAt > 400) applyDate();
+    else dateTimer = window.setTimeout(applyDate, 1200);
+  });
+  dateEl!.addEventListener("blur", () => {
+    applyDate();
+    sync(); // the field shows the bar's day again (a date before the earliest is moved up to it)
   });
   nowEl!.addEventListener("click", toNow);
   // The label names a clock time, so refresh it as the hour turns. A date window holds its hour: the cursor's

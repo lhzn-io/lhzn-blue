@@ -31,12 +31,20 @@ not published), as the main file fills its past hours.
 The hours around now (``v1/fields/hrrr-wind-near.json``, the Sound only): the main file's frames from ``NEAR_BACK``
 hours before the run to ``NEAR_AHEAD`` after, with its mesh and encoding, plus ``near`` (``from``, ``to``). The page
 draws its first view from it, then loads the main file for the rest of the time bar.
+
+The past by day, for going back further (the tile store, ``hrrr-wind/long-island-sound/YYYYMMDD.json``): one UTC
+day of frames each, in the history file's form plus ``day``, and ``hrrr-wind/long-island-sound/index.json``
+(``days``). ``publish_days`` (the ``shelf-wind`` job, every 6 hours, which holds the tile store's keys) folds the main
+file's past hours older than ``FINAL_H`` (no later cycle replaces them) into them; an hour already held is never
+rewritten. ``backfill_days`` fills a span of days from AWS, each hour as ``backfill`` does. Kept indefinitely
+(0.41 MB a day).
 """
 
 from __future__ import annotations
 
 import base64
 import concurrent.futures
+import json
 import logging
 import os
 import tempfile
@@ -68,6 +76,9 @@ HISTORY_DAYS = 14  # the Wind & waves time bar reaches 14 days back
 BACKFILL_MAX_LEAD = 3  # hours: a past hour with no cycle in the 3 h before it stays empty
 BACKFILL_WORKERS = 6  # leads fetched at once
 BACKFILL_FLUSH_HOURS = 24  # the backfill writes after each day of hours, so a timed-out run keeps what it read
+DAYS_PREFIX = "hrrr-wind/long-island-sound"  # the day files, in the tile store
+DAYS_INDEX = f"{DAYS_PREFIX}/index.json"
+FINAL_H = 5  # a past hour this old is final: no cycle still to come covers it (LOOKBACK_HOURS + 1)
 
 
 def _cycle_key(c: pd.Timestamp) -> str:
@@ -398,14 +409,7 @@ def backfill(store: Store, days: int = HISTORY_DAYS, workers: int = BACKFILL_WOR
     nbytes, got, missing = 0, 0, []
 
     def one(valid: pd.Timestamp, workdir: str) -> tuple[dict | None, int]:
-        n = 0
-        for lead in range(1, BACKFILL_MAX_LEAD + 1):
-            cycle = valid - pd.Timedelta(hours=lead)
-            d, b = _fetch(cycle, lead, block, False, workdir)
-            n += b
-            if d is not None:
-                return _frame(cycle, lead, d, lon), n
-        return None, n
+        return _past_hour(valid, block, lon, workdir)
 
     with tempfile.TemporaryDirectory() as workdir:
         for i in range(0, len(hours), BACKFILL_FLUSH_HOURS):
@@ -431,4 +435,128 @@ def backfill(store: Store, days: int = HISTORY_DAYS, workers: int = BACKFILL_WOR
     return summary
 
 
-__all__ = ["publish", "build", "decode", "corners", "history", "backfill"]
+
+def _past_hour(valid: pd.Timestamp, block, lon: np.ndarray, workdir: str) -> tuple[dict | None, int]:
+    """One past hour from the newest cycle issued before it (lead 1, or 2 or 3 where that cycle is not published)."""
+    n = 0
+    for lead in range(1, BACKFILL_MAX_LEAD + 1):
+        cycle = valid - pd.Timedelta(hours=lead)
+        d, b = _fetch(cycle, lead, block, False, workdir)
+        n += b
+        if d is not None:
+            return _frame(cycle, lead, d, lon), n
+    return None, n
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# The past by day (tile store)
+
+
+def day_path(day: str) -> str:
+    return f"{DAYS_PREFIX}/{day.replace('-', '')}.json"
+
+
+def _day_doc(day: str, frames, main: dict) -> dict:
+    lo = pd.Timestamp(day)
+    return {**_history_doc(frames, main, lo, lo + pd.Timedelta(days=1)), "day": day}
+
+
+def _read_tile_json(ts, rel: str) -> dict | None:
+    raw = ts.get(rel)
+    return json.loads(raw) if raw else None
+
+
+def _write_days(ts, main: dict, frames: dict[str, list[dict]]) -> tuple[list[str], list[str]]:
+    """Fold frames ({day: [frame]}) into the day files: hours held stay as they are. Returns (days written, days
+    skipped because their file is on another grid or encoding)."""
+    written, other = [], []
+    for day in sorted(frames):
+        held = _read_tile_json(ts, day_path(day))
+        have: dict[str, dict] = {}
+        if held is not None:
+            if not _same_grid(held, main):
+                other.append(day)
+                continue
+            have = {f["valid_time"]: f for f in held.get("frames", [])}
+        new = {f["valid_time"]: f for f in frames[day] if f["valid_time"] not in have}
+        if not new:
+            continue
+        doc = _day_doc(day, list(have.values()) + list(new.values()), main)
+        ts.put(day_path(day), json.dumps(doc, separators=(",", ":")).encode(), max_age=3600, content_type="application/json")
+        written.append(day)
+    if written:
+        index = _read_tile_json(ts, DAYS_INDEX) or {}
+        days = sorted(set(index.get("days", [])) | set(written))
+        body = {"schema": SCHEMA, "source": SOURCE, "generated_at": iso(now_utc()), "days": days}
+        ts.put(DAYS_INDEX, json.dumps(body, separators=(",", ":")).encode(), max_age=300, content_type="application/json")
+    return written, other
+
+
+def _by_day(frames) -> dict[str, list[dict]]:
+    out: dict[str, list[dict]] = {}
+    for f in frames:
+        out.setdefault(f["valid_time"][:10], []).append(f)
+    return out
+
+
+def publish_days(ts, store: Store, end=None) -> list[str]:
+    """Fold the main file's final past hours into the day files (tile store). Returns faults."""
+    if ts is None:
+        log.info("HRRR wind days: no tile store configured (LHZN_BLUE_TILES); skipped")
+        return []
+    main = store.read_json(KEY)
+    if not main or not main.get("frames") or not main.get("mesh"):
+        log.warning("HRRR wind days: %s not found or empty", KEY)
+        return ["hrrr wind days: no main file"]
+    final = _hour(end) - pd.Timedelta(hours=FINAL_H)
+    past = [f for f in main["frames"] if _vtime(f) <= final]
+    written, other = _write_days(ts, main, _by_day(past))
+    log.info("HRRR wind days: %d final hours, days written %s", len(past), written or "none")
+    if other:
+        log.warning("HRRR wind days: %s on another grid or encoding; left as they are", other)
+        return [f"hrrr wind days {d}: another grid" for d in other]
+    return []
+
+
+def backfill_days(ts, store: Store, first: str, last: str, workers: int = BACKFILL_WORKERS, end=None) -> dict:
+    """Fill the day files from `first` to `last` (UTC days, inclusive) from AWS, each hour from the newest cycle issued
+    before it; hours held, and hours not yet final, are skipped. Written after each day, so a run cut off by its timeout
+    can be run again to finish. Reads the main file for the mesh block."""
+    if ts is None:
+        raise RuntimeError("no tile store configured (LHZN_BLUE_TILES)")
+    t0 = time.monotonic()
+    main = store.read_json(KEY)
+    if not main or not main.get("frames") or not main.get("mesh"):
+        raise RuntimeError(f"{KEY} not found or empty: run the forecast job first")
+    m = main["mesh"]
+    block = (slice(m["block"]["row0"], m["block"]["row0"] + m["ny"]), slice(m["block"]["col0"], m["block"]["col0"] + m["nx"]))
+    lon = np.asarray(m["centre_lon"], dtype=np.float64)
+    final = _hour(end) - pd.Timedelta(hours=FINAL_H)
+    got, nbytes, missing, other = 0, 0, [], []
+    with tempfile.TemporaryDirectory() as workdir:
+        for day in pd.date_range(pd.Timestamp(first), pd.Timestamp(last), freq="D"):
+            key = f"{day:%Y-%m-%d}"
+            held = _read_tile_json(ts, day_path(key))
+            if held is not None and not _same_grid(held, main):
+                other.append(key)
+                continue
+            have = {f["valid_time"] for f in (held or {}).get("frames", [])}
+            hours = [t for t in pd.date_range(day, day + pd.Timedelta(hours=23), freq="h") if t <= final and _valid_key(t) not in have]
+            if not hours:
+                continue
+            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
+                res = list(ex.map(lambda t: _past_hour(t, block, lon, workdir), hours))
+            new = [f for f, _ in res if f is not None]
+            nbytes += sum(n for _, n in res)
+            got += len(new)
+            missing += [_valid_key(t) for t, (f, _) in zip(hours, res) if f is None]
+            if new:
+                _write_days(ts, main, {key: new})
+            log.info("HRRR wind days backfill: %s, %d of %d hours read (%.0f s)", key, len(new), len(hours), time.monotonic() - t0)
+    summary = {"hours_read": got, "not_published": missing, "other_grid": other, "mb": round(nbytes / 1e6, 1),
+               "seconds": round(time.monotonic() - t0, 1)}
+    log.info("HRRR wind days backfill: %s", summary)
+    return summary
+
+
+__all__ = ["publish", "build", "decode", "corners", "history", "backfill", "publish_days", "backfill_days", "day_path"]

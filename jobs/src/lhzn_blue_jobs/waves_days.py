@@ -9,7 +9,9 @@ the runs (NWPS: every run's GRIB2 since 2026-10-17; NECOFS: every run read since
   future hours the newest run. A run already folded in is not read again
   (``waves/index.json`` lists them).
 - Frames reach ``AHEAD_H`` hours past the time of the step; the map's own files carry the forecast beyond.
-- Day files older than ``KEEP_DAYS`` are deleted.
+- Day files are kept (``KEEP_DAYS = None``), so the waterway maps can go back to any day held; a number deletes
+  day files and run keys older than that many days. Every frame of a run read is kept, so ``--since`` can rebuild
+  any day still in the archives (NWPS since 2026-10-17, NECOFS since 2026-11-25).
 
 Published layout (in the tile store, served from the tile bucket):
 
@@ -41,7 +43,7 @@ from .build import SCHEMA, iso, now_utc
 log = logging.getLogger(__name__)
 
 MODELS = ("nwps", "necofs")
-KEEP_DAYS = 30  # day files kept (Daniel, 2026-11-28: a week at least)
+KEEP_DAYS: int | None = None  # day files kept: all (Daniel, 2026-12-09: rewind; 2.7 MB a day for both models)
 WINDOW_DAYS = 9  # runs started this far back are folded in when missing
 AHEAD_H = 72  # frames kept past the time of the step
 INDEX = "waves/index.json"
@@ -217,7 +219,8 @@ def _open_nc(data: bytes):
 
 def publish(ts, nwps_root: str | None, necofs_root: str | None, end: datetime | None = None, since: datetime | None = None,
             read_nwps=None, open_necofs=None) -> list[str]:
-    """Fold the archived runs not yet in the day files into them, prune old days. Returns faults."""
+    """Fold the archived runs not yet in the day files into them, prune days older than KEEP_DAYS (if set).
+    Returns faults."""
     failed: list[str] = []
     if ts is None:
         log.info("waves days: no tile store configured (LHZN_BLUE_TILES); skipped")
@@ -228,7 +231,7 @@ def publish(ts, nwps_root: str | None, necofs_root: str | None, end: datetime | 
     now = stamp.tz_convert("UTC").tz_localize(None).to_pydatetime().replace(minute=0, second=0, microsecond=0)
     lo = since or now - timedelta(days=WINDOW_DAYS)
     hi_frames = now + timedelta(hours=AHEAD_H)
-    lo_frames = now - timedelta(days=KEEP_DAYS)
+    lo_frames = now - timedelta(days=KEEP_DAYS) if KEEP_DAYS else datetime.min  # all of a run read, when kept
     raw = ts.get(INDEX)
     index = json.loads(raw) if raw else {}
     index.setdefault("runs", {m: [] for m in MODELS})
@@ -291,8 +294,8 @@ def publish(ts, nwps_root: str | None, necofs_root: str | None, end: datetime | 
             index["runs"][model] = sorted(set(index["runs"].get(model, [])) | {key})
             index["days"][model] = sorted(set(index["days"].get(model, [])) | set(written))
             ts.put(INDEX, json.dumps(index, separators=(",", ":")).encode(), max_age=300, content_type="application/json")
-        # Prune: day files and run keys older than KEEP_DAYS.
-        cut = f"{lo_frames:%Y-%m-%d}"
+        # Prune: day files and run keys older than KEEP_DAYS, when set.
+        cut = f"{lo_frames:%Y-%m-%d}" if KEEP_DAYS else ""
         old = [d for d in index["days"].get(model, []) if d < cut]
         for d in old:
             ts.delete(day_path(model, d))

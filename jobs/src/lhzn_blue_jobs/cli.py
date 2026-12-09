@@ -19,7 +19,7 @@ from . import build, ledger, merlin, outages, rivers, shore, tides, turbidity, u
 
 def _main() -> None:
     parser = argparse.ArgumentParser(prog="lhzn-blue-jobs")
-    parser.add_argument("command", choices=["history", "live", "latest", "fields", "shelf", "shelf-wind", "shelf-waves", "shelf-mur", "waves-days", "shelf-days", "shelf-prov", "shelf-sst", "shelf-obs", "shelf-pane", "shelf-week", "snapshot", "forecast", "forecast-backfill", "gfs-backfill", "hrdps-backfill", "hrrr-history-seed", "hrrr-wind-backfill", "panels", "region-live", "region-daily", "region-wind", "region-fleet", "import-verification", "import-archive", "import-waves", "import-weather", "hfradar", "reliability"])
+    parser.add_argument("command", choices=["history", "live", "latest", "fields", "shelf", "shelf-wind", "shelf-waves", "shelf-mur", "waves-days", "held-days", "shelf-days", "shelf-prov", "shelf-sst", "shelf-obs", "shelf-pane", "shelf-week", "snapshot", "forecast", "forecast-backfill", "gfs-backfill", "hrdps-backfill", "hrrr-history-seed", "hrrr-wind-backfill", "panels", "region-live", "region-daily", "region-wind", "region-fleet", "import-verification", "import-archive", "import-waves", "import-weather", "hfradar", "reliability"])
     parser.add_argument(
         "--out",
         default=os.environ.get("LHZN_BLUE_OUT", "out"),
@@ -29,7 +29,7 @@ def _main() -> None:
     parser.add_argument("--redo", action="store_true", help="shelf-sst: compare again the days that already have the satellite comparison")
     parser.add_argument(
         "--span",
-        help="shelf-days, shelf-prov, shelf-sst, shelf-obs, shelf-week: past UTC days FIRST:LAST (YYYY-MM-DD:YYYY-MM-DD, inclusive) for the shelf's day archive",
+        help="shelf-days, shelf-prov, shelf-sst, shelf-obs, shelf-week: past UTC days FIRST:LAST (YYYY-MM-DD:YYYY-MM-DD, inclusive) for the shelf's day archive; hrrr-wind-backfill: the days of the map's HRRR wind day files to fill (tile store)",
     )
     parser.add_argument(
         "--archive-dir",
@@ -74,7 +74,7 @@ def _main() -> None:
     parser.add_argument("--region", default="piscataqua-region",
                         help="region-*: the region's registry, stations/<region>.json (piscataqua-region, northeast-shelf)")
     parser.add_argument("--model", choices=["hrrr", "gfs", "hrdps"], default="hrrr", help="import-verification: the model to score (default hrrr)")
-    parser.add_argument("--days", type=int, default=14, help="hrrr-wind-backfill: days back to fill (default 14)")
+    parser.add_argument("--days", type=int, default=14, help="hrrr-wind-backfill without --span: days back to fill in the 14-day history file (default 14)")
     parser.add_argument("--since", help="waves-days: fold in the archived runs from this day on (YYYY-MM-DD; default 9 days back)")
     parser.add_argument("--vintage", help="import-archive: fallback snapshot folder when stations.json names none")
     parser.add_argument("--full", action="store_true", help="live: refetch the whole 45-day window")
@@ -155,6 +155,15 @@ def _main() -> None:
         from . import tiles, waves_days
 
         _shore(lambda: _failed.extend(waves_days.publish(tiles.store_for(store.root), args.nwps, args.necofs_waves)), "waves days")
+        # The Sound's HRRR wind by day (hrrr_grid.publish_days), then each waterway's list of days held (held_days.py).
+        from . import held_days, hrrr_grid
+
+        _shore(lambda: _failed.extend(hrrr_grid.publish_days(tiles.store_for(store.root), store)), "hrrr wind days")
+        _shore(lambda: _failed.extend(held_days.publish(tiles.store_for(store.root), store)), "held days")
+    elif args.command == "held-days":
+        from . import held_days, tiles  # by hand, e.g. after a backfill
+
+        _failed.extend(held_days.publish(tiles.store_for(store.root), store))
     elif args.command == "waves-days":
         from . import tiles, waves_days  # by hand, e.g. a backfill: --since 2026-11-20
 
@@ -240,8 +249,15 @@ def _main() -> None:
     elif args.command == "hrrr-wind-backfill":
         from . import hrrr_grid
 
-        # Once, after the first deploy: the map's wind history (hrrr-wind-history.json); hours present are skipped.
-        hrrr_grid.backfill(store, days=args.days)
+        if args.span:  # by hand, a requested day: the day files in the tile store, e.g. --span 2026-09-14:2026-09-14
+            from . import tiles
+
+            if ":" not in args.span:
+                parser.error("hrrr-wind-backfill needs --span FIRST:LAST")
+            first, last = args.span.split(":", 1)
+            hrrr_grid.backfill_days(tiles.store_for(store.root), store, first, last)
+        else:  # once, after the first deploy: the 14-day history file (hrrr-wind-history.json); hours present are skipped
+            hrrr_grid.backfill(store, days=args.days)
     elif args.command.startswith("region-"):
         # The region waterways (region.py), run as their own jobs so the Sound's are never held up by them:
         # region-live hourly; region-daily (the rivers' record, then the currents and SST); region-wind every 3 hours

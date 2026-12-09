@@ -74,6 +74,7 @@ def test_necofs_frames_cycle_is_run_day():
 
 
 def test_publish_folds_runs_once_and_prunes(tmp_path, monkeypatch):
+    monkeypatch.setattr(wd, "KEEP_DAYS", 30)  # a cap still prunes
     ts = tiles.TileStore(str(tmp_path / "tiles"))
     end = datetime(2026, 11, 28, 6)
     nw = FakeArchive({"2026/11/okx_nwps_CG1_20261127_0000.grib2": b"a", "2026/11/okx_nwps_CG1_20261127_1200.grib2": b"b"})
@@ -108,3 +109,23 @@ def test_publish_folds_runs_once_and_prunes(tmp_path, monkeypatch):
     calls.clear()
     wd.publish(ts, "nw", "nc", end=end, read_nwps=read, open_necofs=lambda d: necofs("2026-11-27T00:00"))
     assert calls == []
+
+
+def test_publish_keeps_every_day_and_rebuilds_old_days(tmp_path, monkeypatch):
+    """KEEP_DAYS = None: nothing pruned, and --since 40 days back keeps the old run's frames (a 30-day cap dropped them)."""
+    assert wd.KEEP_DAYS is None
+    ts = tiles.TileStore(str(tmp_path / "tiles"))
+    end = datetime(2026, 12, 9, 6)
+    nw = FakeArchive({"2026/10/okx_nwps_CG1_20261030_0000.grib2": b"a"})
+    monkeypatch.setattr(wd.nwps, "Archive", lambda root, **kw: nw)
+    monkeypatch.setattr(wd.nwps, "field_mesh", lambda g: {"nx": 1, "ny": 1, "version": 1})
+    steps = list(range(0, 49))
+    ts.put(wd.day_path("nwps", "2026-10-01"), b"{}", max_age=1)
+    ts.put(wd.INDEX, json.dumps({"runs": {"nwps": [], "necofs": []}, "days": {"nwps": ["2026-10-01"], "necofs": []}}).encode(), max_age=1)
+
+    faults = wd.publish(ts, "nw", None, end=end, since=datetime(2026, 10, 29), read_nwps=lambda d: {"steps": steps, "grid": grid(steps)})
+    assert faults == []
+    assert ts.get(wd.day_path("nwps", "2026-10-01")) == b"{}"  # not pruned
+    days = json.loads(ts.get(wd.INDEX))["days"]["nwps"]
+    assert days == ["2026-10-01", "2026-10-30", "2026-10-31", "2026-11-01"]
+    assert len(json.loads(ts.get(wd.day_path("nwps", "2026-10-30")))["frames"]) == 24

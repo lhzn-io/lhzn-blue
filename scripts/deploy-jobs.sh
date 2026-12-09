@@ -110,7 +110,9 @@ if [ -n "${TILES_R2_BUCKET:-}" ] && [ -n "${TILES_R2_ENDPOINT:-}" ]; then
   # reads and under a minute of decoding a run; 2 GiB holds one lead at a time. The same job then folds the new NWPS
   # and NECOFS runs from our archives into the waves' day files (waves_days.py): about 2 minutes per NWPS run. GFS-Wave
   # over the shelf (shelf_waves.py) runs between the two: three messages an hour, under 2 minutes; then MUR's SST for
-  # the map (shelf_mur.py): one 2-day composite read, seconds, written once a day.
+  # the map (shelf_mur.py): one 2-day composite read, seconds, written once a day. Last, the Sound's HRRR wind by day
+  # (hrrr_grid.publish_days: the main file's final past hours, read from KV) and each waterway's list of days held
+  # (held_days.py): R2 writes only.
   gcloud run jobs deploy "lhzn-blue-shelf-wind" \
     --project "$GCP_PROJECT" --region "$GCP_REGION" --image "$IMAGE" \
     --service-account "$JOB_SA" --args "shelf-wind" \

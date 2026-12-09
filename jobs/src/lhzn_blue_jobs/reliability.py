@@ -526,13 +526,20 @@ def fold(files: Files, sources: list[Source], now: datetime, snapshots: Files | 
     return result
 
 
-def run(now: datetime, audit_sources: bool = True) -> list[str]:
-    """The nightly job: audit, write the audit's polls, fold everything not yet folded. Returns the faults."""
+def run(now: datetime, audit_sources: bool = True, refetch: tuple[list[str], str, str] | None = None) -> list[str]:
+    """The nightly job: audit, write the audit's polls, fold everything not yet folded. Returns the faults. With
+    ``refetch`` (patterns, first month, last month), a run by hand instead: those months counted again from upstream
+    (upstream.refetch), then the fold."""
     root = os.environ.get(ledger.ENV, "").strip()
     if not root:
         raise ValueError(f"reliability needs {ledger.ENV}")
     sources = all_sources()
     files = Files(root)
+    if refetch:
+        failed = upstream.refetch(files, sources, now, *refetch)
+        snap_root = os.environ.get(SNAPSHOT_ENV, "").strip()
+        fold(files, sources, now, Files(snap_root) if snap_root else None)
+        return failed
     failed = audit(sources, now.date()) if audit_sources else []
     if audit_sources:  # the operator archives counted by month over whole records (upstream.py)
         try:

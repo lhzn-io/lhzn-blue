@@ -54,10 +54,16 @@ What a night fetches, one request at a time and PACE_S apart per server:
 
 A run stops asking at RUN_REQUESTS requests or after RUN_SECONDS; the first pass resumes the next night. Requests,
 seconds and bytes are logged per series and in total.
+
+By hand, ``refetch`` counts chosen months of chosen series again whatever is held (``reliability --refetch``): a
+reload from upstream. Each new count replaces the month's object and its ``index.json`` date, so the next fold reads
+it, and a record whose time or value changed reads as restated or filled there. It keeps to each series' record
+(``first`` to its end) and to the days a ``keep_days`` server still holds, and spends the same budget.
 """
 
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import io
 import logging
@@ -609,9 +615,11 @@ def _window_lo(up: dict, today: date) -> date:
     return max(first, today - timedelta(days=up["keep_days"])) if up.get("keep_days") else first
 
 
-def _by_day(files, s: Source, cl: Clients, today: date, fetched: str, held: dict, ms: list[str], relist: bool) -> int:
+def _by_day(files, s: Source, cl: Clients, today: date, fetched: str, held: dict, ms: list[str], relist: bool,
+            force: bool = False) -> int:
     """List each day of the months ``ms`` that the server still keeps and that is not yet held (or, with ``relist``,
-    is among the last RELIST_DAYS); each month is written once its days are asked, or when the budget runs out."""
+    is among the last RELIST_DAYS; with ``force``, every day); each month is written once its days are asked, or when
+    the budget runs out."""
     up, lo, n = s.extra["upstream"], _window_lo(s.extra["upstream"], today), 0
     for ym in ms:
         doc = (files.read_json(month_name(s, ym)) if ym in held else None) or {}
@@ -619,7 +627,7 @@ def _by_day(files, s: Source, cl: Clients, today: date, fetched: str, held: dict
         d, end = max(_start(ym), lo), min(_next_month(_start(ym)), _end(up, today))
         try:
             while d < end:
-                if d.isoformat() not in have or (relist and d >= today - timedelta(days=RELIST_DAYS)):
+                if force or d.isoformat() not in have or (relist and d >= today - timedelta(days=RELIST_DAYS)):
                     counted.append(Counted(d, d + timedelta(days=1), _via(up), fetch_unit(cl, up, d, today)))
                 d += timedelta(days=1)
         finally:
@@ -742,4 +750,107 @@ def refresh(files, sources: list[Source], now: datetime, budget: Budget | None =
         if r:
             log.info("upstream %s: %d requests, %.1f s, %.2f MB, %d months written", key, r, sec, nb / 1e6, nm)
     log.info("upstream: %d requests, %.1f s, %.1f MB over %d series", cl.requests, time.monotonic() - t_all, cl.nbytes / 1e6, len(ours))
+    return failed
+
+
+# ---------------------------------------------------------------------------------------------
+# By hand: count chosen months again
+
+
+def chosen(sources: list[Source], patterns: list[str]) -> list[Source]:
+    """The series with an upstream method whose ``src/ds`` key matches any pattern (shell style: ``ndbc/44*``,
+    ``coops/*``, ``usgs/01184000*``, ``*``)."""
+    return [s for s in sources if s.audit in METHODS and s.extra.get("upstream")
+            and any(fnmatch.fnmatchcase(s.key, p) for p in patterns)]
+
+
+def refetch_months(s: Source, start: str, end: str, today: date) -> list[str]:
+    """The months from ``start`` to ``end`` (YYYY-MM, both included) within the series' record."""
+    up = s.extra["upstream"]
+    lo = max(_start(start[:7]), date.fromisoformat(up["first"]).replace(day=1))
+    hi = min(_next_month(_start(end[:7])), _end(up, today))
+    return months(lo, hi) if lo < hi else []
+
+
+def _again(files, s: Source, cl: Clients, today: date, fetched: str, held: dict, ms: list[str]) -> int:
+    """Count the months ``ms`` of one series again, by its method's request unit."""
+    up = s.extra["upstream"]
+    if up["method"] in ARCHIVE_METHODS:
+        per = up.get("per", "month")
+        if per == "day":
+            return _by_day(files, s, cl, today, fetched, held, ms, relist=False, force=True)
+        lo = _window_lo(up, today)
+        if per == "month":
+            n = 0
+            for ym in ms:
+                a = _start(ym)
+                if _next_month(a) <= lo:
+                    continue  # the server no longer keeps it; the earlier count stays
+                c = Counted(max(a, lo), min(_next_month(a), _end(up, today)), _via(up), fetch_unit(cl, up, a, today))
+                n += _write(files, s, [c], [ym], fetched, held)
+            return n
+        times = fetch_unit(cl, up, None, today)  # per == "whole": one reading serves every month
+        if up.get("rolling") and len(times):
+            lo = max(lo, datetime.fromtimestamp(int(times.min()), UTC).date() + timedelta(days=1))
+        return _write(files, s, [Counted(lo, _end(up, today), _via(up), times)], [m for m in ms if _next_month(_start(m)) > lo],
+                      fetched, held)
+    if up["method"] == "cdip_times":
+        counted = []
+        hist, rt = fetch_cdip(cl, up, "historic"), fetch_cdip(cl, up, "rt")
+        if len(hist):
+            hi = datetime.fromtimestamp(int(hist.max()), UTC).date() + timedelta(days=1)
+            counted.append(Counted(date.fromisoformat(up["first"]), min(hi, today), up["server"], hist))
+        if len(rt):
+            lo = datetime.fromtimestamp(int(rt.min()), UTC).date() + timedelta(days=1)
+            counted.append(Counted(lo, today, up["server"], rt))
+        return _write(files, s, counted, ms, fetched, held) if counted else 0
+    n = 0
+    spans = ([(_start(m), min(_next_month(_start(m)), today)) for m in ms]
+             if up["method"] in ("coops_months", "usgs_months") else _spans(ms, today))
+    for a, b in spans:
+        counted = [fetch_window(cl, up, a, b)]
+        if up.get("recent") == "ndbc" and b > today - timedelta(days=REFRESH_DAYS):
+            rt = fetch_ndbc_recent(cl, s.ds, today)
+            if rt is not None:
+                counted.append(rt)  # NDBC's own file wins for the days it holds, as in the nightly refresh
+        n += _write(files, s, counted, months(a, b), fetched, held)
+        files.write_json(index_name(s), {"months": dict(sorted(held.items()))})
+    return n
+
+
+def refetch(files, sources: list[Source], now: datetime, patterns: list[str], start: str, end: str,
+            budget: Budget | None = None) -> list[str]:
+    """Count the months ``start`` to ``end`` of the series matching ``patterns`` again from upstream, whatever is held.
+    Returns the faults; a spent budget stops the run, and the months written so far stay."""
+    cl = Clients(budget or Budget())
+    today, fetched = now.date(), now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    picked = chosen(sources, patterns)
+    for p in patterns:
+        if not any(fnmatch.fnmatchcase(s.key, p) for s in picked):
+            log.warning("refetch: no series with an upstream method matches %r", p)
+    failed: list[str] = []
+    t_all = time.monotonic()
+    for s in picked:
+        ms = refetch_months(s, start, end, today)
+        if not ms:
+            log.info("refetch %s: no months of its record between %s and %s", s.key, start, end)
+            continue
+        held = (files.read_json(index_name(s)) or {}).get("months", {})
+        r0, b0, t0, n = cl.requests, cl.nbytes, time.monotonic(), 0
+        try:
+            n = _again(files, s, cl, today, fetched, held, ms)
+        except BudgetSpent:
+            log.warning("refetch: budget spent at %s; %s and the series after it were not finished", s.key, ms[0])
+            break
+        except Exception as exc:
+            outages.record(failed, f"refetch {s.key}", exc, log)
+        finally:
+            try:
+                if held:  # a series stopped before its first month leaves no empty index behind
+                    files.write_json(index_name(s), {"months": dict(sorted(held.items()))})
+            except Exception as exc:
+                outages.record(failed, f"refetch {s.key} index", exc, log)
+            log.info("refetch %s: %d of %d months written, %d requests, %.1f s, %.2f MB", s.key, n, len(ms),
+                     cl.requests - r0, time.monotonic() - t0, (cl.nbytes - b0) / 1e6)
+    log.info("refetch: %d requests, %.1f s, %.1f MB over %d series", cl.requests, time.monotonic() - t_all, cl.nbytes / 1e6, len(picked))
     return failed

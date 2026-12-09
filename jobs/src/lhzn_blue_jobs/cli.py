@@ -79,6 +79,8 @@ def _main() -> None:
     parser.add_argument("--vintage", help="import-archive: fallback snapshot folder when stations.json names none")
     parser.add_argument("--full", action="store_true", help="live: refetch the whole 45-day window")
     parser.add_argument("--fold-only", action="store_true", help="reliability: fold the ledger without reading the archives")
+    parser.add_argument("--refetch", help="reliability: count these series' months again from upstream, then fold "
+                        "(comma-separated src/ds patterns, e.g. ndbc/44*,coops/8516945*; months from --start to --end, YYYY-MM)")
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args()
     ledger.start(args.command)
@@ -329,7 +331,13 @@ def _main() -> None:
 
         if not os.environ.get(ledger.ENV):
             parser.error(f"reliability needs {ledger.ENV}")
-        _failed.extend(reliability.run(build.now_utc(), audit_sources=not args.fold_only))
+        if args.refetch:
+            if not (args.start and args.end):
+                parser.error("reliability --refetch needs --start and --end (YYYY-MM)")
+            pats = [p.strip() for p in args.refetch.split(",") if p.strip()]
+            _failed.extend(reliability.run(build.now_utc(), refetch=(pats, args.start, args.end)))
+        else:
+            _failed.extend(reliability.run(build.now_utc(), audit_sources=not args.fold_only))
     elif args.command == "import-weather":
         if not args.archive_dir:
             parser.error("import-weather needs --archive-dir")

@@ -225,3 +225,61 @@ def test_new_series_reads_polls_folded_before_it_was_registered(tmp_path, monkey
     assert buoy["days"]["2026-12-08"]["polls"] == 1
     again = reliability.fold(files, [lis, s], now + timedelta(hours=2))
     assert next(x for x in again["sources"] if x["key"] == s.key)["days"]["2026-12-08"]["polls"] == 1  # once only
+
+
+# --- refetch by hand
+
+
+def test_refetch_counts_chosen_months_again_and_the_fold_sees_the_fill(tmp_path, monkeypatch):
+    monkeypatch.setenv(ledger.ENV, str(tmp_path))
+    files = reliability.Files(str(tmp_path))
+    server = FakeServer(drop={"2026-08-10"})
+    fake_clients(monkeypatch, server)
+    s = src()
+    upstream.refresh(files, [s], NOW)
+    reliability.fold(files, [s], NOW)
+    server.drop, server.urls = set(), []
+    later = NOW + timedelta(hours=2)
+    assert upstream.refetch(files, [s], later, ["ndbc/44999"], "2026-08", "2026-08") == []
+    assert len(server.urls) == 1 and "2026-08-01T00:00:00Z" in server.urls[0] and "2026-09-01T00:00:00Z" in server.urls[0]
+    assert files.read_json(upstream.month_name(s, "2026-08"))["days"]["2026-08-10"] == 144
+    idx = files.read_json(upstream.index_name(s))["months"]
+    assert idx["2026-08"] == later.strftime("%Y-%m-%dT%H:%M:%SZ") and idx["2026-09"] < idx["2026-08"]
+    days = reliability.fold(files, [s], later + timedelta(minutes=5))["sources"][0]["days"]
+    assert days["2026-08-10"]["filled"] == 144
+
+
+def test_refetch_keeps_to_the_record_and_the_patterns(tmp_path, monkeypatch):
+    files = reliability.Files(str(tmp_path))
+    server = FakeServer()
+    fake_clients(monkeypatch, server)
+    s = src()  # first record 2026-08-03
+    assert upstream.refetch_months(s, "2026-01", "2026-09", NOW.date()) == ["2026-08", "2026-09"]
+    assert upstream.refetch_months(s, "2027-01", "2027-02", NOW.date()) == []
+    upstream.refetch(files, [s], NOW, ["coops/*"], "2026-08", "2026-12")
+    assert server.urls == []  # no series matches
+    upstream.refetch(files, [s], NOW, ["ndbc/*"], "2026-01", "2026-09")
+    assert len(server.urls) == 1  # August and September in one request (same year), nothing before the record
+    assert sorted(files.read_json(upstream.index_name(s))["months"]) == ["2026-08", "2026-09"]
+
+
+def test_refetch_stops_at_the_budget_and_keeps_what_it_wrote(tmp_path, monkeypatch):
+    files = reliability.Files(str(tmp_path))
+    server = FakeServer()
+    fake_clients(monkeypatch, server)
+    a, b = src(), Source("ndbc", "44998", "Second buoy", "nes", "Buoys", "obs", 600, date(2026, 12, 8), "erddap_times",
+                         42.0, -70.0, {"upstream": dict(src().extra["upstream"], dataset="X02_met")})
+    upstream.refetch(files, [a, b], NOW, ["ndbc/*"], "2026-08", "2026-12", upstream.Budget(requests=1))
+    assert len(server.urls) == 1
+    assert files.read_json(upstream.index_name(a))["months"] and not files.read_json(upstream.index_name(b))
+
+
+def test_reliability_run_refetch_skips_the_nightly_audit(tmp_path, monkeypatch):
+    monkeypatch.setenv(ledger.ENV, str(tmp_path))
+    calls = []
+    monkeypatch.setattr(reliability, "audit", lambda *a, **k: calls.append("audit") or [])
+    monkeypatch.setattr(upstream, "refresh", lambda *a, **k: calls.append("refresh") or [])
+    monkeypatch.setattr(upstream, "refetch", lambda files, sources, now, pats, a, b: calls.append(("refetch", tuple(pats), a, b)) or [])
+    monkeypatch.setattr(reliability, "fold", lambda *a, **k: calls.append("fold") or {})
+    reliability.run(NOW, refetch=(["ndbc/44*"], "2026-08", "2026-09"))
+    assert calls == [("refetch", ("ndbc/44*",), "2026-08", "2026-09"), "fold"]

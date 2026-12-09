@@ -123,6 +123,7 @@ scripts/seed-kv.sh out                                           # push local ou
 scripts/deploy-web.sh                                            # build site and deploy the Worker
 scripts/setup-gcp.sh && scripts/deploy-jobs.sh && scripts/schedule-jobs.sh
 LEDGER_STORE=../out/ledger uv run lhzn-blue-jobs reliability --fold-only           # fold a local ledger
+uv run lhzn-blue-jobs reliability --refetch 'ndbc/44*' --start 2025-01 --end 2025-03  # count those months again from upstream, then fold
 cd jobs && uv run pytest                                          # job tests
 scripts/release-package.sh timecharts 0.2.0                      # build and pack; --publish for npm (npm login)
 uv run scripts/build-basemap.py                                  # rebuild the coast basemap styles (public/basemap)

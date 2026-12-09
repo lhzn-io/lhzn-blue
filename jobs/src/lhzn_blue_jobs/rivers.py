@@ -127,7 +127,7 @@ def _continuous(usgs_id: str, parameter: str, start: datetime, end: datetime, ch
                 )
             )
             if not df.empty:
-                parts.append(pd.Series(pd.to_numeric(df["value"], errors="coerce").values, index=pd.to_datetime(df["time"], utc=True)))
+                parts.append(pd.Series(pd.to_numeric(df["value"], errors="coerce").values, index=pd.to_datetime(df["time"], utc=True, format="ISO8601")))
             if len(df) < page:
                 break
             offset += page
@@ -157,7 +157,7 @@ def daily(usgs_id: str, start: date) -> pd.Series:
     )
     if df.empty:
         return pd.Series(dtype=float, index=pd.DatetimeIndex([], tz="UTC"))
-    s = pd.Series(pd.to_numeric(df["value"], errors="coerce").values, index=pd.to_datetime(df["time"], utc=True)).sort_index()
+    s = pd.Series(pd.to_numeric(df["value"], errors="coerce").values, index=pd.to_datetime(df["time"], utc=True, format="ISO8601")).sort_index()
     s = s[~s.index.duplicated(keep="last")].dropna()
     return s[s >= 0]
 

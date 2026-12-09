@@ -2,11 +2,12 @@
 
 Three steps, all written under ``LEDGER_STORE``:
 
-1. Audit. For providers whose archive no nightly job already refetches whole (CO-OPS, USGS, NERACOOS, IEM), read each
-   series' archive from its ``began`` day (at most AUDIT_DAYS back) to the start of today, in day-aligned requests of
+1. Audit. For providers whose archive no nightly job already refetches whole (NERACOOS, and the Piscataqua's CO-OPS,
+   USGS and IEM series), read each series' archive from its ``began`` day (at most AUDIT_DAYS back) to the start of today, in day-aligned requests of
    up to AUDIT_CHUNK_DAYS, each one ledger poll. Their day counts and day hashes are the archive as it stands tonight.
    LISICOS needs no audit: the history job refetches every year of every dataset each night. Series with an
-   upstream method (``erddap_times``, ``cdip_times``: the Northeast Shelf) are counted on their operator's archive
+   upstream method (``erddap_times``, ``cdip_times``: the Northeast Shelf; ``coops_months``, ``usgs_months``,
+   ``iem_months``: the Sound's shore stations, current meter, rivers and airports) are counted on their operator's archive
    over the whole record, by month, cached under ``upstream/`` (upstream.py); the fold reads each month fetched since
    it last did as an archive count of job ``upstream``, like a snapshot, and our own long-window polls of those
    series count what we received (``rt``), not the archive.
@@ -63,6 +64,7 @@ WRITABLE = re.compile(r"state/[a-z0-9-]+/[A-Za-z0-9_.,/-]+\.json|reliability\.js
 MAX_OBJECT_BYTES = 8 * 1024 * 1024
 MAX_RELIABILITY_BYTES = 48 * 1024 * 1024  # whole records back to 1975 (the shelf buoys); read only by the page build
 ARCHIVE_JOBS = {"snapshot": "s", "upstream": "u"}  # archive counts that are not polls, and their hash kind
+ARCHIVE_FIELDS = ("up0", "h0", "up", "h", "hk", "n", "filled", "lost", "restated", "t_fill", "t_rest")
 RECORD_DAYS = 14  # real-time records kept per series for latency, late and restated records
 AUDIT_DAYS = 75  # the archive span re-read each night
 AUDIT_CHUNK_DAYS = 30  # days per audit request (CO-OPS allows 31 at 6 minutes)
@@ -279,9 +281,10 @@ def apply(state: dict, e: dict, cadence_s: int | None, began: str = "", counted_
     state["w0"] = [[pt, w] for pt, w in state["w0"] if pt >= t - RECORD_DAYS * 86400] + [[t, w0]]
 
 
-def summarize_records(state: dict, now: datetime) -> None:
+def summarize_records(state: dict, now: datetime, hourly: bool = False) -> None:
     """Per record day (days already ended, from the day after the series' first poll): received in real time,
-    latency, late and restated records; then prune."""
+    latency, late and restated records; then prune. With ``hourly`` (the airports, whose upstream count is hours with a
+    routine report), ``rt`` is the hours with a record received, so it compares like for like."""
     by_day: dict[str, list] = {}
     today = now.strftime("%Y-%m-%d")
     polled = [d for d, x in state["days"].items() if "polls" in x]
@@ -292,13 +295,13 @@ def summarize_records(state: dict, now: datetime) -> None:
                 x.pop(k, None)
     for kk, (first, _, late, restated) in state["rec"].items():
         ep = int(kk.split("|", 1)[0])
-        by_day.setdefault(_day(ep), []).append((first - ep, late, restated))
+        by_day.setdefault(_day(ep), []).append((first - ep, late, restated, ep // 3600))
     for d, rows in by_day.items():
         if d >= today or d < rt_from:
             continue
         lat = np.array([r[0] for r in rows], dtype=float) / 60
         x = state["days"].setdefault(d, {})
-        x.update(rt=len(rows), lat50=round(float(np.median(lat)), 1), lat95=round(float(np.percentile(lat, 95)), 1),
+        x.update(rt=len({r[3] for r in rows}) if hourly else len(rows), lat50=round(float(np.median(lat)), 1), lat95=round(float(np.percentile(lat, 95)), 1),
                  late=int(sum(r[1] for r in rows)), rr=int(sum(1 for r in rows if r[2])))
     cut = now.timestamp() - RECORD_DAYS * 86400
     state["rec"] = {kk: r for kk, r in state["rec"].items() if int(kk.split("|", 1)[0]) >= cut}
@@ -386,7 +389,11 @@ def snapshot_entries(snap: Files, folder: str, by_ds: dict[str, Source], before_
 
 def upstream_entries(files: Files, s: Source, state: dict) -> list[dict]:
     """The series' upstream months (upstream.py) fetched since the last fold, as archive counts of job ``upstream``;
-    ``state["upf"]`` keeps each month's ``fetched`` as folded."""
+    ``state["upf"]`` keeps each month's ``fetched`` as folded. When a series' first months arrive, a day the earlier
+    method (the nightly 75-day audit) counted differently restarts from the month count, so a change of what is counted
+    (IEM: every report, then hours with a routine report) never reads as records withdrawn; a day counted the same
+    keeps its record, fills and restatements included."""
+    fresh = not state.get("upf")
     seen = state.setdefault("upf", {})
     out = []
     for ym, fetched in sorted(((files.read_json(upstream.index_name(s)) or {}).get("months") or {}).items()):
@@ -399,6 +406,15 @@ def upstream_entries(files: Files, s: Source, state: dict) -> list[dict]:
         out.append({"src": s.src, "ds": s.ds, "job": "upstream", "t": doc["fetched"],
                     "win": [f"{doc['win'][0]}T00:00:00Z", f"{doc['win'][1]}T00:00:00Z"],
                     "days": doc["days"], "dh": doc.get("dh") or {}})
+    if fresh and out:
+        first = {}
+        for e in out:  # the earliest month count of each day
+            for d, c in e["days"].items():
+                first.setdefault(d, c)
+        for d, x in state["days"].items():
+            if "up" in x and x.get("hk", "f") == "f" and first.get(d, x["up"]) != x["up"]:  # audit counts only
+                for k in ARCHIVE_FIELDS:
+                    x.pop(k, None)
     return out
 
 
@@ -481,7 +497,7 @@ def fold(files: Files, sources: list[Source], now: datetime, snapshots: Files | 
     out = []
     for s in sources:
         st = state_for((s.src, s.ds))
-        summarize_records(st, now)
+        summarize_records(st, now, hourly=s.audit == "iem_months")
         files.write_json(state_name(s.src, s.ds), st)
         began = s.began.isoformat()
         out.append({

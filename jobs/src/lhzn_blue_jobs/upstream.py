@@ -1,5 +1,6 @@
 """Upstream archive counts over each dataset's whole record, cached by month, for series whose operator keeps an
-archive that no nightly job refetches whole (the Northeast Shelf's buoys and fleet, sources_registry.shelf).
+archive that no nightly job refetches whole (the Northeast Shelf's buoys and fleet, sources_registry.shelf; the
+Sound's CO-OPS, USGS and IEM series, sources_registry.sound).
 
 Each series' ``extra["upstream"]`` names the method and the server:
 
@@ -11,6 +12,15 @@ Each series' ``extra["upstream"]`` names the method and the server:
   can hold fewer records there until NDBC archives the month.
 - ``cdip_times``: CDIP's THREDDS archive for one station: ``waveTime`` of the archived deployments
   (``<st>p1_historic.nc``) and of the current one (``<st>p1_rt.nc``), over OPeNDAP.
+- ``coops_months``, ``usgs_months``, ``iem_months``: the Sound's shore stations and current meter (CO-OPS data API:
+  ``station``, ``product``), river gauges (USGS continuous values: ``usgs_id``, ``parameter``) and airports (IEM's
+  ASOS archive: ``iem_id``). These read values with the jobs' own fetch code, a month per fetch (insitukit splits
+  CO-OPS 6-minute windows at 30 days, so a 31-day month is two requests) or, for IEM, a whole year per request. A
+  record is a time with at least one value, and the day hash is over the records' times and values
+  (``ledger._row_hashes32``, the nightly audit's hash), so a changed value reads as a restatement when the month is
+  counted again. An IEM record is an hour with a routine report (METAR report type 3, counted in the hour it is nearest
+  as the jobs count it; specials are left out): the routine report is the schedule, so a day is complete at 24. USGS
+  requests are paced SERVER_PACE_S apart: the API key allows 1,000 an hour, and the hourly jobs use it too.
 
 Model and satellite archives (sources_registry.archives), where a record is a model cycle, an output time or a file:
 
@@ -60,20 +70,25 @@ from urllib.parse import quote
 import numpy as np
 import pandas as pd
 
-from . import outages
+from . import ledger, outages
 from .sources_registry import Source
 
 log = logging.getLogger(__name__)
 
 UTC = timezone.utc
 ARCHIVE_METHODS = ("s3_cycles", "grid_times", "listing")
-METHODS = ("erddap_times", "cdip_times", *ARCHIVE_METHODS)
+VALUE_METHODS = ("coops_months", "usgs_months", "iem_months")
+METHODS = ("erddap_times", "cdip_times", *ARCHIVE_METHODS, *VALUE_METHODS)
 REFRESH_DAYS = 45
 RELIST_DAYS = 2  # a per-day source's last days, listed again each night
 RUN_REQUESTS = 900
 RUN_SECONDS = 18 * 60
 PACE_S = 1.0
 HISTORIC_DAYS = 28  # CDIP's archived deployments (one request for all of them) are read again after this many days
+PIECE_DAYS = 31  # days per CO-OPS and USGS fetch call (a month)
+SERVER_PACE_S = {"https://api.waterdata.usgs.gov": 6.0}  # the API key allows 1,000 requests an hour, jobs included
+SERVERS = {"coops_months": "https://api.tidesandcurrents.noaa.gov", "usgs_months": "https://api.waterdata.usgs.gov",
+           "iem_months": "https://mesonet.agron.iastate.edu"}
 NDBC = "https://www.ndbc.noaa.gov"
 NDBC_REALTIME = NDBC + "/data/realtime2/{sid}.txt"
 _EMPTY = np.array([], dtype=np.int64)
@@ -146,6 +161,18 @@ class Clients:
     by_server: dict = field(default_factory=dict)
     requests: int = 0
     nbytes: int = 0
+    last: dict = field(default_factory=dict)
+
+    def take(self, server: str) -> None:
+        """One request of a value method (the jobs' own fetch code makes it): the budget, the tally and the pace."""
+        if not self.budget.ok():
+            raise BudgetSpent(server)
+        wait = self.last.get(server, 0.0) + SERVER_PACE_S.get(server, PACE_S) - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        self.budget.spend()
+        self.requests += 1
+        self.last[server] = time.monotonic()
 
     def get(self, server: str, url: str) -> str | None:
         """The body, or None when the server has no records for the query (or no such file)."""
@@ -183,6 +210,7 @@ class Counted:
     via: str
     times: np.ndarray | None = None  # epoch seconds of records
     days: dict | None = None  # or counts per day, when the server counts
+    dh: dict | None = None  # day hashes over times and values (value methods), in place of the time-only hash
 
 
 def erddap_url(up: dict, a: date, b: date) -> str:
@@ -360,6 +388,98 @@ def fetch_unit(cl: Clients, up: dict, a: date | None, today: date) -> np.ndarray
     raise ValueError(f"no unit fetcher for {up['method']}")
 
 
+def _dt(d: date) -> datetime:
+    return datetime(d.year, d.month, d.day, tzinfo=UTC)
+
+
+def _pieces(a: date, b: date, days: int = PIECE_DAYS) -> list[tuple[date, date]]:
+    out, x = [], a
+    while x < b:
+        y = min(x + timedelta(days=days), b)
+        out.append((x, y))
+        x = y
+    return out
+
+
+def value_counted(df: pd.DataFrame | None, a: date, b: date, via: str, value_cols: list[str],
+                  key_col: str | None = None) -> Counted:
+    """Records (times with at least one value, inside [a, b)) and a hash per day over their times, keys and values."""
+    if df is None or df.empty:
+        return Counted(a, b, via, _EMPTY, dh={})
+    t = pd.DatetimeIndex(pd.to_datetime(df["time"], utc=True, errors="coerce"))
+    vals = df[value_cols].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
+    ok = ~t.isna() & ~np.isnan(vals).all(axis=1) & (t >= _dt(a)) & (t < _dt(b))
+    t, vals = t[ok], vals[ok]
+    keys = None
+    if key_col and key_col in df.columns:
+        keys = np.round(pd.to_numeric(df.loc[ok, key_col], errors="coerce").to_numpy(dtype=float), ledger.KEY_DECIMALS)
+    eps = ((t - pd.Timestamp(0, tz="UTC")) // pd.Timedelta(seconds=1)).to_numpy(dtype=np.int64)
+    if not len(eps):
+        return Counted(a, b, via, _EMPTY, dh={})
+    h = pd.Series(ledger._row_hashes32(eps, keys, vals), index=t.strftime("%Y-%m-%d"))
+    return Counted(a, b, via, eps, dh={d: f"{int(x) % 2**32:08x}" for d, x in h.groupby(level=0).sum().items()})
+
+
+def fetch_coops(cl: Clients, up: dict, a: date, b: date) -> Counted:
+    """A CO-OPS product, as the shore and current-meter jobs read it (shore.DATUM; the meter's default bin)."""
+    from insitukit import coops
+
+    from . import shore
+
+    frames = []
+    for lo, hi in _pieces(a, b):
+        cl.take(SERVERS["coops_months"])
+        n0 = coops.request_count
+        frames.append(coops.fetch(up["product"], up["station"], _dt(lo), _dt(hi), datum=shore.DATUM))
+        more = max(0, coops.request_count - n0 - 1)  # insitukit splits 6-minute windows at 30 days
+        cl.requests += more
+        cl.budget.left -= more
+    frames = [f for f in frames if not f.empty]
+    df = pd.concat(frames, ignore_index=True) if frames else None
+    cols = [c for c in (df.columns if df is not None else []) if c not in ("time", "bin", "quality")]
+    return value_counted(df, a, b, SERVERS["coops_months"], cols, "bin" if up["product"] == "currents" else None)
+
+
+def fetch_usgs(cl: Clients, up: dict, a: date, b: date) -> Counted:
+    """A gauge's continuous values, as rivers.continuous reads them (negative discharge left out)."""
+    from . import rivers
+
+    parts = []
+    for lo, hi in _pieces(a, b):
+        cl.take(SERVERS["usgs_months"])
+        parts.append(rivers._continuous(up["usgs_id"], up["parameter"], _dt(lo), _dt(hi), chunk_days=PIECE_DAYS))
+    parts = [p for p in parts if len(p)]
+    if not parts:
+        return value_counted(None, a, b, SERVERS["usgs_months"], ["value"])
+    s = pd.concat(parts).sort_index()
+    s = s[~s.index.duplicated(keep="last")]
+    df = pd.DataFrame({"time": s.index, "value": s.to_numpy()})
+    return value_counted(df, a, b, SERVERS["usgs_months"], ["value"])
+
+
+def fetch_iem(cl: Clients, up: dict, a: date, b: date) -> Counted:
+    """An airport's routine reports, one request: each hour that has one (its time counted as the jobs count it, the
+    report shifted asos.REPORT_SHIFT into the hour it is nearest), with that hour's last routine report's values."""
+    from . import asos
+
+    cl.take(SERVERS["iem_months"])
+    # From the hour before a: its routine report (at about :52) belongs to a's first hour.
+    df = asos._fetch(up["iem_id"], _dt(a) - timedelta(hours=1), _dt(b) - timedelta(hours=1), report_types=("3",))
+    if df.empty:
+        return value_counted(None, a, b, SERVERS["iem_months"], asos.FETCH_VALUES)
+    df = df.assign(time=pd.to_datetime(df["time"], utc=True).dt.floor("h"))
+    df = df[df[asos.FETCH_VALUES].notna().any(axis=1)].groupby("time", as_index=False).last()
+    return value_counted(df, a, b, SERVERS["iem_months"], asos.FETCH_VALUES)
+
+
+FETCHERS = {"coops_months": fetch_coops, "usgs_months": fetch_usgs, "iem_months": fetch_iem}
+
+
+def fetch_window(cl: Clients, up: dict, a: date, b: date) -> Counted:
+    f = FETCHERS.get(up["method"])
+    return f(cl, up, a, b) if f else fetch_erddap(cl, up, a, b)
+
+
 # ---------------------------------------------------------------------------------------------
 # Month objects
 
@@ -406,7 +526,7 @@ def month_doc(s: Source, ym: str, counted: list[Counted], fetched: str, old: dic
                 for k in np.unique(keys):
                     sel = eps[keys == k]
                     days[str(k)] = int(len(sel))
-                    dh[str(k)] = _day_hash(sel)
+                    dh[str(k)] = c.dh[str(k)] if c.dh is not None else _day_hash(sel)
                 modal = _modal(eps) or modal
         via[c.via] = f"{lo.isoformat()}/{hi.isoformat()}"
     if not touched or not days:
@@ -553,7 +673,7 @@ def refresh_recent(files, s: Source, cl: Clients, today: date, fetched: str, hel
         # The current deployment's earlier months, never held, are counted from the same file.
         ms = sorted(set(p.recent) | {m for m in p.missing if _next_month(_start(m)) > lo})
         return _write(files, s, counted, ms, fetched, held)
-    counted = [fetch_erddap(cl, up, a, today)]
+    counted = [fetch_window(cl, up, a, today)]
     if up.get("recent") == "ndbc":
         rt = fetch_ndbc_recent(cl, s.ds, today)
         if rt is not None:
@@ -578,10 +698,16 @@ def refresh_past(files, s: Source, cl: Clients, today: date, fetched: str, held:
         ms = [m for m in months(date.fromisoformat(up["first"]), today) if m not in p.recent and _start(m) < hi]
         return _write(files, s, [Counted(date.fromisoformat(up["first"]), min(hi, today), up["server"], hist)], ms, fetched, held)
     n = 0
-    for a, b in _spans(p.missing, today) + ([(_start(p.rotate), _next_month(_start(p.rotate)))] if p.rotate else []):
-        c = fetch_erddap(cl, up, a, b)
+    # CO-OPS and USGS answer a month per request or two, so their months are fetched and written one at a time (a
+    # first pass stopped part way keeps what it wrote); IEM and ERDDAP answer a year at once.
+    spans = ([(_start(m), min(_next_month(_start(m)), today)) for m in sorted(p.missing)]
+             if up["method"] in ("coops_months", "usgs_months") else _spans(p.missing, today))
+    for a, b in spans + ([(_start(p.rotate), _next_month(_start(p.rotate)))] if p.rotate else []):
+        c = fetch_window(cl, up, a, b)
         ms = [m for m in months(a, b) if m not in p.recent]
         n += _write(files, s, [c], ms, fetched, held)
+        if up["method"] in VALUE_METHODS:
+            files.write_json(index_name(s), {"months": dict(sorted(held.items()))})
     return n
 
 

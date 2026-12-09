@@ -41,6 +41,8 @@ WINDOW_DAYS = 100
 FETCH_HOURS = 72
 REPORT_SHIFT = pd.Timedelta(minutes=10)  # the routine report at :52 belongs to the next hour
 COLUMNS = ["air_f", "wind_kt", "gust_kt", "dir_deg", "pressure_mb"]
+FETCH_VALUES = ["air_c", "wind_kt", "gust_kt", "dir_deg", "pressure_mb"]  # _fetch's value columns
+ROUTINE, SPECIAL = "3", "4"  # IEM's METAR report types
 INHG_TO_MB = 33.8639
 SPACING_S = 2.0
 
@@ -54,14 +56,15 @@ def fetch(iem_id: str, start: datetime, end: datetime) -> pd.DataFrame:
     """``_fetch``, recorded as one poll in the receipt ledger (ledger.py)."""
     with ledger.poll("iem-asos", iem_id, start, end) as p:
         df = _fetch(iem_id, start, end)
-        p.received(df, key_col=None, value_cols=["air_c", "wind_kt", "gust_kt", "dir_deg", "pressure_mb"])
+        p.received(df, key_col=None, value_cols=FETCH_VALUES)
     return df
 
 
-def _fetch(iem_id: str, start: datetime, end: datetime) -> pd.DataFrame:
-    """The station's reports between start and end, in the shore stations' working columns (temperature in C)."""
+def _fetch(iem_id: str, start: datetime, end: datetime, report_types: tuple = (ROUTINE, SPECIAL)) -> pd.DataFrame:
+    """The station's reports from start's hour through end's, in the shore stations' working columns (temperature in
+    C); routine and special reports unless ``report_types`` says otherwise."""
     params = [("station", iem_id), ("tz", "Etc/UTC"), ("format", "onlycomma"), ("latlon", "no"), ("missing", "M"),
-              ("trace", "T"), ("direct", "no"), ("report_type", "3"), ("report_type", "4")]
+              ("trace", "T"), ("direct", "no"), *[("report_type", r) for r in report_types]]
     params += [("data", d) for d in ("tmpf", "sknt", "gust", "drct", "mslp", "alti")]
     params += [("year1", start.year), ("month1", start.month), ("day1", start.day), ("hour1", start.hour), ("minute1", 0),
                ("year2", end.year), ("month2", end.month), ("day2", end.day), ("hour2", end.hour), ("minute2", 59)]

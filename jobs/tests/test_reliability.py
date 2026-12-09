@@ -188,7 +188,7 @@ def test_audit_coops_poll_per_chunk(tmp_path, monkeypatch):
         return pd.DataFrame({"time": pd.to_datetime([a], utc=True), product: [1.0]})
 
     monkeypatch.setattr(coops, "fetch", fake)
-    src = next(s for s in all_sources() if s.key == "coops/8516945/water_temperature")
+    src = next(s for s in all_sources() if s.src == "coops" and s.audit == "coops")  # the Piscataqua: still audited nightly
     reliability.audit_one(src, date(2026, 12, 7))
     assert len(calls) == len(reliability._chunks(max(src.began, date(2026, 12, 7) - timedelta(days=reliability.AUDIT_DAYS)), date(2026, 12, 7)))
     assert all(e["src"] == "coops" and e["ds"] == src.ds and "days" in e for e in ledger._entries)

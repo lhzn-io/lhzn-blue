@@ -6,8 +6,9 @@ the provider publishes at: a day of a series is complete only when it holds 8640
 cadence is not fixed (``None``), the reliability job states the interval it observes instead of a completeness figure.
 ``began`` is the day this site's fetch code for the provider first ran; days before it are not measured. ``audit``
 says how the provider's archive is counted: ``history`` (the nightly whole-record refetch already counts every day),
-``coops``, ``usgs``, ``neracoos``, ``iem`` (the reliability job counts the archive itself), ``erddap_times`` or
-``cdip_times`` (the reliability job counts the operator's archive by month over the whole record, upstream.py), or
+``coops``, ``usgs``, ``neracoos``, ``iem`` (the reliability job counts the archive itself), ``erddap_times``,
+``cdip_times``, ``coops_months``, ``usgs_months`` or ``iem_months`` (the reliability job counts the operator's archive
+by month over the whole record, upstream.py), or
 ``none`` (no archive to count: models by cycle, alerts).
 
 Where a series' cadence changed over its record, ``extra["cadences"]`` lists ``[first day, seconds]`` pairs in order;
@@ -143,10 +144,65 @@ def sound() -> list[Source]:
             out.append(Source("lisicos", st["turbidity"]["dataset"], f"{st['name']}, turbidity", "lis", "Buoys: water",
                               "obs", LISICOS_WATER, BEGAN["lisicos"], "history", *pos))
     shore = _read("shore.json")
-    out += _coops("lis", shore["stations"], shore.get("meters", []))
-    out += _usgs("lis", _read("rivers.json")["gauges"])
-    out += _asos("lis", _read("asos.json")["stations"])
-    return out
+    archived = _coops("lis", shore["stations"], shore.get("meters", []))
+    archived += _usgs("lis", _read("rivers.json")["gauges"])
+    archived += _asos("lis", _read("asos.json")["stations"])
+    return out + [_counted_by_month(s) for s in archived]
+
+
+# The Sound's CO-OPS, USGS and IEM series are counted on the provider's archive by month over the whole record
+# (upstream.py), from each series' first record day. Found 2026-12-08: CO-OPS by a one-day probe per year, then per
+# month, then the first month's counts; USGS from its time-series metadata (continuous values from 1990-10-01 at most
+# gauges); IEM from its network's archive_begin.
+SOUND_FIRST = {
+    "coops/8516945/water_temperature": "1998-11-01", "coops/8516945/air_temperature": "1998-11-01",
+    "coops/8516945/wind": "1998-11-01", "coops/8516945/air_pressure": "1998-11-01", "coops/8516945/water_level": "1998-11-01",
+    "coops/8467150/water_temperature": "1999-03-01", "coops/8467150/air_temperature": "2008-08-01",
+    "coops/8467150/wind": "2008-08-01", "coops/8467150/air_pressure": "2008-08-01", "coops/8467150/water_level": "1996-01-01",
+    "coops/8465705/water_temperature": "1999-11-01", "coops/8465705/air_temperature": "1999-11-01",
+    "coops/8465705/wind": "1999-11-01", "coops/8465705/air_pressure": "1999-11-01", "coops/8465705/water_level": "1999-11-01",
+    "coops/8461490/water_temperature": "1995-06-01", "coops/8461490/air_temperature": "2010-04-01",
+    "coops/8461490/air_pressure": "2008-11-01", "coops/8461490/water_level": "1996-01-01",
+    "coops/nl0101/currents": "2012-10-01",
+    "usgs/01302020/00060": "2007-10-01", "usgs/01304000/00060": "2007-10-01", "usgs/01205500/00060": "1990-10-01",
+    "usgs/01208500/00060": "1990-10-01", "usgs/01196500/00060": "1990-10-01", "usgs/01184000/00060": "1990-10-01",
+    "usgs/01184000/63680": "2019-08-02", "usgs/01122500/00060": "1990-10-01", "usgs/01127500/00060": "1990-10-01",
+    "usgs/01127000/00060": "1990-10-01", "usgs/01118500/00060": "1990-10-01",
+    "iem-asos/BDR": "1942-12-08", "iem-asos/HVN": "1948-01-01",
+}
+# Cadence eras, from the first pass's most common spacing per month (runs of 3 months or more, month resolution):
+# hourly CO-OPS meteorology and water temperature until 2000 to 2007, hourly or 30-minute USGS values until 1995 to 1997,
+# 3-hourly airport reports from 1965.
+SOUND_CADENCES: dict[str, list] = {
+    "coops/8461490/water_temperature": [["1995-06-01", 3600], ["2007-07-01", 360]],
+    "coops/8465705/air_pressure": [["1999-11-01", 3600], ["2004-05-01", 360]],
+    "coops/8465705/air_temperature": [["1999-11-01", 3600], ["2004-05-01", 360], ["2005-02-01", 3600], ["2005-06-01", 360]],
+    "coops/8465705/water_temperature": [["1999-11-01", 3600], ["2004-05-01", 360]],
+    "coops/8465705/wind": [["1999-11-01", 3600], ["2004-07-01", 360]],
+    "coops/8467150/water_temperature": [["1999-03-01", 3600], ["2007-02-01", 360]],
+    "coops/8516945/air_pressure": [["1998-11-01", 360], ["1999-03-01", 3600], ["2002-03-01", 360]],
+    "coops/8516945/air_temperature": [["1998-11-01", 360], ["1999-03-01", 3600], ["2002-03-01", 360]],
+    "coops/8516945/water_temperature": [["1998-11-01", 360], ["1999-03-01", 3600], ["2000-10-01", 360]],
+    "coops/8516945/wind": [["1998-11-01", 3600], ["2002-05-01", 360]],
+    "usgs/01118500/00060": [["1990-10-01", 3600], ["1997-07-01", 900]],
+    "usgs/01122500/00060": [["1990-10-01", 1800], ["1995-10-01", 900]],
+    "usgs/01127500/00060": [["1990-10-01", 1800], ["1997-06-01", 900]],
+    "usgs/01196500/00060": [["1990-10-01", 1800], ["1995-10-01", 900]],
+    "iem-asos/BDR": [["1942-12-08", 3600], ["1965-03-01", 10800], ["1970-01-01", 3600]],
+    "iem-asos/HVN": [["1948-01-01", 3600], ["1965-01-01", 10800], ["1973-01-01", 3600]],
+}
+MONTH_METHODS = {"coops": "coops_months", "usgs": "usgs_months", "iem-asos": "iem_months"}
+
+
+def _counted_by_month(s: Source) -> Source:
+    """A Sound series with a first record day in SOUND_FIRST, moved from the nightly 75-day audit to the month counts."""
+    first = SOUND_FIRST.get(s.key)
+    if first is None:
+        return s
+    method = MONTH_METHODS[s.src]
+    cad = SOUND_CADENCES.get(s.key)
+    extra = {**s.extra, "upstream": {"method": method, "first": first, **s.extra}, **({"cadences": cad} if cad else {})}
+    return Source(s.src, s.ds, s.label, s.region, s.group, s.kind, s.cadence_s, s.began, method, s.lat, s.lon, extra)
 
 
 def region() -> list[Source]:

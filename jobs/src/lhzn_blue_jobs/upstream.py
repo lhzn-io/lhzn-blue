@@ -734,7 +734,10 @@ def refresh(files, sources: list[Source], now: datetime, budget: Budget | None =
                 tally[s.key][0] += cl.requests - r0
                 tally[s.key][1] += time.monotonic() - t0
                 tally[s.key][2] += cl.nbytes - b0
-                files.write_json(index_name(s), {"months": dict(sorted(held.items()))})
+                try:
+                    files.write_json(index_name(s), {"months": dict(sorted(held.items()))})
+                except Exception as exc:  # a refused write is a fault of this series; the fold still runs
+                    outages.record(failed, f"upstream {s.key} index", exc, log)
     for key, (r, sec, nb, nm) in tally.items():
         if r:
             log.info("upstream %s: %d requests, %.1f s, %.2f MB, %d months written", key, r, sec, nb / 1e6, nm)

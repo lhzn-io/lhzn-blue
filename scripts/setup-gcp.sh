@@ -77,7 +77,8 @@ gcloud storage buckets add-iam-policy-binding "gs://$SNAP_BUCKET" "${P[@]}" \
 rm -f "$WAVES_COND"
 # The reliability job (reliability.py) reads and lists the receipt ledger (LEDGER_STORE) and rewrites its own
 # summaries there each night. Read and list: the whole ledger prefix. Read, write and replace: only the state
-# files, fold.json and reliability.json; the poll objects stay create-only, so no job can change or delete them.
+# files, fold.json, reliability.json and the upstream/ month counts (upstream.py); the poll objects stay
+# create-only, so no job can change or delete them.
 LEDGER_STORE="${LEDGER_STORE:-${FORECAST_STORE%/*}/ledger}"
 LED_PREFIX="${LEDGER_STORE#gs://$SNAP_BUCKET}"; LED_PREFIX="${LED_PREFIX#/}"; LED_PREFIX="${LED_PREFIX%/}"
 LEDGER_COND="$(mktemp)"
@@ -88,8 +89,8 @@ JSON
 gcloud storage buckets add-iam-policy-binding "gs://$SNAP_BUCKET" "${P[@]}" \
   --member "serviceAccount:$JOB_SA" --role roles/storage.objectViewer --condition-from-file "$LEDGER_COND" >/dev/null
 cat > "$LEDGER_COND" <<JSON
-{"title": "ledger-summaries-write", "description": "Replace the reliability job's own summaries (reliability.py)",
- "expression": "resource.type == \"storage.googleapis.com/Object\" && (resource.name.startsWith(\"$O$LED_PREFIX/state/\") || resource.name == \"$O$LED_PREFIX/fold.json\" || resource.name == \"$O$LED_PREFIX/reliability.json\")"}
+{"title": "ledger-summaries-write", "description": "Replace the reliability job's own summaries and upstream counts (reliability.py, upstream.py)",
+ "expression": "resource.type == \"storage.googleapis.com/Object\" && (resource.name.startsWith(\"$O$LED_PREFIX/state/\") || resource.name.startsWith(\"$O$LED_PREFIX/upstream/\") || resource.name == \"$O$LED_PREFIX/fold.json\" || resource.name == \"$O$LED_PREFIX/reliability.json\")"}
 JSON
 gcloud storage buckets add-iam-policy-binding "gs://$SNAP_BUCKET" "${P[@]}" \
   --member "serviceAccount:$JOB_SA" --role roles/storage.objectUser --condition-from-file "$LEDGER_COND" >/dev/null

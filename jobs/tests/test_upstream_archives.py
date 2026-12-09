@@ -185,3 +185,17 @@ def test_rolling_axis_keeps_days_the_server_dropped(tmp_path, monkeypatch):
     upstream.refresh(files, [s], NOW + timedelta(days=1))
     nov = files.read_json(upstream.month_name(s, "2026-11"))["days"]
     assert nov["2026-11-21"] == 24 and nov["2026-11-26"] == 24
+
+
+def test_a_refused_write_is_a_fault_not_a_crash(tmp_path, monkeypatch):
+    files = reliability.Files(str(tmp_path))
+    fake(monkeypatch, lambda url: "time\nUTC\n2026-12-01T09:00:00Z\n")
+    s = arch(86400, method="grid_times", per="whole", per_day=True, first="2026-12-01",
+             axes=[{"server": "https://cw.example/erddap", "dataset": "X"}])
+
+    def refuse(rel, doc):
+        raise PermissionError(f"403 on {rel}")
+
+    monkeypatch.setattr(files, "write_json", refuse)
+    failed = upstream.refresh(files, [s], NOW)
+    assert set(failed) == {"upstream test-model/archive", "upstream test-model/archive index"}

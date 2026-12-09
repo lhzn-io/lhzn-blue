@@ -526,7 +526,10 @@ def run(now: datetime, audit_sources: bool = True) -> list[str]:
     files = Files(root)
     failed = audit(sources, now.date()) if audit_sources else []
     if audit_sources:  # the operator archives counted by month over whole records (upstream.py)
-        failed += upstream.refresh(files, sources, now)
+        try:
+            failed += upstream.refresh(files, sources, now)
+        except Exception as exc:  # the fold runs regardless; the job still fails at the end
+            outages.record(failed, "upstream refresh", exc, log)
     ledger.flush()  # the audit's polls, so the fold reads them with the rest
     snap_root = os.environ.get(SNAPSHOT_ENV, "").strip()
     fold(files, sources, now, Files(snap_root) if snap_root else None)

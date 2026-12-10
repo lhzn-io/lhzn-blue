@@ -1374,7 +1374,7 @@ async function syncFleet(): Promise<void> {
 async function syncMeters(): Promise<void> {
   if (!PARTS.meters || (VK !== "meters" && !METERS)) return;
   METERS ??= await PARTS.meters();
-  await METERS.show(VK === "meters", document.getElementById("meters-view"), { syncUrl: () => syncUrl(true), redrawStatus: () => statusGrid(STATIONS) });
+  await METERS.show(VK === "meters", document.getElementById("meters-view"), { syncUrl: () => syncUrl(true), redrawStatus: () => statusGrid(STATIONS), months: LINK.get("months") });
 }
 
 /** Tab clicks and arrow keys on the overview table (wired once; the table itself is redrawn often). */
@@ -2060,6 +2060,8 @@ function linkUrl(plot?: string): string {
   if (lt) p.set("t", lt);
   if (PLOT_PAGE && PLOT_DEPTH) p.set("depth", PLOT_DEPTH.toLowerCase()); // a plot page's depth tab
   if (VK === "fleet") for (const [k, v] of FLEET?.linkParams() ?? []) p.set(k, v); // the Bottom view's mode and window
+  // The coverage strip's months; the link's own until the view's module has read them.
+  if (VK === "meters") for (const [k, v] of METERS ? METERS.linkParams() : LINK.get("months") ? [["months", LINK.get("months")!]] : []) p.set(k, v);
   // A link to one plot ("WLIS-yoy") keeps the depth its tabs show, where that is not the first.
   const [, pid, pkey] = /^([A-Z0-9]+)-([a-z0-9]+)$/.exec(plot ?? "") ?? [];
   const pd = !PLOT_PAGE && pid && FIGS[pkey as Kind]?.depthTabs ? STATIONS.find((s) => s.meta.id === pid) : undefined;

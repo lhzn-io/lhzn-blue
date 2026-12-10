@@ -405,8 +405,28 @@ function hoursIn(s: Station, a: number, b: number): number {
   return n;
 }
 
-/** The months chosen on the coverage strip, first and last (inclusive), or none. */
+/** A link's months: "201401" (one month) or "201401-201506" (first and last, inclusive), absolute UTC months. */
+function parseMonths(v: string | null): [number, number] | null {
+  const m = /^(\d{4})(\d{2})(?:-(\d{4})(\d{2}))?$/.exec(v ?? "");
+  const valid = (y?: string, mo?: string) => y == null || (Number(y) >= 1990 && Number(mo) >= 1 && Number(mo) <= 12);
+  if (!m || !valid(m[1], m[2]) || !valid(m[3], m[4])) return null;
+  const a = Number(m[1]) * 12 + Number(m[2]) - 1;
+  const b = m[3] ? Number(m[3]) * 12 + Number(m[4]) - 1 : a;
+  const [lo, hi] = [Math.min(a, b), Math.min(Math.max(a, b), thisMonth())];
+  return lo <= hi ? [lo, hi] : null; // a range wholly after this month reads as none
+}
+
+const monthCode = (m: number) => `${Math.floor(m / 12)}${String((m % 12) + 1).padStart(2, "0")}`;
+
+/** The months chosen on the coverage strip, first and last (inclusive), or none; a link's `months` sets them. */
 let RANGE: [number, number] | null = null;
+let LINK_READ = false;
+
+/** The view's part of the page's address: the chosen months ("months=201401-201506"). */
+export function linkParams(): [string, string][] {
+  if (!RANGE) return [];
+  return [["months", RANGE[0] === RANGE[1] ? monthCode(RANGE[0]) : `${monthCode(RANGE[0])}-${monthCode(RANGE[1])}`]];
+}
 /** The per-station chart lists only the stations inside the map's view. */
 let IN_VIEW = false;
 /** The coverage strips' shared month axis: from the earliest station's first month to this month. */
@@ -506,6 +526,7 @@ function hookCoverage(svg: SVGSVGElement): void {
     from = null;
     render();
     void syncMap();
+    HOST?.syncUrl();
   });
 }
 
@@ -711,6 +732,7 @@ function render(): void {
     RANGE = null;
     render();
     void syncMap();
+    HOST?.syncUrl();
   });
   EL.querySelector(".meters-each")?.addEventListener("toggle", () => drawEach());
   EL.querySelector<HTMLInputElement>(".meters-inview")?.addEventListener("change", (ev) => {
@@ -737,9 +759,13 @@ export function statusHtml(): string {
 }
 
 /** Show or hide the view: its panel in `el` (the page's section area) and its map layers. */
-export async function show(on: boolean, el: HTMLElement | null, host: { syncUrl(): void; redrawStatus(): void }): Promise<void> {
+export async function show(on: boolean, el: HTMLElement | null, host: { syncUrl(): void; redrawStatus(): void; months?: string | null }): Promise<void> {
   ON = on;
   HOST = host;
+  if (!LINK_READ) {
+    LINK_READ = true;
+    RANGE = parseMonths(host.months ?? null); // the page's link, once
+  }
   // The stations' pins hide while the view is on: its own dots include every buoy that carried a current meter.
   document.documentElement.classList.toggle("meters-on", on);
   if (!on) {
@@ -758,4 +784,5 @@ export async function show(on: boolean, el: HTMLElement | null, host: { syncUrl(
   if (!ON) return;
   render();
   await syncMap();
+  if (RANGE) host.syncUrl(); // a linked range clamped to this month reads back as it stands
 }

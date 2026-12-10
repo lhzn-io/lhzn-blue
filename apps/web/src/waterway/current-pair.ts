@@ -14,7 +14,9 @@
  * filled from another.
  *
  * Where SMAST has posted it, NECOFS's hindcast (its daily history, the model's record after the fact, about a day
- * late) is a line of its own up to the plot's time (forecast/necofs-hindcast); a day not posted is left empty. */
+ * late) is a line of its own up to the plot's time (forecast/necofs-hindcast); a day not posted is left empty. At a
+ * past time it goes on past the time, drawn like the latest run and labeled as after it. The legend lists the
+ * lines drawn. */
 import type { Area, Glyph, Line } from "@lhzn-io/timecharts/chart";
 import { DAY, getJson, grid, HOUR } from "@lhzn-io/timecharts/series";
 import { compass } from "@lhzn-io/timecharts/wind-dir";
@@ -96,9 +98,11 @@ function loadRuns(): Promise<Runs | null> {
 const daysTo = (t: number, back: number): string[] =>
   Array.from({ length: back + 1 }, (_, k) => new Date((t - (back - k) * DAY) * 1000).toISOString().slice(0, 10));
 
-/** NECOFS's hindcast days from 4 days before a time through its day, as runs (issued: none); null where none is posted. */
-async function loadHindcast(t: number): Promise<Runs | null> {
-  const got = (await Promise.all(daysTo(t, 4).map((d) => archivedDay<HindDay>("necofs-hindcast", d)))).filter((h): h is HindDay => !!h?.u);
+/** NECOFS's hindcast days from 4 days before a time through `ahead` days after it, as runs (issued: none); null where
+ * none is posted. */
+async function loadHindcast(t: number, ahead = 0): Promise<Runs | null> {
+  const days = daysTo(t + ahead * DAY, 4 + ahead);
+  const got = (await Promise.all(days.map((d) => archivedDay<HindDay>("necofs-hindcast", d)))).filter((h): h is HindDay => !!h?.u);
   if (!got.length) return null;
   return { encoding: got[0].encoding, runs: got.map((h) => ({ ...h, issued: NaN, t0: Date.parse(h.t0) / 1000 })) };
 }
@@ -155,7 +159,7 @@ function pairAt(lat: number, lon: number): Pair {
         q.radar = v ? v.radar : null;
         q.runs = v ? v.runs : null;
       }, "archived days");
-      settle(loadHindcast(asOf), (v) => (q.hind = v), "hindcast");
+      settle(loadHindcast(asOf, 2), (v) => (q.hind = v), "hindcast"); // through the window's end, 2 days on
     } else {
       settle(loadHindcast(Date.now() / 1000), (v) => (q.hind = v), "hindcast");
       settle(loadLatest(lat, lon), (v) => (q.latest = v), "latest run");
@@ -305,8 +309,10 @@ export const CURRENT_PAIR: Fig = {
     const latestAt = (t: number) => (p.latest ? lerp(p.latest, t) : null);
     const aheadAt = (t: number) => (cell >= 0 ? dayAhead(p.runs, cell, t) : null);
     // The hindcast up to the plot's time (the time bar's, at a past time): it was posted a day or so after each hour.
+    // At a past time it goes on after that time as a line of its own (from the hour before, so the two join).
     const hindTo = asOfNow();
     const hindcastAt = (t: number) => (cell >= 0 && t <= hindTo ? hindAt(p.hind, cell, t) : null);
+    const hindAfter = (t: number) => (asOf && cell >= 0 && t >= Math.floor(hindTo / HOUR) * HOUR ? hindAt(p.hind, cell, t) : null);
     const val = (x: { u: number; v: number } | null) => (x ? along(x.u, x.v) : NaN);
     const measured = (t: number, clean: boolean | null) => {
       const x = hourly.get(t);
@@ -326,6 +332,7 @@ export const CURRENT_PAIR: Fig = {
       { ys: xs.map((t) => val(latestAt(t))), color: model, width: 1.6, dash: "6 3", label: "NECOFS, latest run", fmt },
       { ys: xs.map((t) => val(aheadAt(t))), color: model, width: 1.2, opacity: 0.7, dash: "2 3", label: "NECOFS, a day ahead", fmt },
       { ys: xs.map((t) => val(hindcastAt(t))), color: model, width: 1.2, opacity: 0.5, label: "NECOFS, hindcast", fmt },
+      { ys: xs.map((t) => val(hindAfter(t))), color: model, width: 1.6, dash: "6 3", label: "NECOFS, hindcast after this time", fmt },
       // A faint line joins consecutive radar hours only (a missing hour breaks it), so the tide reads through the dots.
       { ys: xs.map((t) => measured(t, null)), color: P.now, width: 1, opacity: 0.35, label: "HF radar, hourly", tip: false },
       { ys: xs.map((t) => measured(t, true)), color: P.now, dots: true, label: "HF radar, measured", fmt },
@@ -334,7 +341,8 @@ export const CURRENT_PAIR: Fig = {
       { ys: xs.map((t) => { const x = hourly.get(t); return x ? toward(x.u, x.v) : NaN; }), color: P.now, label: "Measured toward", hidden: true, fmt: (v) => `${compass(v)} (${Math.round(v)}°)` },
       { ys: xs.map((t) => { const x = latestAt(t); return x ? toward(x.u, x.v) : NaN; }), color: model, label: "Model toward", hidden: true, fmt: (v) => `${compass(v)} (${Math.round(v)}°)` },
     ];
-    // Arrows: the current's direction (where the water goes), gold where measured, the model's dashed after.
+    // Arrows: the current's direction (where the water goes), gold where measured, the model's dashed after: the latest
+    // run, else (at a past time, after it) the hindcast.
     const glyphs: Glyph[] = [];
     const lastRadar = p.radar?.at.length ? p.radar.at[p.radar.at.length - 1].t : -Infinity;
     for (let t = Math.ceil(x0 / HOUR) * HOUR; t <= x1; t += HOUR) {
@@ -344,9 +352,9 @@ export const CURRENT_PAIR: Fig = {
         continue;
       }
       if (t <= lastRadar) continue;
-      const m = latestAt(t);
+      const run = latestAt(t), m = run ?? hindAfter(t);
       if (!m) continue;
-      glyphs.push({ x: t, deg: toward(m.u, m.v), color: model, dashed: true, faint: Math.hypot(m.u, m.v) < 10, title: `current forecast toward ${compass(toward(m.u, m.v))}` });
+      glyphs.push({ x: t, deg: toward(m.u, m.v), color: model, dashed: true, faint: Math.hypot(m.u, m.v) < 10, title: `current ${run ? "forecast" : "in the hindcast"} toward ${compass(toward(m.u, m.v))}` });
     }
     const axisNote = axis ? `flood toward ${Math.round(toward(axis.ax, axis.ay))}° (the ${axis.from === "radar" ? "radar's" : "model's"} principal axis)` : "";
     const radarNote =
@@ -364,10 +372,15 @@ export const CURRENT_PAIR: Fig = {
       ["HF radar, edge or weak geometry", P.now, 0.4, "edge or weak geometry"],
       ["NECOFS, a day ahead", model, 0.7, "NECOFS, forecast a day ahead"],
       ["NECOFS, hindcast", model, 0.5, "NECOFS, hindcast (posted a day later)"],
+      ["NECOFS, hindcast after this time", model, 1, "NECOFS, hindcast after the as-of time"],
       ["NECOFS, latest run", model, 1, "NECOFS, latest run"],
       ["", P.miss, 1, "shaded: the miss"],
       ["", P.now, 1, "arrows: the current's direction"],
     ];
+    // The legend lists what is drawn: a line with a value in the window, the shading where it has any, the arrows.
+    const hasLine = (label: string) => lines.some((l) => l.label === label && l.ys.some(Number.isFinite));
+    const shown = legend.filter(([l, , , text]) =>
+      l ? hasLine(l) : text === "shaded: the miss" ? area.lo.some(Number.isFinite) : glyphs.length > 0);
     return {
       opts: {
         xs,
@@ -388,7 +401,7 @@ export const CURRENT_PAIR: Fig = {
             : "The current data are loading.",
       },
       // An empty plot (a past time its records do not reach) lists nothing: its message says why.
-      legend: !drawn ? [] : p.radar === null ? legend.filter(([l]) => !l.startsWith("HF radar") && l !== "NECOFS, a day ahead" && l !== "NECOFS, hindcast") : legend,
+      legend: !drawn || none ? [] : shown,
       note: [axisNote, radarNote, runsNote].filter(Boolean).join(" &middot; "),
     };
   },

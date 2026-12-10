@@ -51,7 +51,7 @@ def fake_clients(monkeypatch, server):
 
 
 def test_shelf_sources_keyed_as_the_ledger_polls_them():
-    shelf = [s for s in all_sources() if s.region == "nes"]
+    shelf = [s for s in all_sources() if s.region == "nes" and not s.group.startswith("Current meters")]  # shelf_currents: test_shelf_currents.py
     buoys = [s for s in shelf if s.src == "ndbc"]
     fleet = [s for s in shelf if s.src == "ondeckdata"]
     assert len(buoys) == 21 and len(fleet) == 5

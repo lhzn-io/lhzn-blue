@@ -63,6 +63,11 @@
     "NOAA National Data Buoy Center, with buoys of NERACOOS, CDIP (Scripps Institution of Oceanography), the University of New Hampshire, the U.S. Army Corps of Engineers and the UNC Coastal Studies Institute",
     "Bottom observations: FIShBOT (CFRF, NOAA), with eMOLT (NOAA NEFSC and the Gulf of Maine Lobster Foundation), MCFAS, the CFRF fleets, Maine DMR and IOOS Glider DAC gliders (Rutgers, Stony Brook, OOI), served by the CFRF ondeckdata ERDDAP; thanks to the captains and crews of the participating vessels",
     "NOAA HRRR forecast at the buoys",
-    "Map layers: DOPPIO (Rutgers University Ocean Modeling Group, for MARACOOS) surface currents; NOAA GFS 10 m wind; NOAA GFS-Wave significant wave height; NASA JPL MUR SST (via NOAA CoastWatch), cut to the sea with NOAA ETOPO 2022"
-  ]
+    "Map layers: DOPPIO (Rutgers University Ocean Modeling Group, for MARACOOS) surface currents; NOAA GFS 10 m wind; NOAA GFS-Wave significant wave height; NASA JPL MUR SST (via NOAA CoastWatch), cut to the sea with NOAA ETOPO 2022",
+    "Current meters and profilers: NOAA CO-OPS (PORTS and current surveys), NERACOOS (University of Maine), South Fork Wind, Sunrise Wind, Empire Wind and Coastal Virginia Offshore Wind buoys (served by NERACOOS), CDIP (Scripps Institution of Oceanography) with the U.S. Army Corps of Engineers, NOAA NDBC, and the Ocean Observatories Initiative Coastal Pioneer Array (U.S. National Science Foundation)"
+  ],
+  "shelf_currents": {
+    "registry": "shelf-currents.json",
+    "comment": "Hourly poll of the live current meters and profilers (shelf_currents.live): their year files and station list on the tile store (shelf/v1/currents/), their newest reading and poll status in live.json."
+  }
 }

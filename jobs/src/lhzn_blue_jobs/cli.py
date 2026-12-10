@@ -19,7 +19,7 @@ from . import build, ledger, merlin, outages, rivers, shore, tides, turbidity, u
 
 def _main() -> None:
     parser = argparse.ArgumentParser(prog="lhzn-blue-jobs")
-    parser.add_argument("command", choices=["history", "live", "latest", "fields", "shelf", "shelf-wind", "shelf-waves", "shelf-mur", "waves-days", "held-days", "forecast-days", "shelf-days", "shelf-prov", "shelf-sst", "shelf-obs", "shelf-pane", "shelf-week", "snapshot", "forecast", "forecast-backfill", "gfs-backfill", "hrdps-backfill", "hrrr-history-seed", "hrrr-wind-backfill", "panels", "region-live", "region-daily", "region-wind", "region-fleet", "import-verification", "import-archive", "import-waves", "import-weather", "hfradar", "reliability"])
+    parser.add_argument("command", choices=["history", "live", "latest", "fields", "shelf", "shelf-wind", "shelf-waves", "shelf-mur", "waves-days", "held-days", "forecast-days", "shelf-days", "shelf-prov", "shelf-sst", "shelf-obs", "shelf-pane", "shelf-week", "snapshot", "forecast", "forecast-backfill", "gfs-backfill", "hrdps-backfill", "hrrr-history-seed", "hrrr-wind-backfill", "panels", "region-live", "region-daily", "region-wind", "region-fleet", "import-verification", "import-archive", "import-waves", "import-weather", "hfradar", "reliability", "shelf-currents-registry", "shelf-currents-history", "shelf-currents-publish", "shelf-currents-upstream"])
     parser.add_argument(
         "--out",
         default=os.environ.get("LHZN_BLUE_OUT", "out"),
@@ -82,6 +82,12 @@ def _main() -> None:
     parser.add_argument("--fold-only", action="store_true", help="reliability: fold the ledger without reading the archives")
     parser.add_argument("--refetch", help="reliability: count these series' months again from upstream, then fold "
                         "(comma-separated src/ds patterns, e.g. ndbc/44*,coops/8516945*; months from --start to --end, YYYY-MM)")
+    parser.add_argument("--currents-cache", default=os.environ.get("LHZN_BLUE_CURRENTS_CACHE", str(Path.home() / ".cache" / "lhzn-blue" / "shelf-currents")),
+                        help="shelf-currents-*: the first pass's chunks, request log and metadata cache (env LHZN_BLUE_CURRENTS_CACHE)")
+    parser.add_argument("--budget", type=int, help="shelf-currents-history: at most this many requests this run")
+    parser.add_argument("--only", help="shelf-currents-*: comma-separated station ids (default all)")
+    parser.add_argument("--profiles-from", help="shelf-currents-history: PORTS meters' past at their real-time bin only, "
+                        "every bin from this day on (YYYY-MM-DD; default every bin throughout)")
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args()
     ledger.start(args.command)
@@ -240,6 +246,8 @@ def _main() -> None:
             parser.error("shelf-obs needs --span FIRST:LAST")
         first, last = args.span.split(":", 1)
         _failed.extend(shelf_obs.backfill(store, first, last))
+    elif args.command.startswith("shelf-currents"):
+        _failed.extend(_shelf_currents(args, store))
     elif args.command == "forecast":
         from . import forecast  # forcingkit's HRRR reader is needed only here
 
@@ -402,6 +410,55 @@ def _shore(step, what: str = "shore") -> None:
         step()
     except Exception as exc:  # the buoy files are already written
         outages.record(_failed, what, exc, logging.getLogger(f"lhzn_blue_jobs.{what}"))
+
+
+def _shelf_currents(args, store) -> list[str]:
+    """shelf-currents-registry (stations/shelf-currents.json from the operators' metadata), shelf-currents-history
+    (the resumable first pass), shelf-currents-publish (year files and the station list on the tile store) and
+    shelf-currents-upstream (the pass's month counts for the coverage page, in the ledger store, LEDGER_STORE)."""
+    import json
+
+    import pandas as pd
+
+    from . import shelf_currents as sc, tiles
+
+    cache = Path(args.currents_cache)
+    client = sc.Client(cache=cache)
+    log = logging.getLogger("lhzn_blue_jobs.shelf_currents")
+    if args.command == "shelf-currents-registry":
+        from . import shelf_currents_registry
+
+        sc.REGISTRY.write_text(json.dumps(shelf_currents_registry.build(client), indent=1) + "\n")
+        log.warning("registry written: %s (%s)", sc.REGISTRY, client.summary())
+        return []
+    stations = sc.load()
+    if args.only:
+        keep = set(args.only.split(","))
+        stations = [s for s in stations if s["id"] in keep]
+    p = sc.Pass(cache, client)
+    if args.command == "shelf-currents-history":
+        profiles_from = pd.Timestamp(args.profiles_from, tz="UTC") if args.profiles_from else None
+        got = p.run(stations, pd.Timestamp.now(tz="UTC"), budget=args.budget, profiles_from=profiles_from)
+        log.warning("shelf currents pass: %s; %s", got, client.summary())
+        return [f"shelf currents: {got['failed']} units failed"] if got["failed"] else []
+    if args.command == "shelf-currents-publish":
+        ts = tiles.store_for(store.root)
+        if ts is None:
+            return ["shelf currents: no tile store configured (LHZN_BLUE_TILES)"]
+        log.warning("shelf currents published: %s", sc.publish(ts, p, stations))
+        return []
+    if args.command == "shelf-currents-upstream":
+        from . import ledger, reliability, sources_registry
+
+        root = os.environ.get(ledger.ENV, "").strip()
+        if not root:
+            return [f"shelf currents: no ledger store configured ({ledger.ENV})"]
+        ids = {s["id"] for s in stations}
+        rows = [r for r in sources_registry.shelf_currents() if r.extra.get("station_id") in ids]
+        fetched = pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%dT%H:%M:%SZ")
+        log.warning("shelf currents upstream months written: %d", sc.write_upstream(reliability.Files(root), p, rows, fetched))
+        return []
+    raise SystemExit(f"unknown command {args.command}")
 
 
 def main() -> None:

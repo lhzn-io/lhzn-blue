@@ -85,13 +85,22 @@ done
 # from CFRF's ondeckdata ERDDAP, region_fleet.py). `nes-wind` gets 2 GiB as `region-wind` does: at 1 GiB its first
 # run was stopped out of memory (2026-12-08).
 declare -A NES_MEMORY=([nes-live]=1Gi [nes-wind]=2Gi)
+# `nes-live` also polls the live current meters and profilers (shelf_currents.py) and writes their year files to the
+# tile store, so it gets the R2 keys the shelf jobs have (Object Read and Write on the tile bucket alone).
+NES_TILES_ENV="" NES_TILES_SECRETS=""
+if [ -n "${TILES_R2_BUCKET:-}" ] && [ -n "${TILES_R2_ENDPOINT:-}" ]; then
+  NES_TILES_ENV=",LHZN_BLUE_TILES=r2://${TILES_R2_BUCKET},TILES_R2_ENDPOINT=${TILES_R2_ENDPOINT}"
+  NES_TILES_SECRETS=",TILES_R2_ACCESS_KEY_ID=lhzn-blue-r2-key-id:latest,TILES_R2_SECRET_ACCESS_KEY=lhzn-blue-r2-secret:latest"
+fi
 for pair in nes-live:region-live nes-wind:region-wind; do
   name="${pair%%:*}"; mode="${pair#*:}"
+  tiles_env="" tiles_secrets=""
+  if [ "$name" = nes-live ]; then tiles_env="$NES_TILES_ENV"; tiles_secrets="$NES_TILES_SECRETS"; fi
   gcloud run jobs deploy "lhzn-blue-${name}" \
     --project "$GCP_PROJECT" --region "$GCP_REGION" --image "$IMAGE" \
     --service-account "$JOB_SA" --args "${mode},--region,northeast-shelf" \
-    --set-env-vars "LHZN_BLUE_OUT=${DATA_STORE},LEDGER_STORE=${LEDGER_STORE}" \
-    --set-secrets "$SECRETS" \
+    --set-env-vars "LHZN_BLUE_OUT=${DATA_STORE},LEDGER_STORE=${LEDGER_STORE}${tiles_env}" \
+    --set-secrets "${SECRETS}${tiles_secrets}" \
     --tasks 1 --max-retries 1 --task-timeout 15m \
     --cpu 1 --memory "${NES_MEMORY[$name]}"
 done

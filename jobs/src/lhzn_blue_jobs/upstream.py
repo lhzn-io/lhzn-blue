@@ -21,6 +21,11 @@ Each series' ``extra["upstream"]`` names the method and the server:
   counted again. An IEM record is an hour with a routine report (METAR report type 3, counted in the hour it is nearest
   as the jobs count it; specials are left out): the routine report is the schedule, so a day is complete at 24. USGS
   requests are paced SERVER_PACE_S apart: the API key allows 1,000 an hour, and the hourly jobs use it too.
+- ``pass_months``: months written in this format by a whole-record fetch of our own (shelf_currents.write_upstream);
+  folded like the others, never fetched here.
+
+With ``distinct``, an ``erddap_times`` query asks for each record time once (``distinct()``): for datasets with one row
+per depth.
 
 Model and satellite archives (sources_registry.archives), where a record is a model cycle, an output time or a file:
 
@@ -84,7 +89,8 @@ log = logging.getLogger(__name__)
 UTC = timezone.utc
 ARCHIVE_METHODS = ("s3_cycles", "grid_times", "listing")
 VALUE_METHODS = ("coops_months", "usgs_months", "iem_months")
-METHODS = ("erddap_times", "cdip_times", *ARCHIVE_METHODS, *VALUE_METHODS)
+NO_FETCH = ("pass_months",)  # months another job wrote; the fold reads them, refresh never fetches them
+METHODS = ("erddap_times", "cdip_times", *ARCHIVE_METHODS, *VALUE_METHODS, *NO_FETCH)
 REFRESH_DAYS = 45
 RELIST_DAYS = 2  # a per-day source's last days, listed again each night
 RUN_REQUESTS = 900
@@ -227,6 +233,8 @@ def erddap_url(up: dict, a: date, b: date) -> str:
     url += f"&time%3E={a:%Y-%m-%d}T00:00:00Z&time%3C{b:%Y-%m-%d}T00:00:00Z"
     if up.get("count"):
         url += "&orderByCount(%22time/1day%22)"
+    elif up.get("distinct"):
+        url += "&distinct()"
     return url
 
 
@@ -723,7 +731,7 @@ def refresh(files, sources: list[Source], now: datetime, budget: Budget | None =
     """The night's upstream counts for every series with an upstream method; returns the faults."""
     cl = Clients(budget or Budget())
     today, fetched = now.date(), now.strftime("%Y-%m-%dT%H:%M:%SZ")
-    ours = [s for s in sources if s.audit in METHODS and s.extra.get("upstream")]
+    ours = [s for s in sources if s.audit in METHODS and s.audit not in NO_FETCH and s.extra.get("upstream")]
     indexes = {s.key: (files.read_json(index_name(s)) or {}).get("months", {}) for s in ours}
     failed: list[str] = []
     tally: dict[str, list] = {s.key: [0, 0.0, 0, 0] for s in ours}  # requests, seconds, bytes, months written

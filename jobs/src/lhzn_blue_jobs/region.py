@@ -377,6 +377,15 @@ def current_predictions(prev: dict, end: datetime, reg: dict) -> dict:
 # The jobs
 
 
+def _shelf_currents(store: Store, prev: dict | None, end: datetime) -> dict:
+    from . import shelf_currents, tiles
+
+    ts = tiles.store_for(store.root)
+    if ts is None:
+        raise RuntimeError("no tile store configured (LHZN_BLUE_TILES)")
+    return shelf_currents.live(ts, end, prev=prev)
+
+
 def live(store: Store, end: datetime | None = None) -> list[str]:
     """Refresh live.json: every part fetched, each keeping its previous copy on failure. Returns the failures."""
     end = end or now_utc()
@@ -397,6 +406,9 @@ def live(store: Store, end: datetime | None = None) -> list[str]:
         # NWS's marine warnings and advisories in force for the region's zone, for the page's banner: in live.json, so
         # the banner costs no write of its own.
         "advisories": lambda: advisories.now(reg["advisories"]["zones"], reg["advisories"]["office"]),
+        # The shelf's current meters and profilers: year files and the station list on the tile store (R2), so the
+        # hours cost no Workers KV write; their newest reading and poll status ride in live.json.
+        "shelf_currents": lambda: _shelf_currents(store, prev.get("shelf_currents"), end),
     }
     # The registry's parts only ("currents" holds both the meters and the predictions).
     needs = {"current_meters": "currents", "current_predictions": "currents"}

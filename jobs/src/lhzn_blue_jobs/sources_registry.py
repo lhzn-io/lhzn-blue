@@ -8,7 +8,8 @@ cadence is not fixed (``None``), the reliability job states the interval it obse
 says how the provider's archive is counted: ``history`` (the nightly whole-record refetch already counts every day),
 ``coops``, ``usgs``, ``neracoos``, ``iem`` (the reliability job counts the archive itself), ``erddap_times``,
 ``cdip_times``, ``coops_months``, ``usgs_months`` or ``iem_months`` (the reliability job counts the operator's archive
-by month over the whole record, upstream.py), or
+by month over the whole record, upstream.py), ``pass_months`` (counted once from a whole-record fetch of our own,
+which wrote the months in upstream.py's format; never fetched again), or
 ``none`` (no archive to count: models by cycle, alerts).
 
 Where a series' cadence changed over its record, ``extra["cadences"]`` lists ``[first day, seconds]`` pairs in order;
@@ -43,6 +44,7 @@ BEGAN = {
     "eccc-hrdps": date(2026, 11, 9),
     "ndbc": date(2026, 12, 8),
     "ondeckdata": date(2026, 12, 8),
+    "shelf-currents": date(2026, 12, 10),
 }
 LATER = {"coops-currents": date(2026, 10, 29)}  # series added after their provider's first
 
@@ -299,6 +301,58 @@ def shelf() -> list[Source]:
     return out
 
 
+# The shelf's current meters and profilers, reporting and stopped (stations/shelf-currents.json, built by
+# shelf_currents_registry.py; jobs: shelf_currents.py), named as shelf_currents.ledger_series names their polls.
+# Reporting CO-OPS meters are audited as the Sound's are. Datasets on the NERACOOS and OOI ERDDAP servers are counted
+# there over the whole record (time only, ``distinct()`` where a record holds one row per depth). The rest are counted
+# once by the first history pass from its own chunks (``pass_months``, shelf_currents.write_upstream): the CDIP hull
+# meter's times are only in its deployment files, CO-OPS keeps no archive listing for a stopped meter, and NDBC's
+# profiles are yearly text files.
+CURRENTS_GROUPS = {"coops": "Current meters: CO-OPS", "neracoos": "Current meters: NERACOOS", "ooi": "Current meters: OOI",
+                   "cdip": "Current meters: CDIP", "ndbc": "Current meters: NDBC"}
+CURRENTS_ROWS = ("uv", "speed_dir", "ooi_adcp")  # dataset forms with one row per depth for each record
+
+
+def shelf_currents() -> list[Source]:
+    part = _read("northeast-shelf.json").get("shelf_currents")
+    if not part:
+        return []
+    out = []
+    for st in _read(part["registry"])["stations"]:
+        acc, pos, group = st["access"], (st.get("lat"), st.get("lon")), CURRENTS_GROUPS[st["src"]]
+        live = st.get("status") == "live"
+        extra = {"station_id": st["id"], "operator": st.get("operator")}
+        if st["src"] in ("neracoos", "ooi"):
+            sets = acc["datasets"]
+            for d in sets:
+                up = {"method": "erddap_times", "server": d["server"], "dataset": d["dataset"], "first": d["first"][:10]}
+                if d.get("form") in CURRENTS_ROWS:
+                    up["distinct"] = True
+                else:  # one row per record: a row counts where it holds a velocity
+                    up["columns"] = [c for c in d["columns"] if c not in ("time", "depth", "z") and "qc" not in c]
+                if not live:
+                    up["last"] = d["last"][:10]
+                label = f"{st['name']}, currents" + (f" ({d['dataset']})" if len(sets) > 1 else "")
+                out.append(Source(st["src"], d["dataset"], label, "nes", group, "obs", st.get("cadence_s"),
+                                  BEGAN["shelf-currents"], "erddap_times", *pos, {**extra, "upstream": up}))
+            continue
+        if st["src"] == "coops":
+            src, ds = "coops", f"{acc['station']}/currents"
+        elif st["src"] == "cdip":
+            src, ds = "cdip", f"{acc['station']}p1/acm"
+        else:
+            src, ds = "ndbc", f"{st['id'].split('-', 1)[1]}/adcp"
+        if src == "coops" and live:
+            out.append(Source(src, ds, f"{st['name']}, currents", "nes", group, "obs", st.get("cadence_s"),
+                              BEGAN["shelf-currents"], "coops", *pos,
+                              {**extra, "station": acc["station"], "product": "currents"}))
+            continue
+        up = {"method": "pass_months", "first": st["first"], **({} if live else {"last": st["last"]})}
+        out.append(Source(src, ds, f"{st['name']}, currents", "nes", group, "obs", st.get("cadence_s"),
+                          BEGAN["shelf-currents"], "pass_months", *pos, {**extra, "upstream": up}))
+    return out
+
+
 def models() -> list[Source]:
     """Sources read by cycle or by daily file: each poll counts toward uptime; cycles date their publication."""
     return [
@@ -384,7 +438,7 @@ def archives() -> list[Source]:
 
 def all_sources() -> list[Source]:
     seen, out = set(), []
-    for s in sound() + region() + shelf() + models() + archives():
+    for s in sound() + region() + shelf() + shelf_currents() + models() + archives():
         if (s.key, s.region) not in seen:
             seen.add((s.key, s.region))
             out.append(s)

@@ -1,6 +1,6 @@
 /** The Northeast Shelf observations page (/northeast-shelf/observations/): the engine's waterway page
- * (waterway/page.ts), mounted with the shelf's config, its data adapter, its own parts and the Bottom view
- * (waterway/fleet-view.ts). */
+ * (waterway/page.ts), mounted with the shelf's config, its data adapter, its own parts, the Bottom view
+ * (waterway/fleet-view.ts) and the Current meters view (waterway/meters-view.ts). */
 import "./site.css";
 import "./away-links";
 
@@ -18,5 +18,6 @@ mountWaterwayPage(NORTHEAST_SHELF, {
   shoreTable: () => "",
   shoreData: () => undefined,
   fleet: () => import("./waterway/fleet-view"),
+  meters: () => import("./waterway/meters-view"),
 });
 mountMethod();

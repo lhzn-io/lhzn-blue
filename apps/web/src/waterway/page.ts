@@ -62,6 +62,8 @@ let CFG: StationDataWaterway;
 let PARTS: PageParts;
 /** The Bottom view's module (waterway/fleet-view.ts), once a page that offers the view has loaded it. */
 let FLEET: typeof import("./fleet-view") | null = null;
+/** The Current meters view's module (waterway/meters-view.ts), likewise. */
+let METERS: typeof import("./meters-view") | null = null;
 /** Its data adapter (waterway/adapter.ts). */
 let A: Adapter;
 /** The adapter's optional parts, empty where the waterway has none. */
@@ -84,6 +86,7 @@ const onStation = (d: StationData) => !STATION_ID || d.meta.id === STATION_ID;
  * waves, and one with no thermometer out of Temperature (USGS Rye reports water level only). */
 const hasView = (d: StationData, v: VarKey) =>
   v !== "fleet" && // the Bottom view has no stations: its panel is waterway/fleet-view.ts
+  v !== "meters" && // nor the Current meters view: waterway/meters-view.ts
   (d.kind !== "shore" ||
   (v === "wind" ? !!(d.met?.wind || d.met?.air || d.met?.pressure)
     : v === "temp" ? !!d.temp.hourly.SFC || d.meta.series.some((s) => s.hours > 0)
@@ -1311,6 +1314,7 @@ function turbTable(): string {
 function statusHtml(all: StationData[], survey = false): string {
   if (VIRTUAL) return virtualSources(); // a virtual buoy has no row in the tables: where its values come from instead
   if (VK === "fleet") return FLEET?.statusHtml() ?? ""; // the Bottom view: its sources, from waterway/fleet-view.ts
+  if (VK === "meters") return METERS?.statusHtml() ?? ""; // the Current meters view: waterway/meters-view.ts
   if (MAP_VIEWS.includes(VK)) return ""; // the Currents, Waves and Comfort views are the map alone
   const stations = all.filter(onStation);
   if (VK === "turbidity") return turbTable() + PARTS.shoreTable() + outlookHtml(STATIONS);
@@ -1359,6 +1363,13 @@ async function syncFleet(): Promise<void> {
   if (!PARTS.fleet || (VK !== "fleet" && !FLEET)) return;
   FLEET ??= await PARTS.fleet();
   await FLEET.show(VK === "fleet", document.getElementById("fleet-view"), { syncUrl: () => syncUrl(true), redrawStatus: () => statusGrid(STATIONS) });
+}
+
+/** The Current meters view on or off, as the Bottom view. */
+async function syncMeters(): Promise<void> {
+  if (!PARTS.meters || (VK !== "meters" && !METERS)) return;
+  METERS ??= await PARTS.meters();
+  await METERS.show(VK === "meters", document.getElementById("meters-view"), { syncUrl: () => syncUrl(true), redrawStatus: () => statusGrid(STATIONS) });
 }
 
 /** Tab clicks and arrow keys on the overview table (wired once; the table itself is redrawn often). */
@@ -1984,6 +1995,7 @@ const VIEW_LAYERS: Record<VarKey, { offer: FieldKind[]; def: FieldKind | "none";
   tides: { offer: [], def: "none" },
   rivers: { offer: [], def: "none" },
   fleet: { offer: [], def: "none" }, // the Bottom view draws its own dots (waterway/fleet-view.ts)
+  meters: { offer: [], def: "none" }, // the Current meters view draws its own dots (waterway/meters-view.ts)
 };
 // A linked layer wins on load; otherwise the view's default. A layer picked by hand lasts until the view changes.
 let fieldPick: FieldKind | "none" = "none";
@@ -2555,6 +2567,8 @@ async function main(): Promise<void> {
             (CFG.groups.prediction && stations.some((d) => d.kind === "prediction") ? `<h2 class="station-group">${CFG.groups.prediction}</h2>${stations.filter((d) => d.kind === "prediction").map(sectionHtml).join("")}` : "")
           : VK === "fleet"
           ? `<section class="fleet" id="fleet-view"></section>`
+          : VK === "meters"
+          ? `<section class="fleet" id="meters-view"></section>`
           : VK === "rivers"
           ? `<h2 class="station-group">${CFG.groups.rivers}</h2>${riverSecs().map(sectionHtml).join("")}`
           : VK === "turbidity"
@@ -2562,6 +2576,7 @@ async function main(): Promise<void> {
             : group("buoy", CFG.groups.buoy) + group("shore", CFG.groups.shore) +
               (VK === "wind" ? group("airport", CFG.groups.airport) : "");
       void syncFleet();
+      void syncMeters();
       // A plot page's plot sets the page's time on a tap or a drag (chart.ts).
       if (PLOT_PAGE) document.querySelectorAll<HTMLElement>("#stations .plot").forEach((p) => (p.dataset.timePick = "1"));
       watchSections((id) => [...stations, ...riverSecs(), ...(A.TURB_SECTION ? [A.TURB_SECTION] : [])].find((d) => d.meta.id === id));
@@ -3573,6 +3588,8 @@ export interface PageParts {
   diagram?: { configure(host: { stations(): StationData[]; redrawTable(): void }): void; sync(): void };
   /** The Bottom view (waterway/fleet-view.ts), on the pages that offer it: loaded when the view is first opened. */
   fleet?: () => Promise<typeof import("./fleet-view")>;
+  /** The Current meters view (waterway/meters-view.ts), likewise. */
+  meters?: () => Promise<typeof import("./meters-view")>;
 }
 
 /** Mount the page for a waterway: its config and its parts, then the page as it loads. */

@@ -1501,4 +1501,14 @@ nav.crumbs {
 .fleet-shapes span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .fleet-glyph { display: inline-block; vertical-align: middle; }
 .fleet-deep { stroke: var(--dim); stroke-width: 1; stroke-dasharray: 4 3; }
+/* The Current meters view (waterway/meters-view.ts): its station list, the open station's figures. */
+.meters-open { font: inherit; color: var(--link, inherit); background: none; border: 0; padding: 0; cursor: pointer; text-align: left; text-decoration: underline; text-underline-offset: 2px; }
+.meters-station h3 { margin: 14px 0 2px; font: 600 15px/1.3 var(--sans); }
+.meters-years { margin: 6px 0; flex-wrap: wrap; }
+.meters-speed { display: flex; align-items: flex-start; }
+.meters-speed canvas, .meters-labels { display: block; flex: none; }
+.meters-ended { margin: 4px 0; font: 400 13px/1.45 var(--sans); color: var(--ink-soft); }
+.meters-ended summary { cursor: pointer; }
+.meters-ended ul { list-style: none; padding: 0 0 0 14px; margin: 4px 0 8px; columns: 2 22em; }
+.meters-ended li { break-inside: avoid; margin: 0 0 3px; }
 .fleet-pop .maplibregl-popup-content { font: 400 12px/1.4 var(--sans); background: var(--pop-bg); color: var(--ink); }

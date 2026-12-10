@@ -78,7 +78,7 @@ function addGfsCycles(page: Pick<ModelPage, "cycles">, runs: Record<string, GfsR
 /* ---------- Archived runs: the tile store's forecast/<model>/<YYYY-MM-DD>.json, the runs issued that UTC day ---------- */
 
 const TILES = import.meta.env.DEV ? "/tiles/" : "https://tiles.lhzn.blue/";
-export type ArchiveModel = "hrrr" | "gfs" | "nwps" | "necofs";
+export type ArchiveModel = "hrrr" | "gfs" | "nwps" | "necofs" | "hfradar" | "necofs-at-radar";
 let archiveIndex: Promise<{ days?: Partial<Record<ArchiveModel, string[]>> } | null> | null = null;
 const archiveFiles = new Map<string, Promise<unknown>>();
 let archiveBusy = 0;

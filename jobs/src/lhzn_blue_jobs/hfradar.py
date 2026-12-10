@@ -12,6 +12,10 @@ nor delete. The snapshot job runs it three times a week; ``hfradar --start all``
 ``v1/fields/hfradar.json`` (the forecast job, hourly). ``model_runs`` keeps the NECOFS surface current at the same
 cells from each of the last few daily runs, as issued, in ``v1/fields/necofs-at-radar.json`` (the fields job, daily),
 so a page can set the measured current beside the forecast made a day or more before.
+
+``day_doc`` is one UTC day of the same 1 km totals, in the map layer's form plus ``day``, for the plot at a past time:
+forecast_days.radar_days writes it to the tile store (``forecast/hfradar/YYYYMMDD.json``), reading each day again
+from the server while the server holds it (about 92 days).
 """
 
 from __future__ import annotations
@@ -92,15 +96,30 @@ def _b64(q: np.ndarray) -> str:
 def layer(ds, now: datetime) -> dict:
     """The map layer from decoded 1 km totals (u, v in m/s on a regular lat-lon grid): the last LIVE_HOURS hours up
     to the newest hour with any total, at the cells holding a total in any of them."""
-    u = ds["u"].values
-    v = ds["v"].values
     times = ds["time"].values.astype("datetime64[s]")
-    filled = np.isfinite(u).any(axis=(1, 2))
+    filled = np.isfinite(ds["u"].values).any(axis=(1, 2))
     if not filled.any():
         raise RuntimeError("no HF radar totals in the box")
     newest = times[np.flatnonzero(filled)[-1]]
-    hours = (times > newest - np.timedelta64(LIVE_HOURS, "h")) & (times <= newest)
-    u, v, times = u[hours], v[hours], times[hours]
+    return _encode(ds, (times > newest - np.timedelta64(LIVE_HOURS, "h")) & (times <= newest), now)
+
+
+def day_doc(ds, day: str, now: datetime) -> dict | None:
+    """One UTC day ("YYYY-MM-DD") of the totals in the map layer's form, at the cells holding a total that day; None
+    when the day has no total (nothing is stored for it)."""
+    times = ds["time"].values.astype("datetime64[s]")
+    lo = np.datetime64(day, "s")
+    hours = (times >= lo) & (times < lo + np.timedelta64(1, "D"))
+    if not np.isfinite(ds["u"].values[hours]).any():
+        return None
+    return {**_encode(ds, hours, now), "day": day}
+
+
+def _encode(ds, hours: np.ndarray, now: datetime) -> dict:
+    """The totals of the hours selected, at the cells holding a total in any of them."""
+    u = ds["u"].values[hours]
+    v = ds["v"].values[hours]
+    times = ds["time"].values.astype("datetime64[s]")[hours]
     gdop = ds["hdop"].values[hours] if "hdop" in ds else None
     lat = ds["lat"].values.astype(float)
     lon = ds["lon"].values.astype(float)

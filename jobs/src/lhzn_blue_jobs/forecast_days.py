@@ -1,9 +1,16 @@
 """Forecast runs by day, so the next-48h plots can show the forecast as it stood at a past time.
 
 The page's forecast files in KV hold about a week (``forecast-hrrr.json``, ``forecast-gfs.json``, ``waves-nwps.json``,
-``waves-necofs.json``). Every run of the ``shelf-wind`` job (every 6 hours) copies their runs into one file per model
-and UTC day of issue, in the tile store, so they outlast the KV window. ``backfill`` builds older days from our
-archives (HRRR and GFS at the stations from 2024-01-01, NWPS runs from 2026-10-13, NECOFS from 2026-11-25).
+``waves-necofs.json``), and the surface current plot's NECOFS runs at the HF radar cells the last 5
+(``fields/necofs-at-radar.json``). Every run of the ``shelf-wind`` job (every 6 hours) copies their runs into one
+file per model and UTC day of issue, in the tile store, so they outlast the KV window. ``backfill`` builds older days
+from our archives (HRRR and GFS at the stations from 2024-01-01, NWPS runs from 2026-10-13, NECOFS waves from
+2026-11-25). NECOFS currents runs are not archived anywhere we read (SMAST's archive holds its hindcast, not the
+forecasts as issued), so the radar cells' runs begin with the KV file's.
+
+The plot's measured side, the HF radar's hourly totals (``hfradar``), is stored by UTC day of the hour, not of issue:
+``radar_days`` reads each day from the server (which holds about 92 days) and writes it whole, the last
+``RADAR_REDO_DAYS`` days on each run (late totals fill in), any span in a backfill. A day without a total has no file.
 
 Published layout (tile store):
 
@@ -13,6 +20,10 @@ Published layout (tile store):
   GFS ``grid``); NWPS and NECOFS ``{schema, generated_at, day, source, units, cells, runs: {issue: {steps,
   points}}}``. Older HRRR cycles carry only the backfill's leads (1, 2, 3, 6, 9, 12, 18, 24, 36, 48), older GFS
   cycles only the verification leads: each run lists its own.
+- ``forecast/necofs-at-radar/YYYYMMDD.json``: ``{schema, generated_at, day, source, layer, grid, encoding, runs:
+  {issued: {issued, t0, step, steps, cells, u, v}}}``, each run as in the KV file.
+- ``forecast/hfradar/YYYYMMDD.json``: the HF radar map layer's form (``grid``, ``cells``, ``encoding``, ``frames``)
+  for that day's hours, plus ``day``.
 
 A run already held is replaced only by a copy with more leads or steps (the KV GFS file thins its older cycles to the
 verification leads; that copy never replaces the full one). Nothing is borrowed from another model or run.
@@ -32,9 +43,12 @@ from .build import SCHEMA, iso, now_utc
 
 log = logging.getLogger(__name__)
 
-MODELS = ("hrrr", "gfs", "nwps", "necofs")
-KV = {"hrrr": "v1/forecast-hrrr.json", "gfs": "v1/forecast-gfs.json", "nwps": "v1/waves-nwps.json", "necofs": "v1/waves-necofs.json"}
-GROUP = {"hrrr": "cycles", "gfs": "cycles", "nwps": "runs", "necofs": "runs"}
+MODELS = ("hrrr", "gfs", "nwps", "necofs", "necofs-at-radar")
+KV = {"hrrr": "v1/forecast-hrrr.json", "gfs": "v1/forecast-gfs.json", "nwps": "v1/waves-nwps.json", "necofs": "v1/waves-necofs.json",
+      "necofs-at-radar": "v1/fields/necofs-at-radar.json"}
+GROUP = {"hrrr": "cycles", "gfs": "cycles", "nwps": "runs", "necofs": "runs", "necofs-at-radar": "runs"}
+RADAR = "hfradar"  # the HF radar's hours by day (radar_days)
+RADAR_REDO_DAYS = 3  # the days read again on each run: today and the two before
 DROP_TOP = ("generated_at", "archived", "grid_encoding", "cycles", "runs")  # what the day file does not copy
 INDEX = "forecast/index.json"
 HRRR_WORKERS = 8  # archived cycles read at once in a backfill
@@ -45,7 +59,8 @@ def day_path(model: str, day: str) -> str:
 
 
 def _size(entry: dict) -> int:
-    return len(entry.get("leads") or entry.get("steps") or [])
+    n = entry.get("leads") or entry.get("steps") or []
+    return n if isinstance(n, int) else len(n)  # the radar cells' runs give their step count
 
 
 def _entry(model: str, entry: dict) -> dict:
@@ -122,13 +137,55 @@ def publish(ts, store) -> list[str]:
             doc = store.read_json(KV[model])
             if not doc:
                 raise FileNotFoundError(KV[model])
+            if isinstance(doc.get("runs"), list):  # the radar cells' runs: a list, each with its issue time
+                doc = {**doc, "runs": {r["issued"]: r for r in doc["runs"]}}
             days = Days(ts, model)
             days.add(doc)
             log.info("forecast days %s: written %s", model, days.flush() or "none")
         except Exception as exc:  # one model's file never stops the others
             log.warning("forecast days %s: not copied (%s)", model, exc)
             failed.append(f"forecast days {model}")
+    try:
+        log.info("forecast days hfradar: %s", radar_days(ts, *_redo_span()))
+    except Exception as exc:
+        log.warning("forecast days hfradar: not read (%s)", exc)
+        failed.append("forecast days hfradar")
     return failed
+
+
+def _redo_span(now: datetime | None = None) -> tuple[str, str]:
+    now = now or now_utc()
+    first = pd.Timestamp(now).tz_localize(None).normalize() - pd.Timedelta(days=RADAR_REDO_DAYS - 1)
+    return f"{first:%Y-%m-%d}", f"{now:%Y-%m-%d}"
+
+
+def radar_days(ts, first: str, last: str, load=None) -> dict:
+    """Write the HF radar day files from `first` to `last` (UTC days, inclusive), each read whole from the server and
+    replacing the file held. `load(day)` returns that day's 1 km totals (forcingkit's reader by default)."""
+    from . import hfradar
+
+    def server(day: str):  # the reader's end is exclusive: to the next day's 00 UTC
+        end = pd.Timestamp(day) + pd.Timedelta(days=1)
+        return hfradar.hfradar.load(hfradar.BBOX, f"{day}T00", f"{end:%Y-%m-%dT%H}", grid="1km", session=hfradar._session())
+
+    load = load or server
+    written, empty, failed = [], [], []
+    for d in pd.date_range(pd.Timestamp(first), pd.Timestamp(last), freq="D"):
+        day = f"{d:%Y-%m-%d}"
+        try:
+            doc = hfradar.day_doc(load(day), day, now_utc())
+        except Exception as exc:  # one day the server will not give never stops the rest
+            log.warning("forecast days hfradar %s: not read (%s)", day, exc)
+            failed.append(day)
+            continue
+        if doc is None:
+            empty.append(day)
+            continue
+        ts.put(day_path(RADAR, day), json.dumps({"schema": SCHEMA, **doc}, separators=(",", ":")).encode(), max_age=3600,
+               content_type="application/json")
+        written.append(day)
+    _index(ts, RADAR, written)
+    return {"written": written, "no_totals": empty, "failed": failed}
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -193,6 +250,8 @@ def backfill(ts, model: str, first: str, last: str, root: str, read_nwps=None, o
     is written when read, so a run cut off by its timeout can be run again to finish."""
     if ts is None:
         raise RuntimeError("no tile store configured (LHZN_BLUE_TILES)")
+    if model == RADAR:  # from the server, not an archive of ours
+        return radar_days(ts, first, last)
     if not root:
         raise RuntimeError(f"forecast days {model}: no archive given")
     t0 = time.monotonic()
@@ -234,4 +293,4 @@ def backfill(ts, model: str, first: str, last: str, root: str, read_nwps=None, o
     return summary
 
 
-__all__ = ["publish", "backfill", "day_path", "INDEX", "MODELS"]
+__all__ = ["publish", "backfill", "radar_days", "day_path", "INDEX", "MODELS"]

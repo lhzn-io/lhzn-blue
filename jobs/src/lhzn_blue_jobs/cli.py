@@ -74,7 +74,8 @@ def _main() -> None:
     parser.add_argument("--region", default="piscataqua-region",
                         help="region-*: the region's registry, stations/<region>.json (piscataqua-region, northeast-shelf)")
     parser.add_argument("--model", choices=["hrrr", "gfs", "hrdps"], default="hrrr", help="import-verification: the model to score (default hrrr)")
-    parser.add_argument("--forecast-model", choices=["hrrr", "gfs", "nwps", "necofs"], help="forecast-days with --span: the model to backfill")
+    parser.add_argument("--forecast-model", choices=["hrrr", "gfs", "nwps", "necofs", "hfradar"],
+                        help="forecast-days with --span: the model to backfill (hfradar: the radar's days, from the server)")
     parser.add_argument("--since", help="waves-days: fold in the archived runs from this day on (YYYY-MM-DD; default 9 days back)")
     parser.add_argument("--vintage", help="import-archive: fallback snapshot folder when stations.json names none")
     parser.add_argument("--full", action="store_true", help="live: refetch the whole 45-day window")
@@ -186,7 +187,7 @@ def _main() -> None:
             if ":" not in args.span or not args.forecast_model:
                 parser.error("forecast-days --span FIRST:LAST needs --forecast-model")
             first, last = args.span.split(":", 1)
-            root = {"hrrr": args.forecasts, "gfs": args.forecasts, "nwps": args.nwps, "necofs": args.necofs_waves}[args.forecast_model]
+            root = {"hrrr": args.forecasts, "gfs": args.forecasts, "nwps": args.nwps, "necofs": args.necofs_waves, "hfradar": None}[args.forecast_model]
             forecast_days.backfill(ts, args.forecast_model, first, last, root)
         else:  # the KV page files' runs, as the shelf-wind job copies them
             _failed.extend(forecast_days.publish(ts, store))

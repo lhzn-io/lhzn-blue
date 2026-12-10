@@ -6,7 +6,12 @@
  * never the wind's.
  *
  * The flood direction is the radar's principal axis at the cell (the model's, from its strongest current, where the
- * radar does not reach), with flood its westward end: in the Sound the flood runs west, toward the East River. */
+ * radar does not reach), with flood its westward end: in the Sound the flood runs west, toward the East River.
+ *
+ * At a past time (the time bar's "as of") the plot is drawn as it stood then, from the tile store's day files
+ * (forecast/hfradar and forecast/necofs-at-radar, the jobs' forecast_days.py): the radar hours up to that time, and
+ * the NECOFS runs at the radar cells issued by then, the newest of them as the latest run. A day not archived is not
+ * filled from another. */
 import type { Area, Glyph, Line } from "@lhzn-io/timecharts/chart";
 import { DAY, getJson, grid, HOUR } from "@lhzn-io/timecharts/series";
 import { compass } from "@lhzn-io/timecharts/wind-dir";
@@ -17,12 +22,16 @@ import { MODEL } from "./meter";
 import { M } from "./models";
 import { currentSpeed } from "./units";
 import { asOfNow, isAsOf } from "./cursor";
+import { archivedDay } from "./forecast";
 
 type UV = { t: number; u: number; v: number };
 interface Radar { km: number; cell: number; at: (UV & { weak: boolean; edge: boolean })[] }
 interface Run { issued: number; t0: number; step: number; steps: number; cells: number[]; u: string; v: string }
 interface Runs { encoding: { step_cms: number; missing: number }; runs: Run[] }
 interface Pair { latest?: UV[] | null; radar?: Radar | null; runs?: Runs | null }
+type RunJson = Omit<Run, "issued" | "t0"> & { issued: string; t0: string };
+/** A day file of NECOFS runs at the radar cells (forecast/necofs-at-radar/YYYYMMDD.json): the runs issued that day. */
+interface RunsDay { grid: RadarField["grid"]; encoding: Runs["encoding"]; runs: Record<string, RunJson> }
 
 const pairs = new Map<string, Pair>();
 let meshCurrents: Promise<{ mesh: CurrentsMesh; c: CurrentsField }> | null = null;
@@ -68,16 +77,59 @@ async function loadRadar(lat: number, lon: number): Promise<Radar | null> {
   return { km, cell, at };
 }
 
+const runOf = (r: RunJson): Run => ({ ...r, issued: Date.parse(r.issued) / 1000, t0: Date.parse(r.t0) / 1000 });
+
 function loadRuns(): Promise<Runs | null> {
-  runsFile ??= getJson<{ encoding: Runs["encoding"]; runs: (Omit<Run, "issued" | "t0"> & { issued: string; t0: string })[] }>(`${DATA}/fields/necofs-at-radar.json`)
-    .then((j) => ({ encoding: j.encoding, runs: j.runs.map((r) => ({ ...r, issued: Date.parse(r.issued) / 1000, t0: Date.parse(r.t0) / 1000 })) }))
+  runsFile ??= getJson<{ encoding: Runs["encoding"]; runs: RunJson[] }>(`${DATA}/fields/necofs-at-radar.json`)
+    .then((j) => ({ encoding: j.encoding, runs: j.runs.map(runOf) }))
     .catch(() => null);
   return runsFile;
 }
 
-/** The point's sources, each loaded once (a redraw follows each). */
+/** The UTC days ("2026-11-26") from `back` days before a time through its own day. */
+const daysTo = (t: number, back: number): string[] =>
+  Array.from({ length: back + 1 }, (_, k) => new Date((t - (back - k) * DAY) * 1000).toISOString().slice(0, 10));
+
+/** The archived sources for a past time `t`: the radar hours of the 3 days before it through its day, and the runs
+ * issued in the 5 days before it through its day (the day-ahead line reaches 2 days back from the window's start).
+ * radar is null where the point is outside the radar's cells; with nothing archived its hours are empty. */
+async function loadAsOf(lat: number, lon: number, t: number): Promise<{ radar: Radar | null; runs: Runs | null }> {
+  const [f, radarDays, runDays] = await Promise.all([
+    fields(),
+    Promise.all(daysTo(t, 3).map((d) => archivedDay<RadarField>("hfradar", d))),
+    Promise.all(daysTo(t, 5).map((d) => archivedDay<RunsDay>("necofs-at-radar", d))),
+  ]);
+  const rf = radarDays.filter((r): r is RadarField => !!r?.frames);
+  const rd = runDays.filter((r): r is RunsDay => !!r?.runs);
+  const runs: Runs | null = rd.length
+    ? { encoding: rd[0].encoding, runs: rd.flatMap((j) => Object.values(j.runs).map(runOf)).sort((a, b) => a.issued - b.issued) }
+    : null;
+  const grid = rf[0]?.grid ?? rd[0]?.grid;
+  if (!grid) return { radar: { km: NaN, cell: -1, at: [] }, runs }; // nothing archived for this time
+  const i = Math.round((lon - grid.lon0) / grid.dlon), j = Math.round((lat - grid.lat0) / grid.dlat);
+  if (i < 0 || j < 0 || i >= grid.nx || j >= grid.ny) return { radar: null, runs };
+  const cell = j * grid.nx + i;
+  if (!rf.some((r) => r.cells.includes(cell)) && !runs?.runs.some((r) => r.cells.includes(cell))) return { radar: null, runs };
+  const km = Math.hypot((grid.lon0 + i * grid.dlon - lon) * Math.cos((lat * Math.PI) / 180), grid.lat0 + j * grid.dlat - lat) * 111.2;
+  const at: Radar["at"] = [];
+  for (const r of rf) {
+    const id = r.cells.indexOf(cell);
+    if (id < 0) continue;
+    r.frames.forEach((fr, k) => {
+      const { u, v } = f.radarUV(r, k);
+      if (!Number.isFinite(u[id])) return;
+      const q = f.radarQuality(r, k, id);
+      at.push({ t: Date.parse(fr.valid_time) / 1000, u: u[id], v: v[id], weak: q.weak, edge: q.edge });
+    });
+  }
+  at.sort((a, b) => a.t - b.t);
+  return { radar: { km, cell, at }, runs };
+}
+
+/** The point's sources, each loaded once (a redraw follows each); at a past time, the archived ones for its UTC day. */
 function pairAt(lat: number, lon: number): Pair {
-  const key = `${lat.toFixed(3)},${lon.toFixed(3)}`;
+  const asOf = isAsOf() ? asOfNow() : null;
+  const key = `${lat.toFixed(3)},${lon.toFixed(3)}${asOf != null ? `@${new Date(asOf * 1000).toISOString().slice(0, 10)}` : ""}`;
   let p = pairs.get(key);
   if (!p) {
     const q: Pair = {};
@@ -85,11 +137,29 @@ function pairAt(lat: number, lon: number): Pair {
     p = q;
     const settle = <T,>(pr: Promise<T>, put: (v: T | null) => void, what: string) =>
       pr.then(put, (err) => { console.warn(`current pair: ${what}`, err); put(null); }).finally(requestRedraw);
-    settle(loadLatest(lat, lon), (v) => (q.latest = v), "latest run");
-    settle(loadRadar(lat, lon), (v) => (q.radar = v), "radar");
-    settle(loadRuns(), (v) => (q.runs = v), "runs");
+    if (asOf != null) {
+      settle(loadAsOf(lat, lon, asOf), (v) => {
+        q.radar = v ? v.radar : null;
+        q.runs = v ? v.runs : null;
+      }, "archived days");
+    } else {
+      settle(loadLatest(lat, lon), (v) => (q.latest = v), "latest run");
+      settle(loadRadar(lat, lon), (v) => (q.radar = v), "radar");
+      settle(loadRuns(), (v) => (q.runs = v), "runs");
+    }
   }
   return p;
+}
+
+/** The pair as it stood at a past time `t`: the radar hours up to it, the runs issued by then, and the newest of
+ * those as the latest run at the radar cell (undefined while the days load). */
+function asOfView(p: Pair, t: number): Pair {
+  if (p.runs === undefined) return p;
+  const runs = p.runs ? { ...p.runs, runs: p.runs.runs.filter((r) => r.issued <= t) } : null;
+  const radar = p.radar ? { ...p.radar, at: p.radar.at.filter((x) => x.t <= t) } : p.radar;
+  const newest = runs?.runs[runs.runs.length - 1];
+  const latest = newest && radar && radar.cell >= 0 ? runSeries(runs!, newest, radar.cell) : null;
+  return { radar, runs, latest };
 }
 
 const lerp = (at: UV[], t: number): { u: number; v: number } | null => {
@@ -104,6 +174,29 @@ const lerp = (at: UV[], t: number): { u: number; v: number } | null => {
 
 const decoded = new WeakMap<Run, { u: Int8Array; v: Int8Array }>();
 const b64 = (s: string) => Int8Array.from(atob(s), (c) => (c.charCodeAt(0) << 24) >> 24);
+const decodeRun = (run: Run) => {
+  let d = decoded.get(run);
+  if (!d) {
+    d = { u: b64(run.u), v: b64(run.v) };
+    decoded.set(run, d);
+  }
+  return d;
+};
+
+/** A run's every step at a radar cell, cm/s; null where the run does not hold the cell. */
+function runSeries(runs: Runs, run: Run, cell: number): UV[] | null {
+  const i = run.cells.indexOf(cell);
+  if (i < 0) return null;
+  const d = decodeRun(run);
+  const n = run.cells.length;
+  const out: UV[] = [];
+  for (let j = 0; j < run.steps; j++) {
+    const u = d.u[j * n + i], v = d.v[j * n + i];
+    if (u === runs.encoding.missing || v === runs.encoding.missing) continue;
+    out.push({ t: run.t0 + j * run.step, u: u * runs.encoding.step_cms, v: v * runs.encoding.step_cms });
+  }
+  return out.length ? out : null;
+}
 
 /** The forecast made a day ahead at the radar cell: for an hour, the run issued 24 to 48 hours before it (the newest
  * such), read between its 2 h steps; null where no kept run is that far ahead. */
@@ -113,11 +206,7 @@ function dayAhead(runs: Runs | null | undefined, cell: number, t: number): { u: 
   if (!run) return null;
   const i = run.cells.indexOf(cell);
   if (i < 0) return null;
-  let d = decoded.get(run);
-  if (!d) {
-    d = { u: b64(run.u), v: b64(run.v) };
-    decoded.set(run, d);
-  }
+  const d = decodeRun(run);
   const n = run.cells.length;
   const k = (t - run.t0) / run.step;
   const k0 = Math.floor(k);
@@ -174,7 +263,8 @@ export const CURRENT_PAIR: Fig = {
   },
   maxSpan: 6 * DAY,
   build: (d, _depth, x0, x1) => {
-    const p = pairAt(d.meta.lat, d.meta.lon);
+    const asOf = isAsOf();
+    const p = asOf ? asOfView(pairAt(d.meta.lat, d.meta.lon), asOfNow()) : pairAt(d.meta.lat, d.meta.lon);
     const cs = currentSpeed();
     const P = M.palette();
     const model = MODEL();
@@ -185,8 +275,8 @@ export const CURRENT_PAIR: Fig = {
     const along = (u: number, v: number) => (axis ? (u * axis.ax + v * axis.ay) * cs.perCms : NaN);
     const hourly = new Map((p.radar?.at ?? []).map((x) => [x.t, x]));
     const cell = p.radar?.cell ?? -1;
-    // At a past time the latest run was issued after it: only the kept runs' day-ahead line stands for the forecast then.
-    const latestAt = (t: number) => (p.latest && !isAsOf() ? lerp(p.latest, t) : null);
+    // At a past time, the latest run is the newest archived run issued by then (asOfView).
+    const latestAt = (t: number) => (p.latest ? lerp(p.latest, t) : null);
     const aheadAt = (t: number) => (cell >= 0 ? dayAhead(p.runs, cell, t) : null);
     const val = (x: { u: number; v: number } | null) => (x ? along(x.u, x.v) : NaN);
     const measured = (t: number, clean: boolean | null) => {
@@ -230,8 +320,13 @@ export const CURRENT_PAIR: Fig = {
     }
     const axisNote = axis ? `flood toward ${Math.round(toward(axis.ax, axis.ay))}° (the ${axis.from === "radar" ? "radar's" : "model's"} principal axis)` : "";
     const radarNote =
-      p.radar === undefined ? "HF radar loading" : p.radar === null ? "HF radar does not reach this point (western Sound only)" : `HF radar, 1 km cell ${p.radar.km.toFixed(1)} km away, hourly, to ${p.radar.at.length ? fmtWhen.format(new Date(lastRadar * 1000)) : "--"}`;
-    const runsNote = p.runs?.runs.length ? `NECOFS runs kept from ${fmtWhen.format(new Date(p.runs.runs[0].issued * 1000))}` : "";
+      p.radar === undefined ? "HF radar loading" : p.radar === null ? "HF radar does not reach this point (western Sound only)"
+        : !Number.isFinite(p.radar.km) ? "HF radar: no hours archived for this time"
+        : `HF radar, 1 km cell ${p.radar.km.toFixed(1)} km away, hourly, to ${p.radar.at.length ? fmtWhen.format(new Date(lastRadar * 1000)) : "--"}`;
+    const newestRun = p.runs?.runs[p.runs.runs.length - 1];
+    const runsNote = !p.runs?.runs.length ? ""
+      : asOf ? `NECOFS latest run then issued ${fmtWhen.format(new Date(newestRun!.issued * 1000))}`
+      : `NECOFS runs kept from ${fmtWhen.format(new Date(p.runs.runs[0].issued * 1000))}`;
     const none = p.latest === null && p.radar === null;
     const drawn = lines.some((l) => !l.hidden && l.ys.some(Number.isFinite));
     const legend: [string, string, number, string?][] = [
@@ -254,8 +349,10 @@ export const CURRENT_PAIR: Fig = {
         hoverDigits: cs.digits,
         marker: { x: asOfNow(), label: isAsOf() ? "as of" : "now" },
         empty: none
-          ? "Neither the HF radar nor the NECOFS model reaches this point."
-          : isAsOf() && p.latest !== undefined
+          ? asOf
+            ? "The archived HF radar hours and NECOFS runs are at the radar's cells, which do not reach this point."
+            : "Neither the HF radar nor the NECOFS model reaches this point."
+          : asOf && p.latest !== undefined
             ? "Neither the HF radar readings nor the NECOFS runs we keep reach this time."
             : "The current data are loading.",
       },

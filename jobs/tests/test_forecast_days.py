@@ -15,7 +15,7 @@ def kv_cycle(leads, v=1.0, grid=False):
     return c
 
 
-def test_publish_copies_kv_runs_by_day_and_keeps_the_fuller_copy(tmp_path):
+def test_publish_copies_kv_runs_by_day_and_keeps_the_fuller_copy(tmp_path, monkeypatch):
     store, ts = build.Store(str(tmp_path / "kv")), tiles.TileStore(str(tmp_path / "tiles"))
     full = list(range(3, 169, 3))
     store.write_json(fd.KV["hrrr"], {"schema": 1, "source": "HRRR", "units": {"u10": "m/s"},
@@ -23,7 +23,10 @@ def test_publish_copies_kv_runs_by_day_and_keeps_the_fuller_copy(tmp_path):
     store.write_json(fd.KV["gfs"], {"schema": 1, "source": "GFS", "grid_encoding": {}, "cycles": {"2026-11-26T18Z": kv_cycle(full, grid=True)}}, max_age=1)
     store.write_json(fd.KV["nwps"], {"schema": 1, "cells": {"WLIS": {"km": 1.0}}, "archived": ["x"],
                                      "runs": {"2026-11-26T12Z": {"steps": [0, 1], "points": {"WLIS": {"hs": [1, 2]}}}}}, max_age=1)
-    # NECOFS's file is missing: reported, the others still copied.
+    store.write_json(fd.KV["necofs-at-radar"], {"grid": {"nx": 4}, "encoding": {"step_cms": 2}, "source": "NECOFS", "runs": [
+        {"issued": "2026-11-26T13:30:00Z", "t0": "2026-11-25T13:00:00Z", "step": 7200, "steps": 2, "cells": [5], "u": "AA==", "v": "AA=="}]}, max_age=1)
+    monkeypatch.setattr(fd, "radar_days", lambda ts, first, last: {"written": []})
+    # NECOFS's waves file is missing: reported, the others still copied.
     assert fd.publish(ts, store) == ["forecast days necofs"]
     h = json.loads(ts.get(fd.day_path("hrrr", "2026-11-26")))
     assert list(h["cycles"]) == ["2026-11-26T23Z"] and h["day"] == "2026-11-26" and h["units"] == {"u10": "m/s"}
@@ -31,8 +34,10 @@ def test_publish_copies_kv_runs_by_day_and_keeps_the_fuller_copy(tmp_path):
     assert "grid" not in g["cycles"]["2026-11-26T18Z"] and "grid_encoding" not in g
     n = json.loads(ts.get(fd.day_path("nwps", "2026-11-26")))
     assert n["cells"] == {"WLIS": {"km": 1.0}} and "archived" not in n and n["runs"]["2026-11-26T12Z"]["steps"] == [0, 1]
+    r = json.loads(ts.get(fd.day_path("necofs-at-radar", "2026-11-26")))
+    assert r["grid"] == {"nx": 4} and r["encoding"] == {"step_cms": 2} and r["runs"]["2026-11-26T13:30:00Z"]["steps"] == 2
     index = json.loads(ts.get(fd.INDEX))["days"]
-    assert index == {"hrrr": ["2026-11-26", "2026-11-27"], "gfs": ["2026-11-26"], "nwps": ["2026-11-26"]}
+    assert index == {"hrrr": ["2026-11-26", "2026-11-27"], "gfs": ["2026-11-26"], "nwps": ["2026-11-26"], "necofs-at-radar": ["2026-11-26"]}
     # Later the KV GFS file thins that cycle to the verification leads: the full copy stays.
     store.write_json(fd.KV["gfs"], {"schema": 1, "cycles": {"2026-11-26T18Z": kv_cycle([6, 12, 24], v=9.0)}}, max_age=1)
     fd.publish(ts, store)
@@ -110,3 +115,40 @@ def test_backfill_nwps_reads_the_buoys_from_each_run(tmp_path, monkeypatch):
 def test_day_files_go_to_the_tile_store_only():
     assert not build.WRITABLE.fullmatch(fd.day_path("hrrr", "2026-11-26"))
     assert not build.WRITABLE.fullmatch(fd.INDEX)
+
+
+def radar_ds(day: str, filled: bool = True):
+    import numpy as np
+    import xarray as xr
+
+    time = pd.date_range(f"{day}T00", periods=24, freq="h")
+    u = np.full((24, 2, 2), np.nan)
+    v = np.full((24, 2, 2), np.nan)
+    if filled:
+        u[3:, 0, 1], v[3:, 0, 1] = 0.2, -0.1
+    return xr.Dataset({"u": (("time", "lat", "lon"), u), "v": (("time", "lat", "lon"), v)},
+                      coords={"time": time, "lat": [40.9, 40.909], "lon": [-73.7, -73.6903]})
+
+
+def test_radar_days_write_each_day_whole_and_skip_a_day_without_totals(tmp_path):
+    ts = tiles.TileStore(str(tmp_path / "tiles"))
+    seen = []
+
+    def load(day):
+        seen.append(day)
+        if day == "2026-11-27":
+            raise RuntimeError("server unavailable")
+        return radar_ds(day, filled=day != "2026-11-26")
+
+    s = fd.radar_days(ts, "2026-11-25", "2026-11-27", load)
+    assert seen == ["2026-11-25", "2026-11-26", "2026-11-27"]
+    assert s == {"written": ["2026-11-25"], "no_totals": ["2026-11-26"], "failed": ["2026-11-27"]}
+    d = json.loads(ts.get(fd.day_path("hfradar", "2026-11-25")))
+    assert d["day"] == "2026-11-25" and d["cells"] == [1] and len(d["frames"]) == 24
+    assert d["frames"][3]["valid_time"] == "2026-11-25T03:00:00Z" and d["frames"][3]["n"] == 1 and d["frames"][0]["n"] == 0
+    assert ts.get(fd.day_path("hfradar", "2026-11-26")) is None
+    assert json.loads(ts.get(fd.INDEX))["days"] == {"hfradar": ["2026-11-25"]}
+
+
+def test_redo_span_is_today_and_the_two_days_before():
+    assert fd._redo_span(datetime(2026, 12, 10, 15)) == ("2026-12-08", "2026-12-10")

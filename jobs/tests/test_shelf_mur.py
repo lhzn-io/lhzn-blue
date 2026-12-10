@@ -7,11 +7,30 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 
+import pytest
+import requests
+
+from lhzn_blue_jobs import coastwatch_guard
 from lhzn_blue_jobs import shelf_mur as sm
 from lhzn_blue_jobs import tiles
 from lhzn_blue_jobs.build import Store
 
 GRID = {"lon0": -71.0, "lat0": 40.0, "dlon": 0.01, "dlat": 0.01, "nx": 4, "ny": 3}
+
+
+@pytest.fixture(autouse=True)
+def answering(monkeypatch):
+    """CoastWatch answers the guard's question unless a test says otherwise; no request leaves the machine."""
+    coastwatch_guard.reset()
+    monkeypatch.setattr(coastwatch_guard, "servers", lambda ids: ["https://cw.example/erddap"])
+
+    class Ok:
+        def raise_for_status(self):
+            return None
+
+    monkeypatch.setattr(coastwatch_guard.requests, "get", lambda url, **kw: Ok())
+    yield
+    coastwatch_guard.reset()
 
 
 def test_water_mask_takes_the_share_of_samples_below_sea_level():
@@ -109,3 +128,33 @@ def test_a_source_outage_keeps_the_previous_day(tmp_path, monkeypatch):
     failed = sm.publish(store, pd.Timestamp("2026-12-10 16:00", tz="UTC"), ts)
     assert failed == []  # an upstream outage: recorded as such, not a fault (outages.record)
     assert json.loads(ts.get(sm.LATEST))["day"] == "2026-12-08"
+
+
+def test_a_server_not_answering_is_skipped_without_reading_mur(tmp_path, monkeypatch):
+    _fake(monkeypatch)
+    from forcingkit.fetchers import coastwatch
+
+    reads = []
+    monkeypatch.setattr(coastwatch, "composite", lambda *a, **k: reads.append(a))
+
+    def down(url, **kw):
+        raise requests.ConnectTimeout("no route")
+
+    monkeypatch.setattr(coastwatch_guard.requests, "get", down)
+    ts = tiles.TileStore(str(tmp_path / "tiles"))
+    assert sm.publish(Store(str(tmp_path / "out")), pd.Timestamp("2026-12-09 16:00", tz="UTC"), ts) == []  # an outage
+    assert reads == [] and ts.get(sm.LATEST) is None
+
+
+def test_a_read_that_cannot_connect_marks_the_server_down_for_the_run(tmp_path, monkeypatch):
+    _fake(monkeypatch)
+    from forcingkit.fetchers import coastwatch
+
+    def timeout(*a, **k):
+        raise ValueError("ERDDAP: giving up after 3 attempts: https://cw.example/erddap/griddap/x.csv")
+
+    monkeypatch.setattr(coastwatch, "composite", timeout)
+    ts = tiles.TileStore(str(tmp_path / "tiles"))
+    sm.publish(Store(str(tmp_path / "out")), pd.Timestamp("2026-12-09 16:00", tz="UTC"), ts)
+    with pytest.raises(coastwatch_guard.Unreachable):
+        coastwatch_guard.require(coastwatch.QUANTITIES["sst"])

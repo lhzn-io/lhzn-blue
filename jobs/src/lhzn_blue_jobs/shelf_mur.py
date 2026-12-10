@@ -35,7 +35,7 @@ from datetime import datetime
 import numpy as np
 import pandas as pd
 
-from . import outages, tiles
+from . import coastwatch_guard, outages, tiles
 from .build import SCHEMA, Store, iso, now_utc
 from .merlin import USER_AGENT
 
@@ -147,8 +147,16 @@ def publish(store: Store, end: datetime | None = None, ts: tiles.TileStore | Non
     end = end or now_utc()
     t_end = pd.Timestamp(end)
     t_end = t_end.tz_localize("UTC") if t_end.tzinfo is None else t_end.tz_convert("UTC")
+    ids = coastwatch.QUANTITIES["sst"]
     try:
-        ds = coastwatch.composite(coastwatch.QUANTITIES["sst"], BBOX, end, WINDOW_DAYS)
+        # CoastWatch asked once with a short timeout first (coastwatch_guard): a server that is not answering costs
+        # 15 s, not three 180 s connection timeouts (9 min of the shelf-wind run, 2026-12-09).
+        coastwatch_guard.require(ids)
+        try:
+            ds = coastwatch.composite(ids, BBOX, end, WINDOW_DAYS)
+        except Exception as exc:
+            coastwatch_guard.failed(ids, exc)
+            raise
         lon, lat = ds["lon"].values, ds["lat"].values
         value = ds["value"].values.astype(np.float64)
         age = ds["age_days"].values.astype(np.float64)

@@ -25,6 +25,11 @@ map layers. The rest of this note is the Piscataqua Region's. To keep Workers KV
   hours. No archive and no verification: those are the Sound's.
 
 About 55 writes a day in all.
+
+The Northeast Shelf keeps its buoys' hourly water temperature for the registry's ``waterway.ndbc_history_days`` (two
+years) in v1/northeast-shelf/ndbc-history.json: the first region-live run of each UTC day merges the live window
+into it (one write a day, no NDBC request), and ``ndbc_backfill`` (``region-ndbc-backfill --span FIRST:LAST``, by
+hand) reads NDBC's monthly and yearly files for the past.
 """
 
 from __future__ import annotations
@@ -422,6 +427,84 @@ def live(store: Store, end: datetime | None = None) -> list[str]:
                 doc[name] = prev[name]
     log.info("region live: %s", server.summary())
     store.write_json(rel, doc, max_age=300)
+    if ndbc_history_days(reg) and doc.get("ndbc_buoys"):
+        try:
+            ndbc_history_daily(store, reg, doc["ndbc_buoys"], end)
+        except Exception as exc:
+            outages.record(failed, "region ndbc-history", exc, log)
+    return failed
+
+
+# ---------------------------------------------------------------------------------------------
+# NDBC buoys' longer record (the Northeast Shelf): hourly water temperature, F, for ndbc_history_days
+
+NDBC_HISTORY = "ndbc-history.json"
+
+
+def ndbc_history_days(reg: dict) -> int | None:
+    """How many days of the NDBC buoys' hourly water temperature the region keeps; None: none (live.json's window only)."""
+    return reg["waterway"].get("ndbc_history_days")
+
+
+def _water(obj: dict | None) -> pd.Series:
+    """An encoded frame's hourly water temperature (F), empty when it has none."""
+    frame = _held(obj or {}, ["water_f"])
+    return frame["water_f"].dropna() if "water_f" in frame else pd.Series(dtype=float)
+
+
+def ndbc_history_doc(reg: dict, end: datetime, prev: dict, fresh: dict[str, pd.Series]) -> dict:
+    """The history file: per buoy the held hours with ``fresh`` over them (a newer read wins), cut to the window."""
+    days = ndbc_history_days(reg)
+    start = pd.Timestamp(end).floor("h") - pd.Timedelta(days=days)
+    held_all = prev.get("ndbc_buoys") or {}
+    out = {}
+    for b in reg["ndbc_buoys"]:
+        held, new = _water(held_all.get(b["id"])), fresh.get(b["id"])
+        s = held if new is None or new.empty else new if held.empty else new.combine_first(held)
+        s = s[s.index >= start] if not s.empty else s
+        out[b["id"]] = encode_frame(s.rename("water_f").to_frame()) if not s.empty else {"t0": None, "step": 3600}
+    return {"schema": SCHEMA, "waterway": reg["waterway"]["id"], "generated_at": iso(end), "window_days": days, "ndbc_buoys": out}
+
+
+def ndbc_history_daily(store: Store, reg: dict, live_buoys: dict, end: datetime) -> bool:
+    """Once a UTC day (the first live run of it), each buoy's live window into the history file. Returns whether it
+    wrote."""
+    rel = key(reg, NDBC_HISTORY)
+    prev = store.read_json(rel) or {}
+    if str(prev.get("generated_at", ""))[:10] == iso(end)[:10]:
+        return False
+    fresh = {bid: _water(obj) for bid, obj in live_buoys.items()}
+    store.write_json(rel, ndbc_history_doc(reg, end, prev, fresh), max_age=3600)
+    return True
+
+
+def ndbc_backfill(store: Store, first: str, last: str, end: datetime | None = None, get=None) -> list[str]:
+    """Past hourly water temperature, FIRST to LAST (UTC days, inclusive), from NDBC's files (insitukit.ndbc.fetch: each
+    month from its monthly file, else the year's, else the real-time file), through the live window's own processing
+    (ndbc_frame: range and spike tests, hourly means), into the history file: one write. A buoy NDBC has nothing for
+    keeps what is held. ``get(url)`` stands in for the network in tests. Returns the faults."""
+    from insitukit import ndbc
+
+    end = end or now_utc()
+    reg = load()
+    if not ndbc_history_days(reg):
+        raise ValueError(f"{reg['waterway']['id']} keeps no NDBC history (waterway.ndbc_history_days)")
+    rel = key(reg, NDBC_HISTORY)
+    prev = store.read_json(rel) or {}
+    t0 = pd.Timestamp(first, tz="UTC")
+    t1 = min(pd.Timestamp(last, tz="UTC") + pd.Timedelta(days=1), pd.Timestamp(end))
+    failed: list[str] = []
+    fresh: dict[str, pd.Series] = {}
+    for b in reg["ndbc_buoys"]:
+        try:
+            df = ndbc.fetch(b["ndbc_id"], t0.to_pydatetime(), t1.to_pydatetime(), get=get)
+            frame, _ = ndbc_frame(df)
+            s = frame["water_f"].dropna() if "water_f" in frame else pd.Series(dtype=float)
+            fresh[b["id"]] = s
+            log.info("%s: %d hours of water temperature from %s", b["id"], len(s), ", ".join(df.attrs.get("sources", [])) or "no file")
+        except Exception as exc:  # keep what is held for this buoy
+            outages.record(failed, f"region ndbc-backfill {b['id']}", exc, log)
+    store.write_json(rel, ndbc_history_doc(reg, end, prev, fresh), max_age=3600)
     return failed
 
 

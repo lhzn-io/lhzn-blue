@@ -11,7 +11,9 @@ const FOOT = `<p class="about-foot">Times are stored in UTC and labeled in New Y
 export function stationAboutHtml(d: StationData, page: { recordLine(d: StationData, perDepth: string): string; isQuiet(d: StationData): boolean }): string {
   const st = d.meta;
   let rows = row("Buoy", `${escHtml(st.name)} (${st.id}), ${escHtml(st.operator)}; ${escHtml(st.note ?? "")}; ${st.lat.toFixed(2)}&deg;N ${Math.abs(st.lon).toFixed(2)}&deg;W${st.info_url ? ` (<a href="${st.info_url}">station page</a>)` : ""}.`);
-  rows += row("Record", `${page.recordLine(d, "the last 30 days").replace(/^(.)/, (c) => c.toUpperCase())}.`);
+  const start = st.series[0]?.record_start;
+  const water = start ? `water temperature hourly from ${fmtDate.format(new Date(start))}; weather and waves the last 30 days` : "the last 30 days";
+  rows += row("Record", `${page.recordLine(d, water).replace(/^(.)/, (c) => c.toUpperCase())}.`);
   rows += row("Notes", WORDS.text.buoy);
   if (page.isQuiet(d)) rows += row("Status", `No reading since ${fmtDate.format(new Date(lastSeen(d) * 1000))}.`);
   return `<dl class="about-list">${rows}</dl>${FOOT}`;

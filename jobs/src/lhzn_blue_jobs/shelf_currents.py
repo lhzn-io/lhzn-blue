@@ -39,12 +39,14 @@ import numpy as np
 import pandas as pd
 import requests
 
+from .build import shelf_bbox
+
 log = logging.getLogger(__name__)
 
 REGISTRY = Path(os.environ.get("LHZN_BLUE_SHELF_CURRENTS", Path(__file__).resolve().parents[3] / "stations" / "shelf-currents.json"))
 PREFIX = "shelf/v1/currents"
 USER_AGENT = "lhzn-blue-jobs/1.0 (+https://longhorizon.blue)"
-BBOX = (-76.0, 35.0, -65.0, 45.5)  # west, south, east, north
+BBOX = tuple(shelf_bbox())  # west, south, east, north: stations/northeast-shelf.json's waterway.bbox
 CMS_TO_KT = 0.01943844
 SCALE = 100  # files hold hundredths of a knot as integers
 MAX_CMS = 400.0  # faster than any current in the domain's records: a bad ping

@@ -54,7 +54,7 @@ def test_shelf_sources_keyed_as_the_ledger_polls_them():
     shelf = [s for s in all_sources() if s.region == "nes" and not s.group.startswith("Current meters")]  # shelf_currents: test_shelf_currents.py
     buoys = [s for s in shelf if s.src == "ndbc"]
     fleet = [s for s in shelf if s.src == "ondeckdata"]
-    assert len(buoys) == 21 and len(fleet) == 5
+    assert len(buoys) == 28 and len(fleet) == 5
     by = {s.ds: s for s in buoys}
     assert by["44030"].extra["upstream"]["dataset"] == "B01_met" and by["44030"].audit == "erddap_times"
     assert by["44098"].extra["upstream"]["station"] == "160" and by["44098"].audit == "cdip_times"

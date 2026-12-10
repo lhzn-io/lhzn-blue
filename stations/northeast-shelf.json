@@ -2,10 +2,11 @@
   "waterway": {
     "id": "northeast-shelf",
     "name": "Northeast Shelf",
-    "bbox": [-76.0, 35.0, -65.0, 45.5],
+    "bbox": [-77.5, 35.0, -63.0, 46.0],
+    "ndbc_history_days": 731,
     "prefix": "v1/northeast-shelf/",
     "layers": false,
-    "note": "The Northeast U.S. Shelf from Cape Hatteras to the eastern Gulf of Maine. Buoy positions from NDBC's station list (activestations.xml, 2026-12-07); the buoys listed reported on 2026-12-07. Not listed while their real-time files return 404 (2026-12-07): 44005, 44017, 44018, 44024, 44066, 44070."
+    "note": "The Northeast U.S. Shelf from Cape Hatteras to the eastern Gulf of Maine, with the whole of the Chesapeake Bay and the Bay of Fundy. Buoy positions from NDBC's station list (activestations.xml, 2026-12-07; the Chesapeake buoys 2026-12-10); the buoys listed reported on those days. Not listed while their real-time files return 404 (2026-12-07): 44005, 44017, 44018, 44024, 44066, 44070."
   },
   "ndbc_buoys": [
     {"id": "NDBC-44027", "ndbc_id": "44027", "name": "Jonesport", "place": "20 nm SE of Jonesport, ME", "operator": "NOAA NDBC", "lat": 44.284, "lon": -67.301},
@@ -24,6 +25,13 @@
     {"id": "NDBC-44065", "ndbc_id": "44065", "name": "New York Harbor Entrance", "place": "15 nm SE of Breezy Point, NY", "operator": "NOAA NDBC", "lat": 40.368, "lon": -73.701},
     {"id": "NDBC-44091", "ndbc_id": "44091", "name": "Barnegat", "place": "off Barnegat, NJ", "operator": "CDIP", "lat": 39.772, "lon": -73.769},
     {"id": "NDBC-44009", "ndbc_id": "44009", "name": "Delaware Bay", "place": "26 nm SE of Cape May, NJ", "operator": "NOAA NDBC", "lat": 38.46, "lon": -74.692},
+    {"id": "NDBC-44080", "ndbc_id": "44080", "name": "Baltimore", "place": "Patapsco River mouth, MD", "operator": "NOAA CBIBS", "lat": 39.223, "lon": -76.528},
+    {"id": "NDBC-44063", "ndbc_id": "44063", "name": "Annapolis", "place": "off Annapolis, MD", "operator": "NOAA CBIBS", "lat": 38.963, "lon": -76.448},
+    {"id": "NDBC-44062", "ndbc_id": "44062", "name": "Gooses Reef", "place": "mid-bay off the Little Choptank River, MD", "operator": "NOAA CBIBS", "lat": 38.556, "lon": -76.415},
+    {"id": "NDBC-44042", "ndbc_id": "44042", "name": "Potomac", "place": "Potomac River mouth, MD", "operator": "NOAA CBIBS", "lat": 38.033, "lon": -76.335},
+    {"id": "NDBC-44058", "ndbc_id": "44058", "name": "Stingray Point", "place": "Rappahannock River mouth, VA", "operator": "NOAA CBIBS", "lat": 37.567, "lon": -76.257},
+    {"id": "NDBC-44072", "ndbc_id": "44072", "name": "York Spit", "place": "York River mouth, VA", "operator": "NOAA CBIBS", "lat": 37.201, "lon": -76.266},
+    {"id": "NDBC-44087", "ndbc_id": "44087", "name": "Thimble Shoal", "place": "Chesapeake Bay entrance, VA", "operator": "U.S. Navy", "lat": 37.043, "lon": -76.129},
     {"id": "NDBC-44099", "ndbc_id": "44099", "name": "Cape Henry", "place": "off Cape Henry, VA", "operator": "CDIP", "lat": 36.915, "lon": -75.722},
     {"id": "NDBC-44014", "ndbc_id": "44014", "name": "Virginia Beach", "place": "64 nm E of Virginia Beach, VA", "operator": "NOAA NDBC", "lat": 36.603, "lon": -74.837},
     {"id": "NDBC-44100", "ndbc_id": "44100", "name": "Duck, 26 m", "place": "off Duck, NC", "operator": "CDIP", "lat": 36.257, "lon": -75.593},

@@ -19,7 +19,7 @@ from . import build, ledger, merlin, outages, rivers, shore, tides, turbidity, u
 
 def _main() -> None:
     parser = argparse.ArgumentParser(prog="lhzn-blue-jobs")
-    parser.add_argument("command", choices=["history", "live", "latest", "fields", "shelf", "shelf-wind", "shelf-waves", "shelf-mur", "waves-days", "held-days", "forecast-days", "shelf-days", "shelf-prov", "shelf-sst", "shelf-obs", "shelf-pane", "shelf-week", "snapshot", "forecast", "forecast-backfill", "gfs-backfill", "hrdps-backfill", "hrrr-history-seed", "hrrr-wind-backfill", "panels", "region-live", "region-daily", "region-wind", "region-fleet", "import-verification", "import-archive", "import-waves", "import-weather", "hfradar", "reliability", "shelf-currents-registry", "shelf-currents-history", "shelf-currents-publish", "shelf-currents-upstream"])
+    parser.add_argument("command", choices=["history", "live", "latest", "fields", "shelf", "shelf-wind", "shelf-waves", "shelf-mur", "waves-days", "held-days", "forecast-days", "shelf-days", "shelf-prov", "shelf-sst", "shelf-obs", "shelf-pane", "shelf-week", "snapshot", "forecast", "forecast-backfill", "gfs-backfill", "hrdps-backfill", "hrrr-history-seed", "hrrr-wind-backfill", "panels", "region-live", "region-daily", "region-wind", "region-fleet", "region-ndbc-backfill", "import-verification", "import-archive", "import-waves", "import-weather", "hfradar", "reliability", "shelf-currents-registry", "shelf-currents-history", "shelf-currents-publish", "shelf-currents-upstream"])
     parser.add_argument(
         "--out",
         default=os.environ.get("LHZN_BLUE_OUT", "out"),
@@ -29,7 +29,7 @@ def _main() -> None:
     parser.add_argument("--redo", action="store_true", help="shelf-sst: compare again the days that already have the satellite comparison")
     parser.add_argument(
         "--span",
-        help="shelf-days, shelf-prov, shelf-sst, shelf-obs, shelf-week: past UTC days FIRST:LAST (YYYY-MM-DD:YYYY-MM-DD, inclusive) for the shelf's day archive; hrrr-wind-backfill: the days of the map's HRRR wind day files to fill (tile store); shelf-mur: past MUR days for the shelf's SST time bar (tile store)",
+        help="shelf-days, shelf-prov, shelf-sst, shelf-obs, shelf-week: past UTC days FIRST:LAST (YYYY-MM-DD:YYYY-MM-DD, inclusive) for the shelf's day archive; hrrr-wind-backfill: the days of the map's HRRR wind day files to fill (tile store); shelf-mur: past MUR days for the shelf's SST time bar (tile store); region-ndbc-backfill: past days of the region's NDBC buoys' water temperature (ndbc-history.json)",
     )
     parser.add_argument(
         "--archive-dir",
@@ -301,6 +301,11 @@ def _main() -> None:
             region.use(args.region)
         if args.command == "region-live":
             _failed.extend(region.live(store))
+        elif args.command == "region-ndbc-backfill":  # by hand, e.g. --region northeast-shelf --span 2024-12-10:2026-12-10
+            if not args.span or ":" not in args.span:
+                parser.error("region-ndbc-backfill needs --span FIRST:LAST")
+            first, last = args.span.split(":", 1)
+            _failed.extend(region.ndbc_backfill(store, first, last))
         elif args.command == "region-fleet":
             _failed.extend(region.fleet(store))
         elif args.command == "region-daily":

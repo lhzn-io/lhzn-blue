@@ -144,3 +144,70 @@ def test_window_drops_old_days(shelf):
                           "h": None, "n": 1, "obs": 1, "seen": None}])
     out = region_fleet.merge(held, pd.DataFrame(columns=region_fleet.FIELDS[:-1]), 10, False, "2026-11-08")
     assert out.empty
+
+
+# NDBC's yearly file for 2025 (one reading at 12.0 C), the month's file for Nov 2026 missing, and the real-time file.
+YEAR_2025 = """#YY  MM DD hh mm WDIR WSPD GST  WVHT   DPD   APD MWD   PRES  ATMP  WTMP  DEWP  VIS PTDY  TIDE
+#yr  mo dy hr mn degT m/s  m/s     m   sec   sec degT   hPa  degC  degC  degC  nmi  hPa    ft
+2025 12 20 05 50 180 10.0 12.0    MM    MM    MM  MM 1000.0  10.0  12.0    MM   MM   MM    MM
+"""
+
+
+def _one_buoy(shelf, monkeypatch):
+    one = {**shelf, "ndbc_buoys": shelf["ndbc_buoys"][:1]}
+    monkeypatch.setattr(region, "load", lambda: one)
+    return one, one["ndbc_buoys"][0]
+
+
+def test_the_shelf_keeps_two_years_of_ndbc_water_temperature(shelf):
+    assert region.ndbc_history_days(shelf) == 731
+    assert region.ndbc_history_days({"waterway": {}}) is None  # the Piscataqua Region: live.json's window only
+
+
+def test_ndbc_history_takes_the_live_window_once_a_day(shelf, tmp_path, monkeypatch):
+    one, b = _one_buoy(shelf, monkeypatch)
+    store = Store(str(tmp_path))
+    live = region.ndbc_buoys({}, END, one, get=lambda url: NDBC)
+    assert region.ndbc_history_daily(store, one, live, END)
+    doc = store.read_json("v1/northeast-shelf/ndbc-history.json")
+    assert doc["window_days"] == 731 and doc["ndbc_buoys"][b["id"]]["water_f"] == live[b["id"]]["water_f"]
+    assert not region.ndbc_history_daily(store, one, {}, END + pd.Timedelta(hours=2))  # the same UTC day: no write
+    assert store.read_json("v1/northeast-shelf/ndbc-history.json") == doc
+
+
+def test_ndbc_backfill_reads_the_year_file_and_keeps_the_window(shelf, tmp_path, monkeypatch):
+    one, b = _one_buoy(shelf, monkeypatch)
+    store = Store(str(tmp_path))
+    asked = []
+
+    def get(url):
+        asked.append(url)
+        if url.endswith(f"{b['ndbc_id']}h2025.txt.gz"):
+            return YEAR_2025
+        if "realtime2" in url:
+            return NDBC
+        return None  # no month file
+
+    assert region.ndbc_backfill(store, "2025-12-01", "2026-12-07", END, get=get) == []
+    s = region._water(store.read_json("v1/northeast-shelf/ndbc-history.json")["ndbc_buoys"][b["id"]])
+    assert s.index[0] == pd.Timestamp("2025-12-20T05:00Z") and s.iloc[0] == pytest.approx(53.6, abs=0.05)
+    assert s.index[-1] == pd.Timestamp("2026-12-07T20:00Z")
+    assert len(s) == 3  # the year's hour and the real-time file's two; the hours between are gaps, never filled
+    later = END + pd.Timedelta(days=400)  # the 2025 hour is now older than the 731-day window
+    region.ndbc_history_daily(store, one, {}, later)
+    s2 = region._water(store.read_json("v1/northeast-shelf/ndbc-history.json")["ndbc_buoys"][b["id"]])
+    assert s2.index[0] == pd.Timestamp("2026-12-07T19:00Z")
+
+
+def test_ndbc_backfill_keeps_what_is_held_when_ndbc_fails(shelf, tmp_path, monkeypatch):
+    one, b = _one_buoy(shelf, monkeypatch)
+    store = Store(str(tmp_path))
+    region.ndbc_history_daily(store, one, region.ndbc_buoys({}, END, one, get=lambda url: NDBC), END)
+    before = store.read_json("v1/northeast-shelf/ndbc-history.json")["ndbc_buoys"][b["id"]]
+
+    def down(url):
+        raise RuntimeError("HTTP 403")
+
+    failed = region.ndbc_backfill(store, "2025-12-01", "2026-12-07", END, get=down)
+    assert len(failed) == 1 and b["id"] in failed[0]
+    assert store.read_json("v1/northeast-shelf/ndbc-history.json")["ndbc_buoys"][b["id"]] == before

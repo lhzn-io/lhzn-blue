@@ -1,12 +1,15 @@
 """Sea surface temperature over the Northeast U.S. Shelf for the map: NASA JPL's MUR analysis on its own 0.01 degree
 grid, the same product as the Sound's and the Piscataqua Region's SST layer (fields.py), into the shelf's tile store.
 
-The box is the shelf page's (stations/northeast-shelf.json's ``waterway.bbox``): about 1,100 by 1,050 pixels. MUR is a
+The box is the shelf page's (stations/northeast-shelf.json's ``waterway.bbox``): about 1,450 by 1,100 pixels. MUR is a
 gap-free analysis that also gives values over some land (Long Island, Martha's Vineyard, Nantucket and parts of Nova
 Scotia carry interpolated temperatures), so each pixel is kept only where NOAA's ETOPO 2022 (15 arc-seconds, about
 450 m) puts at least half of its own samples inside the pixel below 0 m: the sea, bays and sounds, not lakes. The mask
 depends only on MUR's grid; it is computed once and kept in the tile store (``sst/water.npz``), and computed again if
-MUR's grid over the box ever changes. The Sound's raster is cut instead to the NECOFS mesh (fields.cut_to_water).
+MUR's grid over the box ever changes (a new box included). Lakes stay out: ETOPO gives most lakes' surface, above
+0 m; Lake Ontario's bed lies below 0 m, so the box's corner that holds it (``FRESH_WATER``) is land here. A
+day on another grid than the index's starts the days afresh: the old grid's day files are deleted, never drawn on the
+new grid. The Sound's raster is cut instead to the NECOFS mesh (fields.cut_to_water).
 
 Each run reads the last ``WINDOW_DAYS`` of MUR (fields.RASTERS's window for SST: each pixel's newest analysis, with its
 age) and names the result by the newest analysis day in it. A day already in the store is not written again, so the
@@ -17,11 +20,11 @@ Published layout (under ``shelf/v1/``):
 - ``sst/days/<YYYYMMDD>/mur.bin``: a values blob (tiles.encode_values) over the grid's pixels, row-major from the
   south-west: ``sst`` (deg C, rounded to 0.01) as a static uint16 field (65535 where there is no value: land,
   outside the box) and ``age`` (days since the pixel's analysis at the run that wrote it) as one uint8 step.
-  Immutable; ``KEEP_DAYS`` kept. The page reads a past day's file when the time bar moves to it.
+  Immutable; ``KEEP_DAYS`` kept (two years). The page reads a past day's file when the time bar moves to it.
 - ``sst-latest.json`` (5 minutes): ``{schema, generated_at, day, time, file, grid, window_days, units, products,
   source, attribution, water, days, extents}``; ``grid`` as fields.raster's (south-west pixel center, spacing, size);
   ``days`` the days held, oldest first; ``extents`` each held day's lowest and highest temperature (deg C), so the
-  page's "90 days" color range needs no day file but the one shown.
+  page's color range over the days held needs no day file but the one shown.
 
 R2 writes: 2 on the run that finds a new day, none otherwise; the mask's first computation 1 more. No Workers KV.
 ``backfill`` (``shelf-mur --span FIRST:LAST``, by hand) fills past days: one write a day, one for the index.
@@ -38,7 +41,7 @@ import numpy as np
 import pandas as pd
 
 from . import coastwatch_guard, outages, tiles
-from .build import SCHEMA, Store, iso, now_utc
+from .build import SCHEMA, Store, iso, now_utc, shelf_bbox
 from .merlin import USER_AGENT
 
 log = logging.getLogger(__name__)
@@ -46,16 +49,19 @@ log = logging.getLogger(__name__)
 BASE = "shelf/v1/sst"
 LATEST = "shelf/v1/sst-latest.json"
 MASK = "sst/water.npz"
-BBOX = [-76.0, 35.0, -65.0, 45.5]  # stations/northeast-shelf.json, waterway.bbox
+BBOX = shelf_bbox()  # stations/northeast-shelf.json, waterway.bbox
 WINDOW_DAYS = 2  # fields.RASTERS["sst"]
 SST_STEP = 0.01  # deg C, fields.RASTERS["sst"]
-KEEP_DAYS = 90
+KEEP_DAYS = 731  # two years, for the time bar's date field
 LATEST_S = 300
 IMMUTABLE_S = 365 * 86400
 ETOPO = "https://coastwatch.pfeg.noaa.gov/erddap/griddap/ETOPO_2022_v1_15s.nc"
 ETOPO_CHUNK_DEG = 1.5  # rows of the box per request (about 360 by 2,640 samples)
 WATER_SHARE = 0.5  # a pixel is water when at least this share of its ETOPO samples lies below 0 m
-WATER = "NOAA ETOPO 2022 (15 arc-second): pixels at least half below 0 m"
+WATER = "NOAA ETOPO 2022 (15 arc-second): pixels at least half below 0 m; Lake Ontario left out"
+# Fresh water whose bed ETOPO puts below 0 m: Lake Ontario and the upper St. Lawrence, the box's north-west corner
+# (west, south, east, north). No sea lies there; the Chesapeake and the Hudson are south and east of it.
+FRESH_WATER = [(-78.0, 42.5, -75.0, 46.5)]
 
 
 def _grid(lon: np.ndarray, lat: np.ndarray) -> dict:
@@ -94,7 +100,7 @@ def etopo(bbox: list[float]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 
 def water_mask(grid: dict, lon: np.ndarray, lat: np.ndarray, z: np.ndarray) -> np.ndarray:
     """(ny, nx) bool: the pixels of ``grid`` where at least WATER_SHARE of the elevation samples whose centers fall
-    inside the pixel lie below 0 m (a pixel with no sample is land)."""
+    inside the pixel lie below 0 m (a pixel with no sample is land), outside FRESH_WATER."""
     nx, ny = grid["nx"], grid["ny"]
     i = np.floor((lon - (grid["lon0"] - grid["dlon"] / 2)) / grid["dlon"]).astype(np.int64)
     j = np.floor((lat - (grid["lat0"] - grid["dlat"] / 2)) / grid["dlat"]).astype(np.int64)
@@ -104,7 +110,12 @@ def water_mask(grid: dict, lon: np.ndarray, lat: np.ndarray, z: np.ndarray) -> n
     total = np.bincount(cell, minlength=nx * ny)
     sea = np.bincount(cell, weights=(z[inside] < 0).astype(np.float64), minlength=nx * ny)
     share = np.divide(sea, total, out=np.zeros(nx * ny), where=total > 0)
-    return (share >= WATER_SHARE).reshape(ny, nx)
+    water = (share >= WATER_SHARE).reshape(ny, nx)
+    clon = grid["lon0"] + grid["dlon"] * np.arange(nx)
+    clat = grid["lat0"] + grid["dlat"] * np.arange(ny)
+    for w, s, e, n in FRESH_WATER:
+        water[np.ix_((clat >= s) & (clat <= n), (clon >= w) & (clon <= e))] = False
+    return water
 
 
 def _mask(ts: tiles.TileStore, grid: dict) -> np.ndarray:
@@ -231,6 +242,12 @@ def publish(store: Store, end: datetime | None = None, ts: tiles.TileStore | Non
         day, newest, value, age, grid, ds = _fetch(ts, t_end)
         held = ts.runs(f"{BASE}/days")
         prev = _previous(ts)
+        if prev and prev.get("grid") != grid:
+            # A new grid (the box grew, or MUR's changed): the held days are on the old one; start afresh.
+            log.info("shelf sst: MUR's grid differs from the index's; %d held days deleted", len(held))
+            for d in held:
+                ts.delete_run(f"{BASE}/days", d)
+            held, prev = [], None
         if day in held and prev:
             if prev.get("extents") is not None:
                 log.info("shelf sst: MUR %s already held", day)

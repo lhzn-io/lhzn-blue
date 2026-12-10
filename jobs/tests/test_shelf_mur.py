@@ -209,3 +209,41 @@ def test_backfill_adds_past_days_and_keeps_the_newest(tmp_path, monkeypatch):
     assert set(latest["extents"]) == set(latest["days"])
     assert {k: latest[k] for k in ("day", "file", "time", "generated_at")} == {k: before[k] for k in ("day", "file", "time", "generated_at")}
     assert sm.backfill(store, "2026-12-05", "2026-12-07", ts) == [] and ends[3:] == []  # held days are not read again
+
+
+
+def test_a_new_grid_starts_the_days_afresh(tmp_path, monkeypatch):
+    _fake(monkeypatch)
+    ts = tiles.TileStore(str(tmp_path / "tiles"))
+    store = Store(str(tmp_path / "out"))
+    sm.publish(store, pd.Timestamp("2026-12-09 16:00", tz="UTC"), ts)  # the 8th on the old grid
+    from forcingkit.fetchers import coastwatch
+
+    real = coastwatch.composite
+
+    def wider(ids, bbox, end, days):
+        ds = real(ids, bbox, end, days)
+        return ds.assign_coords(lon=ds["lon"] - 0.01)  # the box grew west by a pixel
+
+    monkeypatch.setattr(coastwatch, "composite", wider)
+    assert sm.publish(store, pd.Timestamp("2026-12-10 16:00", tz="UTC"), ts) == []
+    latest = json.loads(ts.get(sm.LATEST))
+    assert latest["days"] == ["2026-12-09"] and latest["grid"]["lon0"] == pytest.approx(-71.01)
+    assert set(latest["extents"]) == {"2026-12-09"}
+    assert ts.get("shelf/v1/sst/days/20261208/mur.bin") is None  # the old grid's day is gone
+    assert ts.get("shelf/v1/sst/days/20261209/mur.bin") is not None
+
+
+def test_the_box_is_the_registry_s():
+    from lhzn_blue_jobs.build import shelf_bbox
+
+    assert sm.BBOX == shelf_bbox() == [-77.5, 35.0, -63.0, 46.0]
+    assert sm.KEEP_DAYS == 731
+
+
+def test_lake_ontario_is_not_water():
+    grid = {"lon0": -76.6, "lat0": 43.5, "dlon": 0.01, "dlat": 0.01, "nx": 2, "ny": 1}
+    lon = np.array([-76.6, -76.59])
+    lat = np.array([43.5])
+    assert not sm.water_mask(grid, lon, lat, np.array([[-50.0, -50.0]])).any()  # the lake's bed below 0 m
+    assert sm.water_mask({**grid, "lat0": 38.3, "lon0": -76.3}, lon + 0.3, lat - 5.2, np.array([[-10.0, -10.0]])).all()  # the Chesapeake

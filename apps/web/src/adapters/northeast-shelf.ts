@@ -1,6 +1,7 @@
 /** The Northeast Shelf's buoys, read into the engine's station model (waterway/station-data.ts): each NDBC buoy's water
  * temperature, weather and waves for the last 30 days, from live.json under the shelf's prefix (jobs: region.py with
- * --region northeast-shelf). The stations and their words come from stations/northeast-shelf.json. The Bottom view's
+ * --region northeast-shelf), and its hourly water temperature for the last two years from ndbc-history.json (the
+ * live window drawn over it). The stations and their words come from stations/northeast-shelf.json. The Bottom view's
  * file (fleet.json) is read by waterway/fleet-view.ts, not here: it has no stations. */
 import registry from "../../../../stations/northeast-shelf.json";
 import { getJson, HOUR, Hourly, fToC, type LastObs, type Live, type Meta, type MetaStation, type MetObs, type WaveObs } from "@lhzn-io/timecharts/series";
@@ -21,6 +22,12 @@ interface BuoyFrame {
     dir_deg?: number | null; pressure_mb?: number | null;
     wave?: { time: string; wave_m: number; period_s: number | null; wave_dir: number | null };
   } | null;
+}
+/** ndbc-history.json: per buoy, hourly water temperature (F) for the last `window_days`. */
+interface ShelfHistory {
+  generated_at: string;
+  window_days: number;
+  ndbc_buoys: Record<string, { t0: string | null; step: number; water_f?: Series }>;
 }
 interface ShelfLive {
   generated_at: string;
@@ -60,13 +67,14 @@ function waterObs(f: BuoyFrame): LastObs | null {
 }
 
 type Entry = (typeof registry.ndbc_buoys)[number];
-function buoy(e: Entry, f: BuoyFrame | undefined): StationData {
+function buoy(e: Entry, f: BuoyFrame | undefined, h: ShelfHistory["ndbc_buoys"][string] | undefined): StationData {
   const frame: BuoyFrame = f ?? { t0: null, step: HOUR };
-  const temp = viewOf(Hourly.fromArray(frame.t0, frame.water_f));
+  const long = h?.t0 ? Hourly.fromArray(h.t0, h.water_f) : null;
+  const temp = viewOf(Hourly.merge(long, Hourly.fromArray(frame.t0, frame.water_f)));
   const meta: MetaStation = {
     id: e.id, name: e.name, operator: WORDS.text[`op:${e.operator}`] ?? e.operator, lat: e.lat, lon: e.lon,
     note: e.place, info_url: `https://www.ndbc.noaa.gov/station_page.php?station=${e.ndbc_id}`,
-    series: [{ key: e.id, depth: "SFC", label: "Water", depth_m: [1], record_start: frame.t0, hours: 0, live: true, archived_last_obs: null, sources: [] }],
+    series: [{ key: e.id, depth: "SFC", label: "Water", depth_m: [1], record_start: (long ? h?.t0 : null) ?? frame.t0, hours: 0, live: true, archived_last_obs: null, sources: [] }],
   };
   return {
     kind: "buoy", meta, depths: ["SFC"], ...temp, temp, views: { temp }, obs: { SFC: waterObs(frame) }, live: true, now: now(), anchor: now(),
@@ -76,9 +84,10 @@ function buoy(e: Entry, f: BuoyFrame | undefined): StationData {
 }
 
 export async function load(): Promise<{ meta: Meta; live: Live; stations: StationData[] }> {
-  const L = await getJson<ShelfLive>(`${DATA}/live.json`);
+  // The two-year file is the larger; without it the page still has the live window.
+  const [L, H] = await Promise.all([getJson<ShelfLive>(`${DATA}/live.json`), getJson<ShelfHistory>(`${DATA}/ndbc-history.json`).catch(() => null)]);
   LIVE = L;
-  const stations = registry.ndbc_buoys.map((b) => buoy(b, L.ndbc_buoys?.[b.id]));
+  const stations = registry.ndbc_buoys.map((b) => buoy(b, L.ndbc_buoys?.[b.id], H?.ndbc_buoys?.[b.id]));
   const meta: Meta = { generated_at: L.generated_at, waterway: { id: CFG.id, name: CFG.name }, stations: stations.map((d) => d.meta), qc: "", server: "" };
   // The newest reading per buoy and each buoy's fetch status, for the freshness note in the top bar (waterway/freshness.ts).
   const series = Object.fromEntries(stations.map((d) => [d.meta.id, { last_obs: d.obs.SFC ?? (d.met?.last ? { time: d.met.last.time } : null) }]));

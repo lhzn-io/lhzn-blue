@@ -104,12 +104,19 @@ WRITABLE = re.compile(
     r"|v1/piscataqua-region/fields/(currents-mesh|sst|hrrr-wind|necofs-waves|wind-against-tide)\.json"
     r"|v1/piscataqua-region/fields/(sst-90d|currents)\.bin"
     # The Northeast Shelf's observations page (region.py --region northeast-shelf, region_fleet.py).
-    r"|v1/northeast-shelf/(live|fleet|forecast-hrrr)\.json"
+    r"|v1/northeast-shelf/(live|fleet|forecast-hrrr|ndbc-history)\.json"
 )
 MAX_OBJECT_BYTES = 8 * 1024 * 1024
 STATIONS_FILE = Path(
     os.environ.get("LHZN_BLUE_STATIONS", Path(__file__).resolve().parents[3] / "stations" / "stations.json")
 )
+
+
+def shelf_bbox() -> list[float]:
+    """The Northeast Shelf's box, [west, south, east, north]: stations/northeast-shelf.json's ``waterway.bbox``, beside
+    stations.json. The page's map, its MUR SST and its current meters share it."""
+    reg = json.loads((STATIONS_FILE.parent / "northeast-shelf.json").read_text())
+    return [float(x) for x in reg["waterway"]["bbox"]]
 
 
 # ---------------------------------------------------------------------------------------------

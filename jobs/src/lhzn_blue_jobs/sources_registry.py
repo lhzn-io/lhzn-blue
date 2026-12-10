@@ -303,11 +303,12 @@ def shelf() -> list[Source]:
 
 # The shelf's current meters and profilers, reporting and stopped (stations/shelf-currents.json, built by
 # shelf_currents_registry.py; jobs: shelf_currents.py), named as shelf_currents.ledger_series names their polls.
-# Reporting CO-OPS meters are audited as the Sound's are. Datasets on the NERACOOS and OOI ERDDAP servers are counted
-# there over the whole record (time only, ``distinct()`` where a record holds one row per depth). The rest are counted
-# once by the first history pass from its own chunks (``pass_months``, shelf_currents.write_upstream): the CDIP hull
-# meter's times are only in its deployment files, CO-OPS keeps no archive listing for a stopped meter, and NDBC's
-# profiles are yearly text files.
+# Reporting CO-OPS meters are counted by month over the whole record as the Sound's are (``coops_months``); the first
+# history pass seeds the months it holds (shelf_currents.write_upstream), so the nights fetch only the recent months
+# and recount one past month at a time. Datasets on the NERACOOS and OOI ERDDAP servers are counted there over the
+# whole record (time only, ``distinct()`` where a record holds one row per depth). The rest are counted once by the
+# first history pass from its own chunks (``pass_months``): the CDIP hull meter's times are only in its deployment
+# files, CO-OPS keeps no archive listing for a stopped meter, and NDBC's profiles are yearly text files.
 CURRENTS_GROUPS = {"coops": "Current meters: CO-OPS", "neracoos": "Current meters: NERACOOS", "ooi": "Current meters: OOI",
                    "cdip": "Current meters: CDIP", "ndbc": "Current meters: NDBC"}
 CURRENTS_ROWS = ("uv", "speed_dir", "ooi_adcp")  # dataset forms with one row per depth for each record
@@ -343,9 +344,10 @@ def shelf_currents() -> list[Source]:
         else:
             src, ds = "ndbc", f"{st['id'].split('-', 1)[1]}/adcp"
         if src == "coops" and live:
+            co = {"station": acc["station"], "product": "currents"}
+            up = {"method": "coops_months", "first": st["first"], **co}
             out.append(Source(src, ds, f"{st['name']}, currents", "nes", group, "obs", st.get("cadence_s"),
-                              BEGAN["shelf-currents"], "coops", *pos,
-                              {**extra, "station": acc["station"], "product": "currents"}))
+                              BEGAN["shelf-currents"], "coops_months", *pos, {**extra, **co, "upstream": up}))
             continue
         up = {"method": "pass_months", "first": st["first"], **({} if live else {"last": st["last"]})}
         out.append(Source(src, ds, f"{st['name']}, currents", "nes", group, "obs", st.get("cadence_s"),

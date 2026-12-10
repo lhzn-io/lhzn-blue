@@ -441,8 +441,13 @@ def test_registry_rows_name_series_as_the_live_poll_does():
         for r in mine:
             want = sc.ledger_series(st, r.ds if st["src"] in ("neracoos", "ooi") else "")
             assert (r.src, r.ds) == want
-    coops_live = [r for r in rows if r.src == "coops" and r.audit == "coops"]
+    coops_live = [r for r in rows if r.src == "coops" and r.audit == "coops_months"]
     assert coops_live and all(r.extra["product"] == "currents" and r.cadence_s == 360 for r in coops_live)
+    for r in coops_live:
+        up = r.extra["upstream"]
+        assert up["method"] == "coops_months" and up["product"] == "currents" and up["station"] == r.ds.split("/")[0]
+        assert "last" not in up
+    assert not [r for r in rows if r.audit == "coops"]
     doppler = next(r for r in rows if r.ds == "A01_doppler_currents")
     assert doppler.extra["upstream"]["distinct"] and doppler.audit == "erddap_times"
     assert {r.audit for r in rows if r.src in ("cdip", "ndbc")} == {"pass_months"}
@@ -505,3 +510,27 @@ def test_write_upstream_counts_readings_per_day_at_one_bin_and_leaves_gaps_at_ze
     assert may["days"] == {"2010-05-01": 240, "2010-05-02": 0, "2010-05-03": 240}
     assert files.docs[upstream.month_name(src, "2010-04")]["days"] == {"2010-04-30": 20}
     assert set(files.docs[upstream.index_name(src)]["months"]) == {"2010-04", "2010-05"}
+
+
+def test_write_upstream_seeds_a_reporting_meters_past_but_not_its_recent_or_held_months(monkeypatch):
+    from datetime import date
+
+    from lhzn_blue_jobs import upstream
+    from lhzn_blue_jobs.sources_registry import Source
+
+    st = {**ST_COOPS, "access": {**ST_COOPS["access"], "realtime_bin": 7}}
+    monkeypatch.setattr(sc, "load", lambda: [st])
+    hours = pd.date_range("2026-08-01T00:00Z", "2026-12-08T23:00Z", freq="h")
+    df = pd.DataFrame({"time": hours, "bin": "7", "u": 1.0, "v": 1.0, "n": 10, "depth": 5.0})
+    up = {"method": "coops_months", "first": "2026-08-01", "station": "LIS1001", "product": "currents"}
+    src = Source("coops", "LIS1001/currents", "t", "nes", "g", "obs", 360, date(2026, 12, 9), "coops_months",
+                 extra={"station_id": st["id"], "station": "LIS1001", "product": "currents", "upstream": up})
+    files = _Files()
+    files.docs[upstream.index_name(src)] = {"months": {"2026-09": "2026-12-01T05:00:00Z"}}  # counted on CO-OPS already
+    assert sc.write_upstream(files, _PassStub({st["id"]: df}), [src], "2026-12-10T05:00:00Z") == 1
+    # 45 days before 12-10 is 10-26: October onward is the nights' to fetch; September was held.
+    assert set(files.docs[upstream.index_name(src)]["months"]) == {"2026-08", "2026-09"}
+    assert upstream.month_name(src, "2026-09") not in files.docs
+    aug = files.docs[upstream.month_name(src, "2026-08")]
+    assert aug["method"] == "coops_months" and aug["days"]["2026-08-15"] == 240 and aug["dh"] == {}
+    assert upstream.plan(src, files.docs[upstream.index_name(src)]["months"], date(2026, 12, 10)).missing == []

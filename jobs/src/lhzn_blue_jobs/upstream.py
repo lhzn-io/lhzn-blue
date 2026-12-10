@@ -1,6 +1,6 @@
 """Upstream archive counts over each dataset's whole record, cached by month, for series whose operator keeps an
-archive that no nightly job refetches whole (the Northeast Shelf's buoys and fleet, sources_registry.shelf; the
-Sound's CO-OPS, USGS and IEM series, sources_registry.sound).
+archive that no nightly job refetches whole (the Northeast Shelf's buoys, fleet and current meters,
+sources_registry.shelf and shelf_currents; the Sound's CO-OPS, USGS and IEM series, sources_registry.sound).
 
 Each series' ``extra["upstream"]`` names the method and the server:
 
@@ -12,8 +12,9 @@ Each series' ``extra["upstream"]`` names the method and the server:
   can hold fewer records there until NDBC archives the month.
 - ``cdip_times``: CDIP's THREDDS archive for one station: ``waveTime`` of the archived deployments
   (``<st>p1_historic.nc``) and of the current one (``<st>p1_rt.nc``), over OPeNDAP.
-- ``coops_months``, ``usgs_months``, ``iem_months``: the Sound's shore stations and current meter (CO-OPS data API:
-  ``station``, ``product``), river gauges (USGS continuous values: ``usgs_id``, ``parameter``) and airports (IEM's
+- ``coops_months``, ``usgs_months``, ``iem_months``: the Sound's shore stations and current meter and the shelf's
+  reporting PORTS meters (CO-OPS data API: ``station``, ``product``; the PORTS meters' past months are first written
+  from the shelf-currents pass, shelf_currents.write_upstream, and counted on CO-OPS when recounted), river gauges (USGS continuous values: ``usgs_id``, ``parameter``) and airports (IEM's
   ASOS archive: ``iem_id``). These read values with the jobs' own fetch code, a month per fetch (insitukit splits
   CO-OPS 6-minute windows at 30 days, so a 31-day month is two requests) or, for IEM, a whole year per request. A
   record is a time with at least one value, and the day hash is over the records' times and values

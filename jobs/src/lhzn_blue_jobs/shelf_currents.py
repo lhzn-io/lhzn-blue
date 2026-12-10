@@ -809,13 +809,16 @@ def write_upstream(files, pass_: Pass, sources: list, fetched: str) -> int:
     """Month files in upstream.py's format for the series the first pass counts (``pass_months``,
     sources_registry.shelf_currents): readings kept per UTC day at one bin (the history bin for CO-OPS, else the first
     bin with data), from the pass's chunks, over the station's record. Written once after the pass; no night refetches
-    them. Returns the months written."""
+    them. A reporting PORTS meter (``coops_months``) gets the same counts for the past months a night would otherwise
+    fetch (not held, older than upstream.REFRESH_DAYS), so the nights keep only its recent months and recount one past
+    month at a time, as the Sound's are. Returns the months written."""
     from . import upstream
 
     by_id = {s["id"]: s for s in load()}
+    today = date.fromisoformat(fetched[:10])
     n = 0
     for src in sources:
-        if src.audit != "pass_months":
+        if src.audit not in ("pass_months", "coops_months"):
             continue
         st = by_id.get(src.extra.get("station_id"))
         df = pass_.hours(st["id"]) if st else pd.DataFrame()
@@ -832,7 +835,8 @@ def write_upstream(files, pass_: Pass, sources: list, fetched: str) -> int:
         hi = date.fromisoformat(up.get("last") or max(per_day.index)) + timedelta(days=1)
         counted = [upstream.Counted(lo, hi, "shelf-currents pass", None, {k: int(v) for k, v in per_day.items()})]
         held = (files.read_json(upstream.index_name(src)) or {}).get("months", {})
-        n += upstream._write(files, src, counted, upstream.months(lo, hi), fetched, held)
+        ms = upstream.plan(src, held, today).missing if src.audit == "coops_months" else upstream.months(lo, hi)
+        n += upstream._write(files, src, counted, ms, fetched, held)
         files.write_json(upstream.index_name(src), {"months": dict(sorted(held.items()))})
     return n
 

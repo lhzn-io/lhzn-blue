@@ -232,6 +232,10 @@ export interface RasterHistory {
     attribution: string;
   };
   body: Uint8Array;
+  /** A history read a day at a time (the Northeast Shelf's SST: 90 frames of 1.2 million pixels would be about 20 MB
+   * to fetch): ``body`` is empty, each frame comes from ``frame``, and ``extent`` is the lowest and highest value over
+   * all the days, for the "days" color range. */
+  lazy?: { frame: (k: number) => Promise<RasterField>; extent: [number, number] | null };
 }
 
 /** Wind against tide (see the jobs' wat.py): on the NWPS grid (regular lon-lat; the Sound) or NECOFS's wave nodes (the
@@ -549,7 +553,10 @@ function sstLocal(): [number, number] | null {
   if (sstRange === "global" || f?.kind !== "sst") return null;
   const h = sstRange === "days" ? data.history : undefined;
   let r = h ? histExtent.get(h) : dayExtent.get(f);
-  if (!r && h) {
+  if (!r && h?.lazy) {
+    r = h.lazy.extent ?? [NaN, NaN];
+    histExtent.set(h, r);
+  } else if (!r && h) {
     let lo = 255;
     let hi = 0;
     const px = h.header.grid.nx * h.header.grid.ny;
@@ -752,10 +759,12 @@ function rasterParts(f: RasterField, meta: Meta): { url: string; coordinates: Co
 function addRaster(map: maplibregl.Map, f: RasterField): void {
   const meta = META[f.kind];
   const parts = rasterParts(f, meta);
+  // Hidden from the start on a day the history does not hold (showHistoryFrame may have run before the layers existed).
+  const visibility = data.history && histIndex < 0 ? "none" : "visible";
   parts.forEach((p, k) => {
     map.addSource(stripId(k), { type: "image", url: p.url, coordinates: p.coordinates });
     map.addLayer(
-      { id: stripId(k), type: "raster", source: stripId(k), paint: { "raster-opacity": 0.85, "raster-resampling": "nearest", "raster-fade-duration": 0 } },
+      { id: stripId(k), type: "raster", source: stripId(k), layout: { visibility }, paint: { "raster-opacity": 0.85, "raster-resampling": "nearest", "raster-fade-duration": 0 } },
       beneathLabels(map),
     );
   });
@@ -763,7 +772,7 @@ function addRaster(map: maplibregl.Map, f: RasterField): void {
   if (f.kind !== "sst") return;
   map.addSource("sst-iso", { type: "geojson", data: isothermGeoJSON(f) });
   map.addLayer(
-    { id: "sst-iso", type: "line", source: "sst-iso", paint: {
+    { id: "sst-iso", type: "line", source: "sst-iso", layout: { visibility }, paint: {
         "line-color": mapTheme() === "light" ? "#1c2a48" : "#f4f1e8",
         "line-width": ["case", ["get", "whole"], 0.8, 0.45] as maplibregl.ExpressionSpecification,
         "line-opacity": ["case", ["get", "whole"], 0.6, 0.4] as maplibregl.ExpressionSpecification,
@@ -794,9 +803,13 @@ async function showHistoryFrame(k: number): Promise<void> {
   histIndex = k;
   // A day the file does not hold (-1): the raster and its isotherms are hidden, and the map says so (syncHeld).
   const map = await mapReady();
-  for (const id of [...rasterStrips, "sst-iso"]) if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", k < 0 ? "none" : "visible");
+  for (const id of [stripId(0), ...rasterStrips, "sst-iso"]) if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", k < 0 ? "none" : "visible");
   if (k < 0) return;
-  data.raster = historyRaster(h, k);
+  if (h.lazy) {
+    const f = await h.lazy.frame(k).catch((err) => (console.error(err), null));
+    if (data.history !== h || histIndex !== k || !f) return; // moved on while the day loaded
+    data.raster = f;
+  } else data.raster = historyRaster(h, k);
   await repaintRaster();
 }
 
@@ -3681,7 +3694,8 @@ export async function showField(kind: FieldKind | null, payload: FieldData, ctl:
   shownRaster = payload.raster;
   controls = ctl;
   histIndex = -1;
-  if (data.history) {
+  if (data.history?.lazy) histIndex = data.history.header.days.length - 1; // the payload's raster: the newest day
+  else if (data.history) {
     histIndex = historyIndex(data.history);
     data.raster = historyRaster(data.history, histIndex);
   }
@@ -3781,6 +3795,10 @@ export async function showField(kind: FieldKind | null, payload: FieldData, ctl:
     });
   }
   draw(map);
+  if (data.history?.lazy) {
+    const k = historyIndex(data.history); // the time bar already back: that day's file, once the newest is drawn
+    if (k !== histIndex) await showHistoryFrame(k);
+  }
 }
 
 let popup: maplibregl.Popup | null = null;

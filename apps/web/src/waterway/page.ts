@@ -2244,7 +2244,19 @@ function windDayData(day: string): Promise<import("../fields").WindHistory> {
 /** The 90-day history behind a satellite layer, loaded after the layer shows (null when it is not published). */
 const historyCache = new Map<FieldKind, Promise<RasterHistory | null>>();
 function historyData(kind: FieldKind): Promise<RasterHistory | null> {
-  if (CFG.fields.source === "shelf") return Promise.resolve(null); // the shelf's SST has its newest day only, so far
+  if (CFG.fields.source === "shelf" && kind !== "sst") return Promise.resolve(null);
+  if (CFG.fields.source === "shelf" && !historyCache.has(kind)) {
+    historyCache.set(
+      kind,
+      import("./shelf-fields")
+        .then((s) => s.shelfSstHistory())
+        .catch((err) => {
+          console.error(err);
+          historyCache.delete(kind);
+          return null;
+        }),
+    );
+  }
   if (!historyCache.has(kind)) {
     historyCache.set(
       kind,

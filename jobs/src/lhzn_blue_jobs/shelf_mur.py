@@ -16,13 +16,15 @@ Published layout (under ``shelf/v1/``):
 
 - ``sst/days/<YYYYMMDD>/mur.bin``: a values blob (tiles.encode_values) over the grid's pixels, row-major from the
   south-west: ``sst`` (deg C, rounded to 0.01) as a static uint16 field (65535 where there is no value: land,
-  outside the box) and ``age`` (days since the pixel's analysis) as one uint8 step. Immutable; ``KEEP_DAYS`` kept, for
-  the time bar's past days later.
+  outside the box) and ``age`` (days since the pixel's analysis at the run that wrote it) as one uint8 step.
+  Immutable; ``KEEP_DAYS`` kept. The page reads a past day's file when the time bar moves to it.
 - ``sst-latest.json`` (5 minutes): ``{schema, generated_at, day, time, file, grid, window_days, units, products,
-  source, attribution, water, days}``; ``grid`` as fields.raster's (south-west pixel center, spacing, size); ``days``
-  the days held, oldest first.
+  source, attribution, water, days, extents}``; ``grid`` as fields.raster's (south-west pixel center, spacing, size);
+  ``days`` the days held, oldest first; ``extents`` each held day's lowest and highest temperature (deg C), so the
+  page's "90 days" color range needs no day file but the one shown.
 
 R2 writes: 2 on the run that finds a new day, none otherwise; the mask's first computation 1 more. No Workers KV.
+``backfill`` (``shelf-mur --span FIRST:LAST``, by hand) fills past days: one write a day, one for the index.
 """
 
 from __future__ import annotations
@@ -135,6 +137,85 @@ def _cleanup(ts: tiles.TileStore, keep: list[str]) -> None:
             ts.delete_run(f"{BASE}/days", day)
 
 
+def _dashed(day: str) -> str:
+    return f"{day[:4]}-{day[4:6]}-{day[6:]}"
+
+
+def _extent(value: np.ndarray) -> list[float] | None:
+    """A day's lowest and highest temperature over the water, for the page's "90 days" color range."""
+    v = np.asarray(value, dtype=np.float64)
+    v = v[np.isfinite(v)]
+    return [round(float(v.min()), 2), round(float(v.max()), 2)] if v.size else None
+
+
+def _extents(ts: tiles.TileStore, days: list[str], known: dict) -> dict:
+    """Each held day's extent, from the index where it is already listed, else from the day's file (once)."""
+    out = {}
+    for d in days:
+        k = _dashed(d)
+        if k in known:
+            out[k] = known[k]
+            continue
+        blob = ts.get(f"{BASE}/days/{d}/mur.bin")
+        if blob:
+            out[k] = _extent(tiles.decode_values(blob)["sst"])
+    return out
+
+
+def _fetch(ts: tiles.TileStore, end: datetime) -> tuple:
+    """The newest MUR analysis at ``end`` over the box, cut to the water: (day YYYYMMDD, its time, value, age, grid,
+    the composite). Raises on an outage or an empty read."""
+    from forcingkit.fetchers import coastwatch
+
+    t_end = pd.Timestamp(end)
+    t_end = t_end.tz_localize("UTC") if t_end.tzinfo is None else t_end.tz_convert("UTC")
+    ids = coastwatch.QUANTITIES["sst"]
+    # CoastWatch asked once with a short timeout first (coastwatch_guard): a server that is not answering costs
+    # 15 s, not three 180 s connection timeouts (9 min of the shelf-wind run, 2026-12-09).
+    coastwatch_guard.require(ids)
+    try:
+        ds = coastwatch.composite(ids, BBOX, t_end.to_pydatetime(), WINDOW_DAYS)
+    except Exception as exc:
+        coastwatch_guard.failed(ids, exc)
+        raise
+    lon, lat = ds["lon"].values, ds["lat"].values
+    value = ds["value"].values.astype(np.float64)
+    age = ds["age_days"].values.astype(np.float64)
+    if not np.isfinite(value).any():
+        raise ValueError("MUR: no value over the box")
+    newest = t_end - pd.Timedelta(days=float(np.nanmin(age)))  # the newest analysis in the composite
+    return f"{newest:%Y%m%d}", newest, value, age, _grid(lon, lat), ds
+
+
+def _put_day(ts: tiles.TileStore, day: str, value: np.ndarray, age: np.ndarray, grid: dict) -> np.ndarray:
+    water = _mask(ts, grid)
+    value = value.copy()
+    age = age.copy()
+    value[~water] = np.nan
+    age[~np.isfinite(value)] = np.nan
+    ts.put(f"{BASE}/days/{day}/mur.bin", encode(value, age), IMMUTABLE_S, immutable=True)
+    log.info("shelf sst: MUR %s, %d of %d pixels water with a value", day, int(np.isfinite(value).sum()), value.size)
+    return value
+
+
+def _put_latest(ts: tiles.TileStore, base: dict, held: list[str], known: dict, newest_value: np.ndarray | None = None) -> None:
+    """The index: ``base`` (the newest day's fields) with the days held and each day's extent."""
+    days = sorted(held)[-KEEP_DAYS:]
+    if newest_value is not None:
+        known = {**known, base["day"]: _extent(newest_value)}
+    latest = {**base, "days": [_dashed(d) for d in days], "extents": _extents(ts, days, known)}
+    ts.put(LATEST, json.dumps(latest, separators=(",", ":")).encode(), LATEST_S, "application/json")
+    try:
+        _cleanup(ts, days)
+    except Exception as exc:  # old days stay until the next run; nothing is lost
+        log.warning("shelf sst cleanup: %s", exc)
+
+
+def _previous(ts: tiles.TileStore) -> dict | None:
+    blob = ts.get(LATEST)
+    return json.loads(blob) if blob else None
+
+
 def publish(store: Store, end: datetime | None = None, ts: tiles.TileStore | None = None) -> list[str]:
     """The newest MUR day over the box into the tile store, when not there yet. Returns faults."""
     from forcingkit.fetchers import coastwatch
@@ -144,47 +225,30 @@ def publish(store: Store, end: datetime | None = None, ts: tiles.TileStore | Non
     if ts is None:
         log.info("shelf sst: no tile store configured (LHZN_BLUE_TILES); skipped")
         return failed
-    end = end or now_utc()
-    t_end = pd.Timestamp(end)
+    t_end = pd.Timestamp(end or now_utc())
     t_end = t_end.tz_localize("UTC") if t_end.tzinfo is None else t_end.tz_convert("UTC")
-    ids = coastwatch.QUANTITIES["sst"]
     try:
-        # CoastWatch asked once with a short timeout first (coastwatch_guard): a server that is not answering costs
-        # 15 s, not three 180 s connection timeouts (9 min of the shelf-wind run, 2026-12-09).
-        coastwatch_guard.require(ids)
-        try:
-            ds = coastwatch.composite(ids, BBOX, end, WINDOW_DAYS)
-        except Exception as exc:
-            coastwatch_guard.failed(ids, exc)
-            raise
-        lon, lat = ds["lon"].values, ds["lat"].values
-        value = ds["value"].values.astype(np.float64)
-        age = ds["age_days"].values.astype(np.float64)
-        if not np.isfinite(value).any():
-            raise ValueError("MUR: no value over the box")
-        grid = _grid(lon, lat)
-        newest = t_end - pd.Timedelta(days=float(np.nanmin(age)))  # the newest analysis in the composite
-        day = f"{newest:%Y%m%d}"
+        day, newest, value, age, grid, ds = _fetch(ts, t_end)
         held = ts.runs(f"{BASE}/days")
-        if day in held and ts.get(LATEST):
-            log.info("shelf sst: MUR %s already held", day)
+        prev = _previous(ts)
+        if day in held and prev:
+            if prev.get("extents") is not None:
+                log.info("shelf sst: MUR %s already held", day)
+                return failed
+            _put_latest(ts, {k: v for k, v in prev.items() if k not in ("days", "extents")}, held, {})  # extents added
+            log.info("shelf sst: MUR %s already held; day extents added to the index", day)
             return failed
-        water = _mask(ts, grid)
-        value[~water] = np.nan
-        age[~np.isfinite(value)] = np.nan
-        rel = f"sst/days/{day}/mur.bin"
-        ts.put(f"shelf/v1/{rel}", encode(value, age), IMMUTABLE_S, immutable=True)
+        value = _put_day(ts, day, value, age, grid)
     except Exception as exc:
         outages.record(failed, "shelf sst mur", exc, log)
         return failed
-    days = sorted(set(held) | {day})[-KEEP_DAYS:]
     products = str(ds.attrs.get("products", "")).split(",")
-    latest = {
+    base = {
         "schema": SCHEMA,
         "generated_at": iso(t_end),
-        "day": f"{day[:4]}-{day[4:6]}-{day[6:]}",
+        "day": _dashed(day),
         "time": iso(newest),
-        "file": rel,
+        "file": f"sst/days/{day}/mur.bin",
         "grid": grid,
         "window_days": WINDOW_DAYS,
         "units": ds["value"].attrs.get("units", "degC"),
@@ -192,12 +256,49 @@ def publish(store: Store, end: datetime | None = None, ts: tiles.TileStore | Non
         "source": [coastwatch.PRODUCTS[p].dataset for p in products if p in coastwatch.PRODUCTS],
         "attribution": ds.attrs.get("attribution", ""),
         "water": WATER,
-        "days": [f"{d[:4]}-{d[4:6]}-{d[6:]}" for d in days],
     }
-    ts.put(LATEST, json.dumps(latest, separators=(",", ":")).encode(), LATEST_S, "application/json")
-    log.info("shelf sst: MUR %s, %d of %d pixels water with a value", day, int(np.isfinite(value).sum()), value.size)
-    try:
-        _cleanup(ts, days)
-    except Exception as exc:  # old days stay until the next run; nothing is lost
-        log.warning("shelf sst cleanup: %s", exc)
+    _put_latest(ts, base, sorted(set(held) | {day}), (prev or {}).get("extents") or {}, value)
+    return failed
+
+
+def backfill(store: Store, first: str, last: str, ts: tiles.TileStore | None = None) -> list[str]:
+    """Past MUR days into the store, for the time bar: each UTC day FIRST to LAST (YYYY-MM-DD, inclusive) read as at
+    09:00 UTC, the time of its analysis (ERDDAP takes the time step nearest a requested time, so a later hour can bring
+    the next day's), a day already held skipped. Days older than the newest held day's KEEP_DAYS window, or not before it, are
+    left out; the newest day and the index's own fields stay as the regular run wrote them. Returns faults."""
+    failed: list[str] = []
+    ts = ts or tiles.store_for(store.root)
+    if ts is None:
+        log.info("shelf sst backfill: no tile store configured (LHZN_BLUE_TILES); skipped")
+        return failed
+    prev = _previous(ts)
+    if not prev:
+        log.info("shelf sst backfill: no index yet; run shelf-mur first")
+        return ["shelf sst backfill: no sst-latest.json"]
+    newest = pd.Timestamp(prev["day"], tz="UTC")
+    lo = max(pd.Timestamp(first, tz="UTC"), newest - pd.Timedelta(days=KEEP_DAYS - 1))
+    hi = min(pd.Timestamp(last, tz="UTC"), newest - pd.Timedelta(days=1))
+    held = set(ts.runs(f"{BASE}/days"))
+    known = dict(prev.get("extents") or {})
+    added = 0
+    for d in pd.date_range(lo, hi, freq="D"):
+        if f"{d:%Y%m%d}" in held:
+            continue
+        try:
+            day, _, value, age, grid, _ = _fetch(ts, d + pd.Timedelta(hours=9))
+            if day in held:
+                log.info("shelf sst backfill: %s gives MUR %s, already held", f"{d:%Y-%m-%d}", day)
+                continue
+            if grid != prev["grid"]:
+                raise ValueError(f"MUR's grid on {day} differs from the index's")
+            value = _put_day(ts, day, value, age, grid)
+        except Exception as exc:
+            outages.record(failed, f"shelf sst backfill {d:%Y-%m-%d}", exc, log)
+            continue
+        held.add(day)
+        known[_dashed(day)] = _extent(value)
+        added += 1
+    if added or prev.get("extents") is None:
+        _put_latest(ts, {k: v for k, v in prev.items() if k not in ("days", "extents")}, sorted(held), known)
+    log.info("shelf sst backfill: %d days added, %d held", added, len(held))
     return failed

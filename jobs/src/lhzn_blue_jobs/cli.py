@@ -29,7 +29,7 @@ def _main() -> None:
     parser.add_argument("--redo", action="store_true", help="shelf-sst: compare again the days that already have the satellite comparison")
     parser.add_argument(
         "--span",
-        help="shelf-days, shelf-prov, shelf-sst, shelf-obs, shelf-week: past UTC days FIRST:LAST (YYYY-MM-DD:YYYY-MM-DD, inclusive) for the shelf's day archive; hrrr-wind-backfill: the days of the map's HRRR wind day files to fill (tile store)",
+        help="shelf-days, shelf-prov, shelf-sst, shelf-obs, shelf-week: past UTC days FIRST:LAST (YYYY-MM-DD:YYYY-MM-DD, inclusive) for the shelf's day archive; hrrr-wind-backfill: the days of the map's HRRR wind day files to fill (tile store); shelf-mur: past MUR days for the shelf's SST time bar (tile store)",
     )
     parser.add_argument(
         "--archive-dir",
@@ -148,7 +148,13 @@ def _main() -> None:
     elif args.command == "shelf-mur":
         from . import shelf_mur  # MUR SST over the shelf alone, by hand (the shelf-wind job runs it after the waves)
 
-        _failed.extend(shelf_mur.publish(store))
+        if args.span:  # past days for the time bar, e.g. --span 2026-09-12:2026-12-07
+            if ":" not in args.span:
+                parser.error("shelf-mur --span needs FIRST:LAST")
+            first, last = args.span.split(":", 1)
+            _failed.extend(shelf_mur.backfill(store, first, last))
+        else:
+            _failed.extend(shelf_mur.publish(store))
     elif args.command == "shelf-wind":
         from . import shelf_wind  # HRRR and GFS 10 m wind over the shelf, to the tile store
 

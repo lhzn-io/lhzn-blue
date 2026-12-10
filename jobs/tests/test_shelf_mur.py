@@ -158,3 +158,54 @@ def test_a_read_that_cannot_connect_marks_the_server_down_for_the_run(tmp_path, 
     sm.publish(Store(str(tmp_path / "out")), pd.Timestamp("2026-12-09 16:00", tz="UTC"), ts)
     with pytest.raises(coastwatch_guard.Unreachable):
         coastwatch_guard.require(coastwatch.QUANTITIES["sst"])
+
+
+def test_the_index_lists_each_day_s_extent(tmp_path, monkeypatch):
+    _fake(monkeypatch)
+    ts = tiles.TileStore(str(tmp_path / "tiles"))
+    store = Store(str(tmp_path / "out"))
+    sm.publish(store, pd.Timestamp("2026-12-09 16:00", tz="UTC"), ts)
+    _fake(monkeypatch, value_shift=2.0)
+    sm.publish(store, pd.Timestamp("2026-12-10 16:00", tz="UTC"), ts)
+    latest = json.loads(ts.get(sm.LATEST))
+    assert latest["extents"] == {"2026-12-08": [12.0, 12.0], "2026-12-09": [14.0, 14.0]}
+
+
+def test_an_index_without_extents_gets_them_from_the_day_files(tmp_path, monkeypatch):
+    _fake(monkeypatch)
+    ts = tiles.TileStore(str(tmp_path / "tiles"))
+    store = Store(str(tmp_path / "out"))
+    sm.publish(store, pd.Timestamp("2026-12-09 16:00", tz="UTC"), ts)
+    old = json.loads(ts.get(sm.LATEST))
+    del old["extents"]  # as written before extents
+    ts.put(sm.LATEST, json.dumps(old).encode(), 300, "application/json")
+    assert sm.publish(store, pd.Timestamp("2026-12-09 22:00", tz="UTC"), ts) == []  # the same day
+    latest = json.loads(ts.get(sm.LATEST))
+    assert latest["extents"] == {"2026-12-08": [12.0, 12.0]} and latest["day"] == "2026-12-08"
+
+
+def test_backfill_adds_past_days_and_keeps_the_newest(tmp_path, monkeypatch):
+    _fake(monkeypatch)
+    ts = tiles.TileStore(str(tmp_path / "tiles"))
+    store = Store(str(tmp_path / "out"))
+    sm.publish(store, pd.Timestamp("2026-12-09 16:00", tz="UTC"), ts)  # the 8th
+    before = json.loads(ts.get(sm.LATEST))
+    from forcingkit.fetchers import coastwatch
+
+    ends = []
+    real = coastwatch.composite
+
+    def composite(ids, bbox, end, days):
+        ends.append(pd.Timestamp(end))
+        ds = real(ids, bbox, end, days)
+        ds["age_days"] = ds["age_days"] * 0 + (pd.Timestamp(end) - pd.Timestamp(end).normalize()).total_seconds() / 86400 - 0.375
+        return ds  # the day's own 09:00 analysis
+
+    monkeypatch.setattr(coastwatch, "composite", composite)
+    assert sm.backfill(store, "2026-12-05", "2026-12-10", ts) == []  # the 8th and later are not backfilled
+    latest = json.loads(ts.get(sm.LATEST))
+    assert latest["days"] == ["2026-12-05", "2026-12-06", "2026-12-07", "2026-12-08"]
+    assert [f"{e:%Y-%m-%d}" for e in ends] == ["2026-12-05", "2026-12-06", "2026-12-07"]
+    assert set(latest["extents"]) == set(latest["days"])
+    assert {k: latest[k] for k in ("day", "file", "time", "generated_at")} == {k: before[k] for k in ("day", "file", "time", "generated_at")}
+    assert sm.backfill(store, "2026-12-05", "2026-12-07", ts) == [] and ends[3:] == []  # held days are not read again

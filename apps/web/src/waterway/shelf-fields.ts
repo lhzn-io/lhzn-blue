@@ -12,7 +12,7 @@
  *
  * Nothing is regridded: a value belongs to the model cell that holds it. NECOFS's currents (265,000 elements) and HRRR's
  * wind (92,000 cells) stay on the ocean-models and wind-models pages, which load them by tile. */
-import type { CurrentsField, CurrentsMesh, RasterField, WindField } from "../fields";
+import type { CurrentsField, CurrentsMesh, RasterField, RasterHistory, WindField } from "../fields";
 import { pointLevels } from "../dual-cells";
 import { loadCells, loadShelfJson, loadValues, type ShelfCells } from "../shelf-blobs";
 
@@ -208,13 +208,27 @@ interface SstLatest {
   units: string;
   products: string[];
   attribution: string;
+  /** The days held, oldest first (YYYY-MM-DD). */
+  days: string[];
+  /** Each held day's lowest and highest temperature, deg C (absent before 2026-12-10). */
+  extents?: Record<string, [number, number] | null>;
 }
+
+let sstIndex: Promise<SstLatest> | null = null;
+const sstLatest = () => (sstIndex ??= loadShelfJson<SstLatest>("sst-latest.json").catch((err) => ((sstIndex = null), Promise.reject(err))));
 
 /** MUR's sea surface temperature from sst-latest.json: the newest day on MUR's own pixels, in the Sound's raster form
  * (values in steps of 0.01 deg C, each pixel's age in days at the run that wrote the day, as fields.raster gives it). */
 export async function shelfSst(): Promise<RasterField> {
-  const l = await loadShelfJson<SstLatest>("sst-latest.json");
-  const v = await loadValues(l.file);
+  const l = await sstLatest();
+  return sstDay(l, l.file, l.generated_at);
+}
+
+/** A day's file as a raster; ``time`` the run that wrote it (the newest day, ages as that run measured them), or for a
+ * past day its analysis time, 09:00 UTC, with each pixel's age measured from the day's newest pixel (the run that
+ * wrote a past day may have run a day or more later, or for a backfill at the analysis itself). */
+async function sstDay(l: SstLatest, file: string, time: string, fromDay = false): Promise<RasterField> {
+  const v = await loadValues(file);
   const n = l.grid.nx * l.grid.ny;
   const sst = v.s.sst;
   const age = v.f.age;
@@ -227,5 +241,43 @@ export async function shelfSst(): Promise<RasterField> {
     const a = age ? age.q[i] : 255;
     ages[i] = a === 255 || !age ? null : Math.round((age.offset + a * age.scale) * 10) / 10;
   }
-  return { kind: "sst", units: l.units, scale: 0.01, time: l.generated_at, window_days: l.window_days, grid: l.grid, values, age_days: ages, attribution: l.attribution, products: l.products };
+  if (fromDay) {
+    let min = Infinity;
+    for (const a of ages) if (a != null && a < min) min = a;
+    if (Number.isFinite(min)) for (let i = 0; i < n; i++) if (ages[i] != null) ages[i] = Math.round((ages[i]! - min) * 10) / 10;
+  }
+  return { kind: "sst", units: l.units, scale: 0.01, time, window_days: l.window_days, grid: l.grid, values, age_days: ages, attribution: l.attribution, products: l.products };
+}
+
+/** The days kept, as a history the map reads a day at a time: the time bar's past days each load their own file
+ * (0.4 MB) when shown, and the three last shown stay in memory. Null with only one day held. */
+export async function shelfSstHistory(): Promise<RasterHistory | null> {
+  const l = await sstLatest();
+  const days = l.days ?? [];
+  if (days.length < 2) return null;
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const d of days) {
+    const e = l.extents?.[d];
+    if (!e) continue;
+    lo = Math.min(lo, e[0]);
+    hi = Math.max(hi, e[1]);
+  }
+  const kept = new Map<string, Promise<RasterField>>();
+  const frame = (k: number): Promise<RasterField> => {
+    const d = days[k];
+    let p = kept.get(d);
+    if (p) kept.delete(d);
+    else
+      p = d === l.day ? sstDay(l, l.file, l.generated_at) : sstDay(l, `sst/days/${d.replaceAll("-", "")}/mur.bin`, `${d}T09:00:00Z`, true);
+    kept.set(d, p);
+    p.catch(() => kept.delete(d));
+    while (kept.size > 3) kept.delete(kept.keys().next().value!);
+    return p;
+  };
+  return {
+    header: { kind: "sst", units: l.units, grid: l.grid, days, window_days: l.window_days, encoding: { low: 0, high: 0, log10: false, levels: 0 }, age: null, generated_at: l.generated_at, products: l.products, attribution: l.attribution },
+    body: new Uint8Array(0),
+    lazy: { frame, extent: lo <= hi ? [lo, hi] : null },
+  };
 }

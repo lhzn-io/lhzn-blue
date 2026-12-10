@@ -1511,6 +1511,7 @@ nav.crumbs {
 .meters-ended summary { cursor: pointer; }
 .meters-ended ul { list-style: none; padding: 0 0 0 14px; margin: 4px 0 8px; columns: 2 22em; }
 .meters-ended li { break-inside: avoid; margin: 0 0 3px; }
+.meters-on .pin { display: none; }
 .meters-cov { cursor: crosshair; touch-action: none; user-select: none; }
 .meters-own { cursor: pointer; }
 .meters-sel { fill: var(--ink); fill-opacity: 0.1; stroke: var(--ink-soft); stroke-width: 1; pointer-events: none; }

@@ -740,6 +740,8 @@ export function statusHtml(): string {
 export async function show(on: boolean, el: HTMLElement | null, host: { syncUrl(): void; redrawStatus(): void }): Promise<void> {
   ON = on;
   HOST = host;
+  // The stations' pins hide while the view is on: its own dots include every buoy that carried a current meter.
+  document.documentElement.classList.toggle("meters-on", on);
   if (!on) {
     if (DOC) void syncMap();
     return;

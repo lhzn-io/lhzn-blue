@@ -19,6 +19,7 @@ export const LONG_ISLAND_SOUND: StationDataWaterway = {
   fields: {
     layers: ["sst", "chl", "kd490", "currents", "radar", "wind", "waves", "wat", "comfort"],
     waves: { models: ["necofs", "nwps"], necofsFile: "wave-grids.json", buoys: true },
+    windDays: true,
   },
   // An embed opens on Western Sound; the outlook on Execution Rocks until a reader picks another row; the tides view
   // falls back to Kings Point.

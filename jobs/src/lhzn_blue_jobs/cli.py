@@ -75,7 +75,6 @@ def _main() -> None:
                         help="region-*: the region's registry, stations/<region>.json (piscataqua-region, northeast-shelf)")
     parser.add_argument("--model", choices=["hrrr", "gfs", "hrdps"], default="hrrr", help="import-verification: the model to score (default hrrr)")
     parser.add_argument("--forecast-model", choices=["hrrr", "gfs", "nwps", "necofs"], help="forecast-days with --span: the model to backfill")
-    parser.add_argument("--days", type=int, default=14, help="hrrr-wind-backfill without --span: days back to fill in the 14-day history file (default 14)")
     parser.add_argument("--since", help="waves-days: fold in the archived runs from this day on (YYYY-MM-DD; default 9 days back)")
     parser.add_argument("--vintage", help="import-archive: fallback snapshot folder when stations.json names none")
     parser.add_argument("--full", action="store_true", help="live: refetch the whole 45-day window")
@@ -276,15 +275,13 @@ def _main() -> None:
     elif args.command == "hrrr-wind-backfill":
         from . import hrrr_grid
 
-        if args.span:  # by hand, a requested day: the day files in the tile store, e.g. --span 2026-09-14:2026-09-14
-            from . import tiles
+        from . import tiles
 
-            if ":" not in args.span:
-                parser.error("hrrr-wind-backfill needs --span FIRST:LAST")
-            first, last = args.span.split(":", 1)
-            hrrr_grid.backfill_days(tiles.store_for(store.root), store, first, last)
-        else:  # once, after the first deploy: the 14-day history file (hrrr-wind-history.json); hours present are skipped
-            hrrr_grid.backfill(store, days=args.days)
+        # By hand, requested days: the day files in the tile store, e.g. --span 2026-09-14:2026-09-14.
+        if not args.span or ":" not in args.span:
+            parser.error("hrrr-wind-backfill needs --span FIRST:LAST")
+        first, last = args.span.split(":", 1)
+        hrrr_grid.backfill_days(tiles.store_for(store.root), store, first, last)
     elif args.command.startswith("region-"):
         # The region waterways (region.py), run as their own jobs so the Sound's are never held up by them:
         # region-live hourly; region-daily (the rivers' record, then the currents and SST); region-wind every 3 hours

@@ -2209,7 +2209,6 @@ function prefetchField(): void {
   if (fieldPick !== "none") void fieldData(fieldPick).catch(() => undefined);
 }
 
-/** HRRR wind before hrrr-wind.json (14 days back): fetched only when the time bar goes back past the main file. */
 /** One UTC day of NWPS or NECOFS waves from the tile store (the jobs' waves_days.py). */
 const TILES = import.meta.env.DEV ? "/tiles/" : "https://tiles.lhzn.blue/";
 function waveDayData(day: string, model: "nwps" | "necofs"): Promise<import("../fields").WaveDay> {
@@ -2235,13 +2234,11 @@ function necofsWavesData(): Promise<FieldData> {
   return necofsWavesLoad;
 }
 
-let windHistoryLoad: Promise<import("../fields").WindHistory> | null = null;
-function windHistoryData(): Promise<import("../fields").WindHistory> {
-  windHistoryLoad ??= getJson<import("../fields").WindHistory>(`${DATA}/fields/hrrr-wind-history.json`).catch((err) => {
-    windHistoryLoad = null; // try again next time
-    throw err;
-  });
-  return windHistoryLoad;
+/** One UTC day of HRRR wind before hrrr-wind.json, from the tile store (the jobs' hrrr_grid.publish_days). */
+function windDayData(day: string): Promise<import("../fields").WindHistory> {
+  return fetch(`${TILES}hrrr-wind/${CFG.id}/${day.replace(/-/g, "")}.json`).then((r) =>
+    r.ok ? (r.json() as Promise<import("../fields").WindHistory>) : Promise.reject(new Error(`wind day ${day}: HTTP ${r.status}`)),
+  );
 }
 
 /** The 90-day history behind a satellite layer, loaded after the layer shows (null when it is not published). */
@@ -2358,7 +2355,7 @@ function fieldControls(): import("../fields").FieldControls {
           return { wind: ok(w)?.wind, waves: ok(v)?.wind, currents: cur?.mesh && cur.currents ? { mesh: cur.mesh, currents: cur.currents } : undefined, wat: ok(t)?.wat, sst: ok(s)?.raster, zones: ok(z), air: await airSource() };
         }
       : undefined,
-    windHistory: VIEW_LAYERS[VK].overlay ? windHistoryData : undefined,
+    windDay: VIEW_LAYERS[VK].overlay && CFG.fields.windDays ? windDayData : undefined,
     waveDay: VIEW_LAYERS[VK].overlay ? waveDayData : undefined,
     requestDay: requestMail,
     setWaveModel: VIEW_LAYERS[VK].overlay && CFG.fields.waves.models.length > 1

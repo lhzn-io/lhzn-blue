@@ -107,8 +107,8 @@ export interface WindField {
   frames: { valid_time: string; cycle: string; lead: number; u: string; v: string; tp?: string }[];
 }
 
-/** HRRR wind before the main file (hrrr-wind-history.json): the same frames and encoding, drawn on the main file's
- * mesh, so its mesh holds only what identifies the grid. */
+/** HRRR wind for one UTC day before the main file (the jobs' day files, hrrr-wind/<waterway>/YYYYMMDD.json): the
+ * same frames and encoding, drawn on the main file's mesh, so its mesh holds only what identifies the grid. */
 export interface WindHistory {
   box: number[];
   encoding: { step: number };
@@ -342,8 +342,9 @@ export interface FieldControls {
   onWide: (wide: boolean) => void;
   /** The models a click reads at its point whatever the layer (Wind & waves): loaded on the first click. */
   point?: () => Promise<PointSources>;
-  /** HRRR wind before the main file (Wind & waves): fetched once, when the time bar goes back past the main file. */
-  windHistory?: () => Promise<WindHistory>;
+  /** HRRR wind for one UTC day ("YYYY-MM-DD") before the main file, from the tile store (Wind & waves): fetched when
+   * the time bar goes back past the main file. */
+  windDay?: (day: string) => Promise<WindHistory>;
   /** NWPS waves for one UTC day ("YYYY-MM-DD") before the main waves file, from the tile store: fetched when the time
    * bar goes back past the main file. */
   waveDay?: (day: string, model: "nwps" | "necofs") => Promise<WaveDay>;
@@ -3039,18 +3040,18 @@ export async function setFieldTime(t: number | null): Promise<void> {
   paintFrame(await mapReady());
 }
 
-/* ---------- HRRR wind history (14 days back) ---------- */
+/* ---------- HRRR wind before the main file, by day ---------- */
 
-// The main wind file reaches 24 h back; the time bar in Wind & waves reaches 14 days. The hours before the main file
-// are a separate file, fetched once when the time bar first goes back past the main file with an HRRR field in use,
-// and merged into the one WindField object the page shares between the wind layer, comfort, the discomfort zones and
-// the point readout (lis.ts caches each file once). Frame indices move with the merge, so the frame times are
-// rebuilt and the frames on the map worked out again; decoded frames are keyed by frame object and stay valid.
-let windHist: "idle" | "loading" | "done" | "failed" = "idle";
-let windHistFrames: WindField["frames"] | null = null;
-let windHistFailedAt = 0;
-const WIND_HIST_RETRY_MS = 60_000; // after a failure, a later move of the time bar may try again
-const windMerged = new WeakSet<WindField>();
+// The main wind file reaches 24 h back. The hours before it are one file per UTC day, fetched when the time bar goes
+// back past the main file with an HRRR field in use (the day of the time bar, and its neighbor at a day's edge), and
+// merged into the one WindField object the page shares between the wind layer, comfort, the discomfort zones and the
+// point readout (lis.ts caches each file once). Frame indices move with the merge, so the frame times are rebuilt and
+// the frames on the map worked out again; decoded frames are keyed by frame object and stay valid. A day not held
+// stays "failed", and the map says the day is not archived.
+const windDays = new Map<string, WindField["frames"] | "loading" | "failed">(); // keyed "YYYY-MM-DD"
+const windDaysMerged = new WeakMap<WindField, Set<string>>();
+// The main file's first hour (s), noted before any day is merged in (as waveMainStart).
+const windMainStart = new WeakMap<WindField, number>();
 const isHrrr = (w: WindField | undefined | null): w is WindField => !!w && /HRRR/.test(w.source);
 
 /** The HRRR fields on the map or in an open readout. */
@@ -3064,52 +3065,65 @@ function hrrrInUse(): WindField[] {
   return [...out];
 }
 
+/** Merge the wind days loaded so far into an HRRR field; true when frames were added. */
 function mergeWindHistory(w: WindField | undefined | null): boolean {
-  if (!windHistFrames || !isHrrr(w) || windMerged.has(w)) return false;
-  windMerged.add(w);
+  if (!isHrrr(w)) return false;
+  if (!windMainStart.has(w) && w.frames.length) windMainStart.set(w, Date.parse(w.frames[0].valid_time) / 1000);
+  const done = windDaysMerged.get(w) ?? new Set<string>();
+  windDaysMerged.set(w, done);
   const have = new Set(w.frames.map((f) => f.valid_time));
-  const add = windHistFrames.filter((f) => !have.has(f.valid_time));
-  if (!add.length) return false;
-  w.frames.push(...add);
-  w.frames.sort((a, b) => Date.parse(a.valid_time) - Date.parse(b.valid_time));
-  frameTimes.delete(w);
-  return true;
+  let added = false;
+  for (const [day, frames] of windDays) {
+    if (typeof frames === "string" || done.has(day)) continue;
+    done.add(day);
+    const add = frames.filter((f) => !have.has(f.valid_time));
+    if (add.length) {
+      w.frames.push(...add);
+      added = true;
+    }
+  }
+  if (added) {
+    w.frames.sort((a, b) => Date.parse(a.valid_time) - Date.parse(b.valid_time));
+    frameTimes.delete(w);
+  }
+  return added;
 }
 
-/** Fetch the history when the time bar is before the first frame of an HRRR field in use; once loaded, merge it. */
+/** Fetch the day files when the time bar is before the first frame of an HRRR field in use; merge them as they load. */
 async function maybeWindHistory(): Promise<void> {
-  if (windHist === "done") {
-    if (hrrrInUse().map(mergeWindHistory).some(Boolean)) void refreshWindFrames();
-    return;
-  }
-  const load = controls?.windHistory;
-  if (!load || fieldT == null || windHist === "loading") return;
-  if (windHist === "failed" && Date.now() - windHistFailedAt < WIND_HIST_RETRY_MS) return;
   const fields = hrrrInUse();
-  if (!fields.some((w) => w.frames.length && fieldT! < Date.parse(w.frames[0].valid_time) / 1000)) return;
-  windHist = "loading";
-  const note = mapToast("Fetching HRRR history…");
-  try {
-    const h = await load();
-    const ref = fields[0];
-    const same =
-      h.encoding?.step === ref.encoding.step &&
-      h.mesh?.nx === ref.mesh.nx &&
-      h.mesh?.ny === ref.mesh.ny &&
-      (ref.mesh.version == null || h.mesh.version === ref.mesh.version) &&
-      (!ref.box || JSON.stringify(h.box) === JSON.stringify(ref.box));
-    if (!same) throw new Error("HRRR history: another grid or encoding than the wind file");
-    windHistFrames = h.frames;
-    windHist = "done";
-    note.close();
-    for (const w of [data.wind, data.comfort?.wind, hazard?.wind, pointSrc?.wind, windLineField]) mergeWindHistory(w);
-    await refreshWindFrames();
-  } catch (err) {
-    console.warn(err);
-    windHist = "failed";
-    windHistFailedAt = Date.now();
-    note.close("HRRR history unavailable", 4000);
+  if (fields.map(mergeWindHistory).some(Boolean)) void refreshWindFrames();
+  const load = controls?.windDay;
+  if (!load || fieldT == null || !fields.length) return;
+  if (!fields.some((w) => fieldT! < (windMainStart.get(w) ?? Infinity))) return;
+  const days = [...new Set([fieldT - 3600, fieldT, fieldT + 3600].map((t) => new Date(t * 1000).toISOString().slice(0, 10)))];
+  const want = days.filter((d) => !windDays.has(d));
+  if (!want.length) return;
+  for (const d of want) windDays.set(d, "loading");
+  const note = mapToast("Fetching past HRRR wind…");
+  const ref = fields[0];
+  let got = 0;
+  for (const d of want) {
+    try {
+      const h = await load(d);
+      const same =
+        h.encoding?.step === ref.encoding.step &&
+        h.mesh?.nx === ref.mesh.nx &&
+        h.mesh?.ny === ref.mesh.ny &&
+        (ref.mesh.version == null || h.mesh.version === ref.mesh.version) &&
+        (!ref.box || JSON.stringify(h.box) === JSON.stringify(ref.box));
+      if (!same) throw new Error(`wind day ${d}: another grid or encoding than the wind file`);
+      windDays.set(d, h.frames);
+      got++;
+    } catch (err) {
+      console.warn(err);
+      windDays.set(d, "failed");
+    }
   }
+  if (got) note.close();
+  else note.close("No past HRRR wind for this day", 4000);
+  const merged = [data.wind, data.comfort?.wind, hazard?.wind, pointSrc?.wind, windLineField].map(mergeWindHistory);
+  if (merged.some(Boolean)) await refreshWindFrames();
   syncHeld();
 }
 
@@ -3194,7 +3208,7 @@ function layerHolds(): boolean | null {
   if (data.comfort) return data.comfort.wind ? windFrameAt(data.comfort.wind) >= 0 : null;
   if (data.wat) return watFrameAt(data.wat) >= 0;
   if (data.wind) {
-    if (windHist === "loading" || [...waveDays.values()].includes("loading")) return null;
+    if ([...windDays.values(), ...waveDays.values()].includes("loading")) return null;
     return windFrameAt(data.wind) >= 0;
   }
   if (data.radar) return radarFrameAt(data.radar) >= 0;

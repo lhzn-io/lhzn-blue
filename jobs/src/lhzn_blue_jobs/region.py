@@ -605,7 +605,7 @@ def publish_wind(store: Store) -> list[str]:
     box = (x0 - 0.15, y0 - 0.1, x1 + 0.3, y1 + 0.1)
     failed: list[str] = []
     try:
-        hrrr_grid.publish(store, key(reg, "fields/hrrr-wind.json"), box, with_history=False)
+        hrrr_grid.publish(store, key(reg, "fields/hrrr-wind.json"), box, with_near=False)
     except Exception as exc:
         outages.record(failed, "region hrrr-wind", exc, log)
     try:

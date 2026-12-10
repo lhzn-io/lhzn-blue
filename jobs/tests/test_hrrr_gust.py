@@ -1,4 +1,4 @@
-"""HRRR gusts in the wind map layer (hrrr_grid._frame and history), without network access."""
+"""HRRR gusts in the wind map layer (hrrr_grid._frame and the day files), without network access."""
 
 from __future__ import annotations
 
@@ -35,18 +35,13 @@ def test_a_lead_without_gust_still_gives_the_wind():
     assert "gust" not in f and np.allclose(hg.decode(f["v"]), [1.0, 0.5])
 
 
-def test_history_drops_gusts():
-    """14 days of frames with the gust pass the 8 MB limit; the map and the virtual buoy read gusts from the main file."""
+def test_day_files_drop_gusts():
+    """The map draws no gust from the past; the main file and the virtual buoy keep theirs."""
     mesh = {"version": hg.MESH_VERSION, "nx": 2, "ny": 1, "block": {"row0": 0, "col0": 0}, "centre_lon": [-73.0, -72.9]}
     enc = {"type": "int8 base64", "step": hg.STEP, "clip": round(127 * hg.STEP, 2), "gust_step": hg.STEP}
-    old = hg._frame(CYCLE - pd.Timedelta(hours=40), 1, lead_data(None), np.array([-73.0, -72.9]))
-    new = hg._frame(CYCLE - pd.Timedelta(hours=30), 1, lead_data([8.0, 8.0]), np.array([-73.0, -72.9]))
-    prev_main = {"box": list(hg.BOX), "encoding": enc, "mesh": mesh, "frames": [old, new]}
-    main = {"box": list(hg.BOX), "encoding": enc, "mesh": mesh,
-            "frames": [hg._frame(CYCLE, 1, lead_data([5.0, 5.0]), np.array([-73.0, -72.9]))]}
-    h = hg.history(None, prev_main, main, end=CYCLE)
-    assert "gust_step" not in h["encoding"] and len(h["frames"]) == 2
-    assert all("gust" not in f for f in h["frames"]) and "gust" in new  # the main file's frame keeps its gust
-    # A history written with gusts loses them on the next run.
-    with_gust = {**h, "frames": [*h["frames"][:1], new]}
-    assert all("gust" not in f for f in hg.history(with_gust, None, main, end=CYCLE)["frames"])
+    old = hg._frame(CYCLE - pd.Timedelta(hours=10), 1, lead_data(None), np.array([-73.0, -72.9]))
+    new = hg._frame(CYCLE - pd.Timedelta(hours=5), 1, lead_data([8.0, 8.0]), np.array([-73.0, -72.9]))
+    main = {"box": list(hg.BOX), "encoding": enc, "mesh": mesh, "frames": [new]}
+    d = hg._day_doc(f"{CYCLE:%Y-%m-%d}", [old, new], main)
+    assert "gust_step" not in d["encoding"] and len(d["frames"]) == 2
+    assert all("gust" not in f for f in d["frames"]) and "gust" in new  # the main file's frame keeps its gust

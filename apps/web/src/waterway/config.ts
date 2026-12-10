@@ -46,6 +46,9 @@ export interface StationDataWaterway {
     source?: "shelf";
     /** The layer menu's names where they differ from the engine's ("Wind (GFS)"). */
     labels?: Partial<Record<FieldKind, string>>;
+    /** Whether the jobs publish its HRRR wind by UTC day in the tile store (hrrr-wind/<id>/YYYYMMDD.json), which the
+     * map reads for the hours before the main wind file. */
+    windDays?: boolean;
   };
   /** The stations a page opens on: an embed's, the outlook's, and the tide gauge the tides view falls back to; and the
    * view a first visit opens on (Wind and waves where none is named). */

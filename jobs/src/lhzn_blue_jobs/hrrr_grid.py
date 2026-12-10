@@ -19,25 +19,20 @@ Published layout (``v1/fields/hrrr-wind.json``):
   in steps of ``encoding.step`` (clipped to +-31.75 m/s), base64, and ``gust`` (HRRR's surface wind gust, m/s) in steps
   of ``encoding.gust_step`` (0 to 31.75 m/s). Frames written before 2026-10-29 have no ``gust``.
 
-The past beyond that window (``v1/fields/hrrr-wind-history.json``): the hours from ``HISTORY_DAYS`` back up to the
-main file's first frame, which the page loads only when its time bar goes back past the main file. Each run moves
-the frames that leave the main file's window into it and drops those older than ``HISTORY_DAYS``. Same ``box``,
-``encoding`` and frame format, without ``gust``: the map draws no gust, and with it 14 days of frames pass
-``MAX_OBJECT_BYTES``. ``mesh`` holds only ``version``, ``nx``, ``ny`` and ``block`` (the page draws the
-history on the main file's mesh, and checks that these match). ``cycles`` lists the runs its frames come from.
-``backfill`` fills the missing hours once, each from the cycle 1 hour before it (2 or 3 hours where that cycle is
-not published), as the main file fills its past hours.
-
 The hours around now (``v1/fields/hrrr-wind-near.json``, the Sound only): the main file's frames from ``NEAR_BACK``
 hours before the run to ``NEAR_AHEAD`` after, with its mesh and encoding, plus ``near`` (``from``, ``to``). The page
 draws its first view from it, then loads the main file for the rest of the time bar.
 
-The past by day, for going back further (the tile store, ``hrrr-wind/long-island-sound/YYYYMMDD.json``): one UTC
-day of frames each, in the history file's form plus ``day``, and ``hrrr-wind/long-island-sound/index.json``
-(``days``). ``publish_days`` (the ``shelf-wind`` job, every 6 hours, which holds the tile store's keys) folds the main
-file's past hours older than ``FINAL_H`` (no later cycle replaces them) into them; an hour already held is never
-rewritten. ``backfill_days`` fills a span of days from AWS, each hour as ``backfill`` does. Kept indefinitely
-(0.41 MB a day).
+The past before the main file (the tile store, ``hrrr-wind/long-island-sound/YYYYMMDD.json``), which the page loads
+by day when its time bar goes back past the main file: one UTC day of frames each, plus ``day``, and
+``hrrr-wind/long-island-sound/index.json`` (``days``). Same ``box``, ``encoding`` and frame format as the main file,
+without ``gust`` (the map draws no gust; past gusts come from observations). ``mesh`` holds only ``version``, ``nx``,
+``ny`` and ``block`` (the page draws the days on the main file's mesh, and checks that these match). ``cycles`` lists
+the runs its frames come from. ``publish_days`` (the ``shelf-wind`` job, every 6 hours, which holds the tile store's
+keys) folds the main file's past hours older than ``FINAL_H`` (no later cycle replaces them) into them; an hour
+already held is never rewritten. ``backfill_days`` fills a span of days from AWS, each hour from the cycle 1 hour
+before it (2 or 3 hours where that cycle is not published), as the main file fills its past hours. Kept
+indefinitely (0.41 MB a day).
 """
 
 from __future__ import annotations
@@ -69,13 +64,10 @@ STEP = 0.25  # m/s per int8 unit
 MESH_VERSION = 1  # bump when the mesh block changes form: the next run starts over
 SOURCE = "NOAA HRRR (noaa-hrrr-bdp-pds), 10 m wind on the native 3 km grid"
 ATTRIBUTION = "NOAA HRRR, read through forcingkit"
-HISTORY_KEY = "v1/fields/hrrr-wind-history.json"
 NEAR_KEY = "v1/fields/hrrr-wind-near.json"
 NEAR_BACK, NEAR_AHEAD = 2, 6  # hours around the run kept in the near file (written every hour)
-HISTORY_DAYS = 14  # the Wind & waves time bar reaches 14 days back
 BACKFILL_MAX_LEAD = 3  # hours: a past hour with no cycle in the 3 h before it stays empty
 BACKFILL_WORKERS = 6  # leads fetched at once
-BACKFILL_FLUSH_HOURS = 24  # the backfill writes after each day of hours, so a timed-out run keeps what it read
 DAYS_PREFIX = "hrrr-wind/long-island-sound"  # the day files, in the tile store
 DAYS_INDEX = f"{DAYS_PREFIX}/index.json"
 FINAL_H = 5  # a past hour this old is final: no cycle still to come covers it (LOOKBACK_HOURS + 1)
@@ -326,22 +318,6 @@ def _same_grid(a: dict | None, b: dict | None) -> bool:
     )
 
 
-def history(prev_hist: dict | None, prev_main: dict | None, main: dict, end=None, days: int = HISTORY_DAYS) -> dict:
-    """The history file after a run: its previous frames, plus the frames of the previous main file that the new
-    main file no longer holds, from `days` back up to the new main file's first frame. Frames from a file on
-    another grid or encoding are dropped (as the main file starts over)."""
-    now = _hour(end)
-    lo = now - pd.Timedelta(days=days)
-    hi = _vtime(main["frames"][0]) if main.get("frames") else now - pd.Timedelta(hours=HOURS_BACK)
-    frames: dict[str, dict] = {}
-    if _same_grid(prev_hist, main):
-        frames.update((f["valid_time"], f) for f in prev_hist.get("frames", []))
-    if _same_grid(prev_main, main):
-        for f in prev_main.get("frames", []):
-            frames.setdefault(f["valid_time"], f)  # history first: a past hour's frame does not change
-    return _history_doc(frames.values(), main, lo, hi)
-
-
 def _history_doc(frames, main: dict, lo: pd.Timestamp, hi: pd.Timestamp) -> dict:
     kept = sorted(
         ({k: v for k, v in f.items() if k != "gust"} for f in frames if lo <= _vtime(f) < hi),
@@ -365,9 +341,9 @@ def _history_doc(frames, main: dict, lo: pd.Timestamp, hi: pd.Timestamp) -> dict
     }
 
 
-def publish(store: Store, key: str = KEY, box: tuple[float, ...] = BOX, with_history: bool = True) -> None:
-    """Refresh the HRRR wind layer, then move the hours that left it into the history file; log what was read.
-    Another waterway passes its own ``key`` and ``box``, and may skip the history file (``with_history``)."""
+def publish(store: Store, key: str = KEY, box: tuple[float, ...] = BOX, with_near: bool = True) -> None:
+    """Refresh the HRRR wind layer and its near file; log what was read. Another waterway passes its own ``key`` and
+    ``box``, and skips the near file (``with_near``)."""
     prev = store.read_json(key)
     out, summary = build(prev, box=box)
     log.info("HRRR grid %s: %s", key, summary)
@@ -375,65 +351,11 @@ def publish(store: Store, key: str = KEY, box: tuple[float, ...] = BOX, with_his
         log.warning("HRRR grid: nothing to publish")
         return
     store.write_json(key, out, max_age=600)
-    if not with_history:
+    if not with_near:
         return
     quick = near(out, None, NEAR_BACK, NEAR_AHEAD)
     if quick is not None:
         store.write_json(NEAR_KEY, quick, max_age=600)
-    hist = history(store.read_json(HISTORY_KEY), prev, out)
-    store.write_json(HISTORY_KEY, hist, max_age=3600)
-    log.info("HRRR grid history: %d frames, %s to %s", len(hist["frames"]),
-             hist["frames"][0]["valid_time"] if hist["frames"] else "-", hist["frames"][-1]["valid_time"] if hist["frames"] else "-")
-
-
-def backfill(store: Store, days: int = HISTORY_DAYS, workers: int = BACKFILL_WORKERS, end=None) -> dict:
-    """Fill the history file's missing hours (`days` back up to the main file's first frame), each from the newest
-    cycle issued before it: lead 1, or 2 or 3 where that cycle is not published. Hours already in the file are
-    skipped, and the file is written after each BACKFILL_FLUSH_HOURS of hours, so a run cut off by its timeout can be
-    run again to finish. Reads the main file for the mesh block; run after the forecast job has written it."""
-    t0 = time.monotonic()
-    main = store.read_json(KEY)
-    if not main or not main.get("frames") or not main.get("mesh"):
-        raise RuntimeError(f"{KEY} not found or empty: run the forecast job first")
-    now = _hour(end)
-    lo = now - pd.Timedelta(days=days)
-    hi = _vtime(main["frames"][0])
-    m = main["mesh"]
-    block = (slice(m["block"]["row0"], m["block"]["row0"] + m["ny"]), slice(m["block"]["col0"], m["block"]["col0"] + m["nx"]))
-    lon = np.asarray(m["centre_lon"], dtype=np.float64)
-    prev = store.read_json(HISTORY_KEY)
-    have = {f["valid_time"] for f in prev.get("frames", [])} if _same_grid(prev, main) else set()
-    hours = [t for t in pd.date_range(lo, hi - pd.Timedelta(hours=1), freq="h") if _valid_key(t) not in have]
-    log.info("HRRR grid backfill: %d hours to read (%s to %s), %d present", len(hours),
-             _valid_key(hours[0]) if hours else "-", _valid_key(hours[-1]) if hours else "-", len(have))
-    nbytes, got, missing = 0, 0, []
-
-    def one(valid: pd.Timestamp, workdir: str) -> tuple[dict | None, int]:
-        return _past_hour(valid, block, lon, workdir)
-
-    with tempfile.TemporaryDirectory() as workdir:
-        for i in range(0, len(hours), BACKFILL_FLUSH_HOURS):
-            chunk = hours[i : i + BACKFILL_FLUSH_HOURS]
-            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
-                res = list(ex.map(lambda t: one(t, workdir), chunk))
-            new = [f for f, _ in res if f is not None]
-            nbytes += sum(n for _, n in res)
-            got += len(new)
-            missing += [_valid_key(t) for t, (f, _) in zip(chunk, res) if f is None]
-            # Read both files again before writing: the hourly forecast job may have run meanwhile.
-            latest = store.read_json(KEY)
-            if not _same_grid(latest, main) or not latest.get("frames"):
-                raise RuntimeError(f"{KEY} changed grid during the backfill; run it again")
-            cur = store.read_json(HISTORY_KEY)
-            frames = {f["valid_time"]: f for f in new}
-            if _same_grid(cur, latest):
-                frames.update((f["valid_time"], f) for f in cur.get("frames", []))
-            store.write_json(HISTORY_KEY, _history_doc(frames.values(), latest, lo, _vtime(latest["frames"][0])), max_age=3600)
-            log.info("HRRR grid backfill: %d of %d hours read (%.0f s)", i + len(chunk), len(hours), time.monotonic() - t0)
-    summary = {"hours_read": got, "not_published": missing, "mb": round(nbytes / 1e6, 1), "seconds": round(time.monotonic() - t0, 1)}
-    log.info("HRRR grid backfill: %s", summary)
-    return summary
-
 
 
 def _past_hour(valid: pd.Timestamp, block, lon: np.ndarray, workdir: str) -> tuple[dict | None, int]:
@@ -559,4 +481,4 @@ def backfill_days(ts, store: Store, first: str, last: str, workers: int = BACKFI
     return summary
 
 
-__all__ = ["publish", "build", "decode", "corners", "history", "backfill", "publish_days", "backfill_days", "day_path"]
+__all__ = ["publish", "build", "decode", "corners", "publish_days", "backfill_days", "day_path"]

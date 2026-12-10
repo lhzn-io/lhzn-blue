@@ -13,6 +13,10 @@ nor delete. The snapshot job runs it three times a week; ``hfradar --start all``
 cells from each of the last few daily runs, as issued, in ``v1/fields/necofs-at-radar.json`` (the fields job, daily),
 so a page can set the measured current beside the forecast made a day or more before.
 
+``hindcast_doc`` reads SMAST's daily NECOFS history file (the model's own record after the fact, posted about a day
+later; some days never) at the same cells, for the plot's hindcast line. Only that file is read: a day SMAST has not
+posted has no hindcast, and nothing from another file or model stands in for it.
+
 ``day_doc`` is one UTC day of the same 1 km totals, in the map layer's form plus ``day``, for the plot at a past time:
 forecast_days.radar_days writes it to the tile store (``forecast/hfradar/YYYYMMDD.json``), reading each day again
 from the server while the server holds it (about 92 days).
@@ -186,6 +190,56 @@ def _containing(nodes: np.ndarray, triangles: np.ndarray, points: np.ndarray) ->
         if hit.size:
             out[i] = hit[0]
     return out
+
+
+HINDCAST_URL = "http://www.smast.umassd.edu:8080/thredds/dodsC/models/fvcom/NECOFS/Archive/necofs_history/NECOFS_GOM7_{}.nc"
+HINDCAST_SOURCE = "NECOFS/UMASSD (FVCOM GOM7, UMass Dartmouth SMAST), daily history (hindcast)"
+
+
+def hindcast_url(day: str) -> str:
+    """SMAST's daily history file holding `day` 01:00 to the next day's 00:00 UTC (it is named for the next day)."""
+    nxt = datetime.strptime(day, "%Y-%m-%d") + timedelta(days=1)
+    return HINDCAST_URL.format(f"{nxt:%Y_%m_%d}")
+
+
+def hindcast_doc(radar: dict, day: str, read=None, exists=None) -> dict | None:
+    """NECOFS's hindcast at the radar layer's cells for `day` ("YYYY-MM-DD"): its hours 01:00 to the next 00:00 UTC
+    from SMAST's daily history file, encoded as model_runs encodes a run. None when SMAST has not posted the file."""
+    from forcingkit.fetchers import necofs
+
+    url = hindcast_url(day)
+    if not (exists or (lambda u: necofs._dap_exists(u, timeout=20)))(url):
+        return None
+    ds = (read or (lambda u: necofs.read_surface(BBOX, f"{day}T01", 24, dap_url=u)))(url)
+    if ds.attrs.get("url") != url:
+        raise RuntimeError(f"NECOFS hindcast {day}: read {ds.attrs.get('url')}, not {url}")
+    g = radar["grid"]
+    cells = np.asarray(radar["cells"])
+    points = np.c_[g["lon0"] + (cells % g["nx"]) * g["dlon"], g["lat0"] + (cells // g["nx"]) * g["dlat"]]
+    nodes = np.c_[ds["node_lon"].values, ds["node_lat"].values].astype(float)
+    elem = _containing(nodes, np.asarray(ds["triangles"].values), points)
+
+    def q(a) -> str:
+        vals = np.asarray(a, dtype=float)[:, np.maximum(elem, 0)] * 100.0  # m/s to cm/s
+        out = np.clip(np.round(np.nan_to_num(vals) / RUN_STEP_CMS), -127, 127)
+        out[~np.isfinite(vals)] = MISSING
+        out[:, elem < 0] = MISSING
+        return _b64(out)
+
+    times = ds["time"].values.astype("datetime64[s]")
+    return {
+        "source": HINDCAST_SOURCE,
+        "layer": "surface (top sigma layer)",
+        "day": day,
+        "grid": g,
+        "encoding": {"step_cms": RUN_STEP_CMS, "missing": MISSING, "order": "time step, then cell"},
+        "t0": f"{times[0]}Z",
+        "step": 3600,
+        "steps": int(times.size),
+        "cells": cells.tolist(),
+        "u": q(ds["u"].values),
+        "v": q(ds["v"].values),
+    }
 
 
 def model_runs(store, mesh: dict, data: dict) -> None:

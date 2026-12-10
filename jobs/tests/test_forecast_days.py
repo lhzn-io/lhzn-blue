@@ -26,6 +26,7 @@ def test_publish_copies_kv_runs_by_day_and_keeps_the_fuller_copy(tmp_path, monke
     store.write_json(fd.KV["necofs-at-radar"], {"grid": {"nx": 4}, "encoding": {"step_cms": 2}, "source": "NECOFS", "runs": [
         {"issued": "2026-11-26T13:30:00Z", "t0": "2026-11-25T13:00:00Z", "step": 7200, "steps": 2, "cells": [5], "u": "AA==", "v": "AA=="}]}, max_age=1)
     monkeypatch.setattr(fd, "radar_days", lambda ts, first, last: {"written": []})
+    monkeypatch.setattr(fd, "hindcast_days", lambda ts, store, first, last: {"written": []})
     # NECOFS's waves file is missing: reported, the others still copied.
     assert fd.publish(ts, store) == ["forecast days necofs"]
     h = json.loads(ts.get(fd.day_path("hrrr", "2026-11-26")))
@@ -152,3 +153,42 @@ def test_radar_days_write_each_day_whole_and_skip_a_day_without_totals(tmp_path)
 
 def test_redo_span_is_today_and_the_two_days_before():
     assert fd._redo_span(datetime(2026, 12, 10, 15)) == ("2026-12-08", "2026-12-10")
+
+
+def test_hindcast_days_read_only_smasts_own_file_and_skip_a_day_not_posted(tmp_path):
+    import base64
+
+    import numpy as np
+    import xarray as xr
+
+    from lhzn_blue_jobs import hfradar
+
+    store, ts = build.Store(str(tmp_path / "kv")), tiles.TileStore(str(tmp_path / "tiles"))
+    grid = {"lon0": -73.7, "lat0": 40.9, "dlon": 0.01, "dlat": 0.01, "nx": 4, "ny": 3}
+    store.write_json("v1/fields/hfradar.json", {"grid": grid, "cells": [5, 11]}, max_age=60)
+    asked = []
+
+    def read(url):
+        asked.append(url)
+        u = np.full((24, 1), 0.30)
+        u[2, 0] = np.nan
+        return xr.Dataset({"u": (("time", "element"), u), "v": (("time", "element"), np.full((24, 1), -0.04)),
+                           "node_lon": ("node", [-73.70, -73.68, -73.69]), "node_lat": ("node", [40.90, 40.90, 40.92]),
+                           "triangles": (("element", "vertex"), [[0, 1, 2]])},
+                          coords={"time": pd.date_range("2026-11-26T01", periods=24, freq="h")}, attrs={"url": url})
+
+    posted = {hfradar.hindcast_url("2026-11-26")}
+    s = fd.hindcast_days(ts, store, "2026-11-25", "2026-11-26", read, lambda u: u in posted)
+    assert s == {"written": ["2026-11-26"], "not_posted": ["2026-11-25"], "failed": []}
+    assert asked == ["http://www.smast.umassd.edu:8080/thredds/dodsC/models/fvcom/NECOFS/Archive/necofs_history/NECOFS_GOM7_2026_11_27.nc"]
+    d = json.loads(ts.get(fd.day_path("necofs-hindcast", "2026-11-26")))
+    assert d["t0"] == "2026-11-26T01:00:00Z" and d["step"] == 3600 and d["steps"] == 24 and d["cells"] == [5, 11]
+    q = np.frombuffer(base64.b64decode(d["u"]), dtype=np.int8).reshape(24, 2)
+    assert q[0].tolist() == [15, -128] and q[2].tolist() == [-128, -128]  # 30 cm/s in 2 cm/s steps; no element at 11
+    assert ts.get(fd.day_path("necofs-hindcast", "2026-11-25")) is None
+    assert json.loads(ts.get(fd.INDEX))["days"] == {"necofs-hindcast": ["2026-11-26"]}
+    # Held days are not read again; a file that is not SMAST's daily history is refused.
+    asked.clear()
+    posted.add(hfradar.hindcast_url("2026-11-27"))
+    s = fd.hindcast_days(ts, store, "2026-11-26", "2026-11-27", lambda u: read(u).assign_attrs(url="rolling forecast"), lambda u: u in posted)
+    assert s["failed"] == ["2026-11-27"] and len(asked) == 1

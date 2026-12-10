@@ -11,7 +11,10 @@
  * At a past time (the time bar's "as of") the plot is drawn as it stood then, from the tile store's day files
  * (forecast/hfradar and forecast/necofs-at-radar, the jobs' forecast_days.py): the radar hours up to that time, and
  * the NECOFS runs at the radar cells issued by then, the newest of them as the latest run. A day not archived is not
- * filled from another. */
+ * filled from another.
+ *
+ * Where SMAST has posted it, NECOFS's hindcast (its daily history, the model's record after the fact, about a day
+ * late) is a line of its own up to the plot's time (forecast/necofs-hindcast); a day not posted is left empty. */
 import type { Area, Glyph, Line } from "@lhzn-io/timecharts/chart";
 import { DAY, getJson, grid, HOUR } from "@lhzn-io/timecharts/series";
 import { compass } from "@lhzn-io/timecharts/wind-dir";
@@ -28,10 +31,13 @@ type UV = { t: number; u: number; v: number };
 interface Radar { km: number; cell: number; at: (UV & { weak: boolean; edge: boolean })[] }
 interface Run { issued: number; t0: number; step: number; steps: number; cells: number[]; u: string; v: string }
 interface Runs { encoding: { step_cms: number; missing: number }; runs: Run[] }
-interface Pair { latest?: UV[] | null; radar?: Radar | null; runs?: Runs | null }
+interface Pair { latest?: UV[] | null; radar?: Radar | null; runs?: Runs | null; hind?: Runs | null }
 type RunJson = Omit<Run, "issued" | "t0"> & { issued: string; t0: string };
 /** A day file of NECOFS runs at the radar cells (forecast/necofs-at-radar/YYYYMMDD.json): the runs issued that day. */
 interface RunsDay { grid: RadarField["grid"]; encoding: Runs["encoding"]; runs: Record<string, RunJson> }
+/** A day of NECOFS's hindcast at the radar cells (forecast/necofs-hindcast/YYYYMMDD.json): that day 01:00 to the next
+ * 00:00 UTC, encoded as a run. */
+type HindDay = Omit<RunJson, "issued"> & { encoding: Runs["encoding"] };
 
 const pairs = new Map<string, Pair>();
 let meshCurrents: Promise<{ mesh: CurrentsMesh; c: CurrentsField }> | null = null;
@@ -90,6 +96,13 @@ function loadRuns(): Promise<Runs | null> {
 const daysTo = (t: number, back: number): string[] =>
   Array.from({ length: back + 1 }, (_, k) => new Date((t - (back - k) * DAY) * 1000).toISOString().slice(0, 10));
 
+/** NECOFS's hindcast days from 4 days before a time through its day, as runs (issued: none); null where none is posted. */
+async function loadHindcast(t: number): Promise<Runs | null> {
+  const got = (await Promise.all(daysTo(t, 4).map((d) => archivedDay<HindDay>("necofs-hindcast", d)))).filter((h): h is HindDay => !!h?.u);
+  if (!got.length) return null;
+  return { encoding: got[0].encoding, runs: got.map((h) => ({ ...h, issued: NaN, t0: Date.parse(h.t0) / 1000 })) };
+}
+
 /** The archived sources for a past time `t`: the radar hours of the 3 days before it through its day, and the runs
  * issued in the 5 days before it through its day (the day-ahead line reaches 2 days back from the window's start).
  * radar is null where the point is outside the radar's cells; with nothing archived its hours are empty. */
@@ -142,7 +155,9 @@ function pairAt(lat: number, lon: number): Pair {
         q.radar = v ? v.radar : null;
         q.runs = v ? v.runs : null;
       }, "archived days");
+      settle(loadHindcast(asOf), (v) => (q.hind = v), "hindcast");
     } else {
+      settle(loadHindcast(Date.now() / 1000), (v) => (q.hind = v), "hindcast");
       settle(loadLatest(lat, lon), (v) => (q.latest = v), "latest run");
       settle(loadRadar(lat, lon), (v) => (q.radar = v), "radar");
       settle(loadRuns(), (v) => (q.runs = v), "runs");
@@ -159,7 +174,7 @@ function asOfView(p: Pair, t: number): Pair {
   const radar = p.radar ? { ...p.radar, at: p.radar.at.filter((x) => x.t <= t) } : p.radar;
   const newest = runs?.runs[runs.runs.length - 1];
   const latest = newest && radar && radar.cell >= 0 ? runSeries(runs!, newest, radar.cell) : null;
-  return { radar, runs, latest };
+  return { radar, runs, latest, hind: p.hind };
 }
 
 const lerp = (at: UV[], t: number): { u: number; v: number } | null => {
@@ -203,18 +218,29 @@ function runSeries(runs: Runs, run: Run, cell: number): UV[] | null {
 function dayAhead(runs: Runs | null | undefined, cell: number, t: number): { u: number; v: number } | null {
   if (!runs) return null;
   const run = [...runs.runs].reverse().find((r) => t - r.issued >= DAY && t - r.issued < 2 * DAY);
-  if (!run) return null;
+  return run ? runAt(runs, run, cell, t) : null;
+}
+
+/** The hindcast at the radar cell for an hour: the day file holding it, between its hourly steps; null where none. */
+function hindAt(hind: Runs | null | undefined, cell: number, t: number): { u: number; v: number } | null {
+  const run = hind?.runs.find((r) => t >= r.t0 && t <= r.t0 + (r.steps - 1) * r.step);
+  return run ? runAt(hind!, run, cell, t) : null;
+}
+
+/** A run at a radar cell, read between its steps; null outside it or where it holds no value. */
+function runAt(runs: Runs, run: Run, cell: number, t: number): { u: number; v: number } | null {
   const i = run.cells.indexOf(cell);
   if (i < 0) return null;
   const d = decodeRun(run);
   const n = run.cells.length;
   const k = (t - run.t0) / run.step;
   const k0 = Math.floor(k);
-  if (k0 < 0 || k0 + 1 >= run.steps) return null;
+  if (k0 < 0 || k > run.steps - 1) return null;
+  const k1 = Math.min(k0 + 1, run.steps - 1); // the last step itself (a hindcast day's 00:00)
   const at = (j: number, a: Int8Array) => (a[j * n + i] === runs.encoding.missing ? NaN : a[j * n + i] * runs.encoding.step_cms);
   const f = k - k0;
-  const u = at(k0, d.u) * (1 - f) + at(k0 + 1, d.u) * f;
-  const v = at(k0, d.v) * (1 - f) + at(k0 + 1, d.v) * f;
+  const u = at(k0, d.u) * (1 - f) + at(k1, d.u) * f;
+  const v = at(k0, d.v) * (1 - f) + at(k1, d.v) * f;
   return Number.isFinite(u) && Number.isFinite(v) ? { u, v } : null;
 }
 
@@ -278,6 +304,9 @@ export const CURRENT_PAIR: Fig = {
     // At a past time, the latest run is the newest archived run issued by then (asOfView).
     const latestAt = (t: number) => (p.latest ? lerp(p.latest, t) : null);
     const aheadAt = (t: number) => (cell >= 0 ? dayAhead(p.runs, cell, t) : null);
+    // The hindcast up to the plot's time (the time bar's, at a past time): it was posted a day or so after each hour.
+    const hindTo = asOfNow();
+    const hindcastAt = (t: number) => (cell >= 0 && t <= hindTo ? hindAt(p.hind, cell, t) : null);
     const val = (x: { u: number; v: number } | null) => (x ? along(x.u, x.v) : NaN);
     const measured = (t: number, clean: boolean | null) => {
       const x = hourly.get(t);
@@ -296,6 +325,7 @@ export const CURRENT_PAIR: Fig = {
     const lines: Line[] = [
       { ys: xs.map((t) => val(latestAt(t))), color: model, width: 1.6, dash: "6 3", label: "NECOFS, latest run", fmt },
       { ys: xs.map((t) => val(aheadAt(t))), color: model, width: 1.2, opacity: 0.7, dash: "2 3", label: "NECOFS, a day ahead", fmt },
+      { ys: xs.map((t) => val(hindcastAt(t))), color: model, width: 1.2, opacity: 0.5, label: "NECOFS, hindcast", fmt },
       // A faint line joins consecutive radar hours only (a missing hour breaks it), so the tide reads through the dots.
       { ys: xs.map((t) => measured(t, null)), color: P.now, width: 1, opacity: 0.35, label: "HF radar, hourly", tip: false },
       { ys: xs.map((t) => measured(t, true)), color: P.now, dots: true, label: "HF radar, measured", fmt },
@@ -333,6 +363,7 @@ export const CURRENT_PAIR: Fig = {
       ["HF radar, measured", P.now, 1, "HF radar (measured)"],
       ["HF radar, edge or weak geometry", P.now, 0.4, "edge or weak geometry"],
       ["NECOFS, a day ahead", model, 0.7, "NECOFS, forecast a day ahead"],
+      ["NECOFS, hindcast", model, 0.5, "NECOFS, hindcast (posted a day later)"],
       ["NECOFS, latest run", model, 1, "NECOFS, latest run"],
       ["", P.miss, 1, "shaded: the miss"],
       ["", P.now, 1, "arrows: the current's direction"],
@@ -357,7 +388,7 @@ export const CURRENT_PAIR: Fig = {
             : "The current data are loading.",
       },
       // An empty plot (a past time its records do not reach) lists nothing: its message says why.
-      legend: !drawn ? [] : p.radar === null ? legend.filter(([l]) => !l.startsWith("HF radar") && l !== "NECOFS, a day ahead") : legend,
+      legend: !drawn ? [] : p.radar === null ? legend.filter(([l]) => !l.startsWith("HF radar") && l !== "NECOFS, a day ahead" && l !== "NECOFS, hindcast") : legend,
       note: [axisNote, radarNote, runsNote].filter(Boolean).join(" &middot; "),
     };
   },

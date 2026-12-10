@@ -12,6 +12,10 @@ The plot's measured side, the HF radar's hourly totals (``hfradar``), is stored 
 ``radar_days`` reads each day from the server (which holds about 92 days) and writes it whole, the last
 ``RADAR_REDO_DAYS`` days on each run (late totals fill in), any span in a backfill. A day without a total has no file.
 
+Beside it, NECOFS's hindcast at the radar cells (``necofs-hindcast``), from SMAST's daily history files, which come
+about a day late and not every day: ``hindcast_days`` reads each day not yet held, the last ``HINDCAST_DAYS`` on each
+run and any span in a backfill. A day SMAST has not posted stays without a file; nothing stands in for it.
+
 Published layout (tile store):
 
 - ``forecast/index.json``: ``{schema, generated_at, days: {hrrr, gfs, nwps, necofs: ["YYYY-MM-DD", ...]}}``.
@@ -24,6 +28,9 @@ Published layout (tile store):
   {issued: {issued, t0, step, steps, cells, u, v}}}``, each run as in the KV file.
 - ``forecast/hfradar/YYYYMMDD.json``: the HF radar map layer's form (``grid``, ``cells``, ``encoding``, ``frames``)
   for that day's hours, plus ``day``.
+- ``forecast/necofs-hindcast/YYYYMMDD.json``: ``{schema, generated_at, day, source, layer, grid, encoding, t0, step,
+  steps, cells, u, v}``, the hours from ``day`` 01:00 to the next 00:00 UTC (SMAST's file for the day), encoded as
+  a radar cells' run.
 
 A run already held is replaced only by a copy with more leads or steps (the KV GFS file thins its older cycles to the
 verification leads; that copy never replaces the full one). Nothing is borrowed from another model or run.
@@ -49,6 +56,8 @@ KV = {"hrrr": "v1/forecast-hrrr.json", "gfs": "v1/forecast-gfs.json", "nwps": "v
 GROUP = {"hrrr": "cycles", "gfs": "cycles", "nwps": "runs", "necofs": "runs", "necofs-at-radar": "runs"}
 RADAR = "hfradar"  # the HF radar's hours by day (radar_days)
 RADAR_REDO_DAYS = 3  # the days read again on each run: today and the two before
+HINDCAST = "necofs-hindcast"  # NECOFS's daily history at the radar cells (hindcast_days)
+HINDCAST_DAYS = 4  # the days before today looked for on each run, where not yet held
 DROP_TOP = ("generated_at", "archived", "grid_encoding", "cycles", "runs")  # what the day file does not copy
 INDEX = "forecast/index.json"
 HRRR_WORKERS = 8  # archived cycles read at once in a backfill
@@ -150,7 +159,45 @@ def publish(ts, store) -> list[str]:
     except Exception as exc:
         log.warning("forecast days hfradar: not read (%s)", exc)
         failed.append("forecast days hfradar")
+    try:
+        today = pd.Timestamp(now_utc()).tz_localize(None).normalize()
+        span = (f"{today - pd.Timedelta(days=HINDCAST_DAYS):%Y-%m-%d}", f"{today - pd.Timedelta(days=1):%Y-%m-%d}")
+        log.info("forecast days necofs hindcast: %s", hindcast_days(ts, store, *span))
+    except Exception as exc:
+        log.warning("forecast days necofs hindcast: not read (%s)", exc)
+        failed.append("forecast days necofs hindcast")
     return failed
+
+
+def hindcast_days(ts, store, first: str, last: str, read=None, exists=None) -> dict:
+    """Write NECOFS's hindcast at the radar cells for the days from `first` to `last` (inclusive) not yet held, each
+    from SMAST's daily history file where SMAST has posted it. The cells are the radar layer's (KV hfradar.json)."""
+    from . import hfradar
+
+    radar = store.read_json("v1/fields/hfradar.json")
+    if not radar:
+        raise RuntimeError("no HF radar layer to take the cells from")
+    raw = ts.get(INDEX)
+    held = set((json.loads(raw) if raw else {}).get("days", {}).get(HINDCAST, []))
+    written, unposted, failed = [], [], []
+    for d in pd.date_range(pd.Timestamp(first), pd.Timestamp(last), freq="D"):
+        day = f"{d:%Y-%m-%d}"
+        if day in held:
+            continue
+        try:
+            doc = hfradar.hindcast_doc(radar, day, read, exists)
+        except Exception as exc:  # one damaged file never stops the rest
+            log.warning("forecast days necofs hindcast %s: not read (%s)", day, exc)
+            failed.append(day)
+            continue
+        if doc is None:
+            unposted.append(day)
+            continue
+        ts.put(day_path(HINDCAST, day), json.dumps({"schema": SCHEMA, "generated_at": iso(now_utc()), **doc}, separators=(",", ":")).encode(),
+               max_age=3600, content_type="application/json")
+        written.append(day)
+    _index(ts, HINDCAST, written)
+    return {"written": written, "not_posted": unposted, "failed": failed}
 
 
 def _redo_span(now: datetime | None = None) -> tuple[str, str]:
@@ -252,6 +299,8 @@ def backfill(ts, model: str, first: str, last: str, root: str, read_nwps=None, o
         raise RuntimeError("no tile store configured (LHZN_BLUE_TILES)")
     if model == RADAR:  # from the server, not an archive of ours
         return radar_days(ts, first, last)
+    if model == HINDCAST:  # from SMAST's daily history files; needs the KV radar layer for the cells
+        return hindcast_days(ts, root, first, last)
     if not root:
         raise RuntimeError(f"forecast days {model}: no archive given")
     t0 = time.monotonic()
@@ -293,4 +342,4 @@ def backfill(ts, model: str, first: str, last: str, root: str, read_nwps=None, o
     return summary
 
 
-__all__ = ["publish", "backfill", "radar_days", "day_path", "INDEX", "MODELS"]
+__all__ = ["publish", "backfill", "radar_days", "hindcast_days", "day_path", "INDEX", "MODELS"]

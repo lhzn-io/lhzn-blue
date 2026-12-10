@@ -285,6 +285,7 @@ def test_publish_writes_year_files_and_a_station_list_without_access(tmp_path):
     doc = json.loads(ts.get(f"{sc.PREFIX}/stations.json"))
     entry = doc["stations"][0]
     assert "access" not in entry and entry["years"] == [2010] and entry["kind"] == "point"
+    assert entry["months"] == {"from": "2010-05", "h": [2]}  # 20 six-minute readings: two hours
     year = json.loads(ts.get(f"{sc.PREFIX}/coops-lis1001/2010.json"))
     # 50 cm/s toward 270 on a 302 degree flood axis: along cos(-32), across sin(-32)
     assert year["kt"][0][0] == round(50 * np.cos(np.deg2rad(-32)) * sc.CMS_TO_KT * 100)
@@ -324,6 +325,16 @@ def test_live_merges_new_hours_into_the_year_file_and_keeps_the_gap(tmp_path):
                                                "kt": -1.0, "x_kt": 0.0}
     listing = json.loads(ts.get(f"{sc.PREFIX}/stations.json"))
     assert listing["stations"][0]["last"] == "2026-12-08T15:00:00Z" and listing["stations"][0]["years"] == [2026]
+    assert listing["stations"][0]["months"] == {"from": "2026-12", "h": [3 + 4]}  # held and fresh hours, the gap not counted
+
+
+def test_months_doc_spans_first_to_last_month_with_zeros_between():
+    times = pd.to_datetime(["2012-11-30T23:10Z", "2012-11-30T23:40Z", "2013-02-01T00:00Z", "2013-02-01T05:00Z"], utc=True)
+    counts = sc.month_hours(times)
+    assert counts == {"2012-11": 1, "2013-02": 2}
+    doc = sc.months_doc(counts)
+    assert doc == {"from": "2012-11", "h": [1, 0, 0, 2]}
+    assert sc.months_counts(doc) == counts and sc.months_doc({}) is None
 
 
 def test_live_failure_keeps_the_year_file_and_records_the_error(tmp_path):

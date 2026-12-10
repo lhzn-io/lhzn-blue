@@ -538,12 +538,37 @@ def year_doc(st: dict, df: pd.DataFrame, year: int, bins: list[dict]) -> dict | 
     return ax_year_doc(st, ax_frame(st, df), year, bins)
 
 
+def month_hours(times) -> dict[str, int]:
+    """Hours holding a reading at any bin, per UTC month: {"YYYY-MM": hours}."""
+    t = pd.Series(pd.to_datetime(pd.Series(times), utc=True).dt.floor("h").unique())
+    if t.empty:
+        return {}
+    return {k: int(v) for k, v in sorted(t.dt.strftime("%Y-%m").value_counts().items())}
+
+
+def months_doc(counts: dict[str, int]) -> dict | None:
+    """A station's coverage for stations.json: hours per month from its first month to its last, 0 where a month
+    holds none ({"from": "YYYY-MM", "h": [...]})."""
+    keys = sorted(k for k, v in counts.items() if v)
+    if not keys:
+        return None
+    return {"from": keys[0], "h": [int(counts.get(str(p), 0)) for p in pd.period_range(keys[0], keys[-1], freq="M")]}
+
+
+def months_counts(doc: dict | None) -> dict[str, int]:
+    """months_doc's inverse: the months holding hours."""
+    if not doc:
+        return {}
+    return {str(p): h for p, h in zip(pd.period_range(doc["from"], periods=len(doc["h"]), freq="M"), doc["h"]) if h}
+
+
 def station_entry(st: dict, df: pd.DataFrame, bins: list[dict], years: list[int]) -> dict:
     keep = ("id", "src", "name", "operator", "lat", "lon", "kind", "status", "cadence_s", "axis_deg", "axis", "url", "project")
     out = {k: st[k] for k in keep if st.get(k) is not None}
     out["first"] = _stamp(df["time"].min()) if not df.empty else None
     out["last"] = _stamp(df["time"].max()) if not df.empty else None
     out["years"] = years
+    out["months"] = months_doc(month_hours(df["time"])) if not df.empty else None
     out["bins"] = bins
     if bins:
         out["kind"] = "profile" if len(bins) > 1 else "point"
@@ -569,7 +594,8 @@ def publish(ts, pass_: Pass, stations: list[dict], only_years: set[int] | None =
     doc = {"schema": 1, "generated_at": _stamp(pd.Timestamp.now(tz="UTC")), "bbox": list(BBOX), "units": "kt",
            "note": "Hourly means of each reading's part along the station's axis (kt) and across it (x_kt, 90 degrees "
                    "clockwise), in hundredths of a knot. The axis is the flood direction for CO-OPS meters and true north "
-                   "for the others. A missing hour is null: no gap is filled.",
+                   "for the others. A missing hour is null: no gap is filled. months: hours holding a reading per UTC "
+                   "month, from the station's first month.",
            "stations": entries}
     ts.put(f"{PREFIX}/stations.json", json.dumps(doc, separators=(",", ":")).encode(), STATIONS_MAX_AGE, "application/json")
     return {"year_files": written, "stations": len(entries)}
@@ -757,6 +783,10 @@ def live(ts, end: datetime, stations: list[dict] | None = None, client: Client |
             last = latest(st, merged) or before.get("last_obs")
             e["bins"] = bins
             e["years"] = sorted(set(e.get("years") or []) | set(touched))
+            if not fresh.empty:  # the months the poll touched, counted again over the merged hours (their whole year is held)
+                now = month_hours(merged.dropna(subset=["a", "x"], how="all")["time"])
+                e["months"] = months_doc({**months_counts(e.get("months")),
+                                          **{m: now.get(m, 0) for m in set(fresh["time"].dt.strftime("%Y-%m"))}})
             if not merged.empty:
                 e["last"] = _stamp(merged["time"].max())
                 e.setdefault("first", _stamp(merged["time"].min()))

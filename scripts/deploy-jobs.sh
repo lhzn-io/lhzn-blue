@@ -112,11 +112,13 @@ if [ -n "${TILES_R2_BUCKET:-}" ] && [ -n "${TILES_R2_ENDPOINT:-}" ]; then
   # over the shelf (shelf_waves.py) runs between the two: three messages an hour, under 2 minutes; then MUR's SST for
   # the map (shelf_mur.py): one 2-day composite read, seconds, written once a day. Last, the Sound's HRRR wind by day
   # (hrrr_grid.publish_days: the main file's final past hours, read from KV) and each waterway's list of days held
-  # (held_days.py): R2 writes only.
+  # (held_days.py), then the forecast runs in the KV page files by day of issue (forecast_days.py): R2 writes only.
+  # Its forecast archive (LHZN_BLUE_FORECASTS) is for `forecast-days --span` backfills, read under setup-gcp.sh's
+  # forecast-archive-read condition.
   gcloud run jobs deploy "lhzn-blue-shelf-wind" \
     --project "$GCP_PROJECT" --region "$GCP_REGION" --image "$IMAGE" \
     --service-account "$JOB_SA" --args "shelf-wind" \
-    --set-env-vars "LHZN_BLUE_OUT=${DATA_STORE},LHZN_BLUE_TILES=r2://${TILES_R2_BUCKET},TILES_R2_ENDPOINT=${TILES_R2_ENDPOINT},LHZN_BLUE_NWPS=${NWPS_STORE},LHZN_BLUE_NECOFS_WAVES=${NECOFS_WAVES_STORE},LEDGER_STORE=${LEDGER_STORE}" \
+    --set-env-vars "LHZN_BLUE_OUT=${DATA_STORE},LHZN_BLUE_TILES=r2://${TILES_R2_BUCKET},TILES_R2_ENDPOINT=${TILES_R2_ENDPOINT},LHZN_BLUE_FORECASTS=${FORECAST_STORE},LHZN_BLUE_NWPS=${NWPS_STORE},LHZN_BLUE_NECOFS_WAVES=${NECOFS_WAVES_STORE},LEDGER_STORE=${LEDGER_STORE}" \
     --set-secrets "${SECRETS},TILES_R2_ACCESS_KEY_ID=lhzn-blue-r2-key-id:latest,TILES_R2_SECRET_ACCESS_KEY=lhzn-blue-r2-secret:latest" \
     --tasks 1 --max-retries 1 --task-timeout 30m \
     --cpu 1 --memory 2Gi

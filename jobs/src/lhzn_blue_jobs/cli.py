@@ -19,7 +19,7 @@ from . import build, ledger, merlin, outages, rivers, shore, tides, turbidity, u
 
 def _main() -> None:
     parser = argparse.ArgumentParser(prog="lhzn-blue-jobs")
-    parser.add_argument("command", choices=["history", "live", "latest", "fields", "shelf", "shelf-wind", "shelf-waves", "shelf-mur", "waves-days", "held-days", "shelf-days", "shelf-prov", "shelf-sst", "shelf-obs", "shelf-pane", "shelf-week", "snapshot", "forecast", "forecast-backfill", "gfs-backfill", "hrdps-backfill", "hrrr-history-seed", "hrrr-wind-backfill", "panels", "region-live", "region-daily", "region-wind", "region-fleet", "import-verification", "import-archive", "import-waves", "import-weather", "hfradar", "reliability"])
+    parser.add_argument("command", choices=["history", "live", "latest", "fields", "shelf", "shelf-wind", "shelf-waves", "shelf-mur", "waves-days", "held-days", "forecast-days", "shelf-days", "shelf-prov", "shelf-sst", "shelf-obs", "shelf-pane", "shelf-week", "snapshot", "forecast", "forecast-backfill", "gfs-backfill", "hrdps-backfill", "hrrr-history-seed", "hrrr-wind-backfill", "panels", "region-live", "region-daily", "region-wind", "region-fleet", "import-verification", "import-archive", "import-waves", "import-weather", "hfradar", "reliability"])
     parser.add_argument(
         "--out",
         default=os.environ.get("LHZN_BLUE_OUT", "out"),
@@ -74,6 +74,7 @@ def _main() -> None:
     parser.add_argument("--region", default="piscataqua-region",
                         help="region-*: the region's registry, stations/<region>.json (piscataqua-region, northeast-shelf)")
     parser.add_argument("--model", choices=["hrrr", "gfs", "hrdps"], default="hrrr", help="import-verification: the model to score (default hrrr)")
+    parser.add_argument("--forecast-model", choices=["hrrr", "gfs", "nwps", "necofs"], help="forecast-days with --span: the model to backfill")
     parser.add_argument("--days", type=int, default=14, help="hrrr-wind-backfill without --span: days back to fill in the 14-day history file (default 14)")
     parser.add_argument("--since", help="waves-days: fold in the archived runs from this day on (YYYY-MM-DD; default 9 days back)")
     parser.add_argument("--vintage", help="import-archive: fallback snapshot folder when stations.json names none")
@@ -162,6 +163,22 @@ def _main() -> None:
 
         _shore(lambda: _failed.extend(hrrr_grid.publish_days(tiles.store_for(store.root), store)), "hrrr wind days")
         _shore(lambda: _failed.extend(held_days.publish(tiles.store_for(store.root), store)), "held days")
+        # The forecast runs in the KV page files, by day of issue (forecast_days.py), for the plots as they stood.
+        from . import forecast_days
+
+        _shore(lambda: _failed.extend(forecast_days.publish(tiles.store_for(store.root), store)), "forecast days")
+    elif args.command == "forecast-days":
+        from . import forecast_days, tiles
+
+        ts = tiles.store_for(store.root)
+        if args.span:  # a backfill from our archives, e.g. --forecast-model hrrr --span 2026-11-20:2026-11-30
+            if ":" not in args.span or not args.forecast_model:
+                parser.error("forecast-days --span FIRST:LAST needs --forecast-model")
+            first, last = args.span.split(":", 1)
+            root = {"hrrr": args.forecasts, "gfs": args.forecasts, "nwps": args.nwps, "necofs": args.necofs_waves}[args.forecast_model]
+            forecast_days.backfill(ts, args.forecast_model, first, last, root)
+        else:  # the KV page files' runs, as the shelf-wind job copies them
+            _failed.extend(forecast_days.publish(ts, store))
     elif args.command == "held-days":
         from . import held_days, tiles  # by hand, e.g. after a backfill
 

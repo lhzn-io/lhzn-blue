@@ -1,0 +1,237 @@
+"""Forecast runs by day, so the next-48h plots can show the forecast as it stood at a past time.
+
+The page's forecast files in KV hold about a week (``forecast-hrrr.json``, ``forecast-gfs.json``, ``waves-nwps.json``,
+``waves-necofs.json``). Every run of the ``shelf-wind`` job (every 6 hours) copies their runs into one file per model
+and UTC day of issue, in the tile store, so they outlast the KV window. ``backfill`` builds older days from our
+archives (HRRR and GFS at the stations from 2024-01-01, NWPS runs from 2026-10-13, NECOFS from 2026-11-25).
+
+Published layout (tile store):
+
+- ``forecast/index.json``: ``{schema, generated_at, days: {hrrr, gfs, nwps, necofs: ["YYYY-MM-DD", ...]}}``.
+- ``forecast/<model>/YYYYMMDD.json``: the runs issued that UTC day, in the KV file's shape: HRRR and GFS
+  ``{schema, generated_at, day, source, units, cycles: {issue: {leads, points: {station: {field: [...]}}}}}`` (no
+  GFS ``grid``); NWPS and NECOFS ``{schema, generated_at, day, source, units, cells, runs: {issue: {steps,
+  points}}}``. Older HRRR cycles carry only the backfill's leads (1, 2, 3, 6, 9, 12, 18, 24, 36, 48), older GFS
+  cycles only the verification leads: each run lists its own.
+
+A run already held is replaced only by a copy with more leads or steps (the KV GFS file thins its older cycles to the
+verification leads; that copy never replaces the full one). Nothing is borrowed from another model or run.
+"""
+
+from __future__ import annotations
+
+import concurrent.futures
+import json
+import logging
+import time
+from datetime import datetime, timezone
+
+import pandas as pd
+
+from .build import SCHEMA, iso, now_utc
+
+log = logging.getLogger(__name__)
+
+MODELS = ("hrrr", "gfs", "nwps", "necofs")
+KV = {"hrrr": "v1/forecast-hrrr.json", "gfs": "v1/forecast-gfs.json", "nwps": "v1/waves-nwps.json", "necofs": "v1/waves-necofs.json"}
+GROUP = {"hrrr": "cycles", "gfs": "cycles", "nwps": "runs", "necofs": "runs"}
+DROP_TOP = ("generated_at", "archived", "grid_encoding", "cycles", "runs")  # what the day file does not copy
+INDEX = "forecast/index.json"
+HRRR_WORKERS = 8  # archived cycles read at once in a backfill
+
+
+def day_path(model: str, day: str) -> str:
+    return f"forecast/{model}/{day.replace('-', '')}.json"
+
+
+def _size(entry: dict) -> int:
+    return len(entry.get("leads") or entry.get("steps") or [])
+
+
+def _entry(model: str, entry: dict) -> dict:
+    return {k: v for k, v in entry.items() if k != "grid"} if model == "gfs" else entry
+
+
+class Days:
+    """One model's day files: read when first touched, written once per change."""
+
+    def __init__(self, ts, model: str):
+        self.ts, self.model, self.group = ts, model, GROUP[model]
+        self.docs: dict[str, dict] = {}
+        self.changed: set[str] = set()
+
+    def load(self, day: str) -> dict:
+        if day not in self.docs:
+            raw = self.ts.get(day_path(self.model, day))
+            self.docs[day] = json.loads(raw) if raw else {}
+        return self.docs[day]
+
+    def held(self, day: str) -> dict:
+        return self.load(day).get(self.group, {})
+
+    def add(self, doc: dict) -> None:
+        """Fold a KV-shaped doc (its cycles or runs, cells, source and units) into the day files."""
+        for key, entry in (doc.get(self.group) or {}).items():
+            day = key[:10]
+            held = self.load(day)
+            runs = held.setdefault(self.group, {})
+            entry = _entry(self.model, entry)
+            if key in runs and _size(runs[key]) >= _size(entry):
+                continue
+            runs[key] = entry
+            for k, v in doc.items():
+                if k not in DROP_TOP and k != "cells":
+                    held[k] = v
+            if "cells" in doc:
+                held["cells"] = {**held.get("cells", {}), **doc["cells"]}
+            self.changed.add(day)
+
+    def flush(self) -> list[str]:
+        written = []
+        for day in sorted(self.changed):
+            doc = self.docs[day]
+            body = {"schema": SCHEMA, **{k: v for k, v in doc.items() if k not in ("schema", "generated_at", "day", self.group)},
+                    "generated_at": iso(now_utc()), "day": day, self.group: dict(sorted(doc[self.group].items()))}
+            self.ts.put(day_path(self.model, day), json.dumps(body, separators=(",", ":")).encode(), max_age=3600,
+                        content_type="application/json")
+            written.append(day)
+        self.changed.clear()
+        _index(self.ts, self.model, written)
+        return written
+
+
+def _index(ts, model: str, days: list[str]) -> None:
+    if not days:
+        return
+    raw = ts.get(INDEX)
+    index = json.loads(raw) if raw else {}
+    held = index.setdefault("days", {})
+    held[model] = sorted(set(held.get(model, [])) | set(days))
+    index.update({"schema": SCHEMA, "generated_at": iso(now_utc())})
+    ts.put(INDEX, json.dumps(index, separators=(",", ":")).encode(), max_age=300, content_type="application/json")
+
+
+def publish(ts, store) -> list[str]:
+    """Copy the runs in the KV forecast files into the day files. Returns faults."""
+    failed: list[str] = []
+    if ts is None:
+        log.info("forecast days: no tile store configured (LHZN_BLUE_TILES); skipped")
+        return failed
+    for model in MODELS:
+        try:
+            doc = store.read_json(KV[model])
+            if not doc:
+                raise FileNotFoundError(KV[model])
+            days = Days(ts, model)
+            days.add(doc)
+            log.info("forecast days %s: written %s", model, days.flush() or "none")
+        except Exception as exc:  # one model's file never stops the others
+            log.warning("forecast days %s: not copied (%s)", model, exc)
+            failed.append(f"forecast days {model}")
+    return failed
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Backfill from the archives
+
+
+def _issues(model: str, day: pd.Timestamp) -> list[pd.Timestamp]:
+    step = {"hrrr": 1, "gfs": 6}[model]
+    return list(pd.date_range(day, day + pd.Timedelta(hours=23), freq=f"{step}h"))
+
+
+def _csv_day(model: str, root: str, day: pd.Timestamp, held: dict) -> tuple[dict | None, list[str]]:
+    """A day of HRRR or GFS cycles from the CSV archive, in the KV file's shape; the cycles not found."""
+    from . import forecast, gfs
+
+    arch_root = gfs._gfs_root(root) if model == "gfs" else root
+    page = gfs.page_file if model == "gfs" else forecast.page_file
+    want = [c for c in _issues(model, day) if f"{c:%Y-%m-%dT%HZ}" not in held]
+
+    def one(c: pd.Timestamp):
+        try:
+            return forecast.read_cycle(arch_root, c)
+        except Exception as exc:  # not archived (a cycle NOAA never posted, or a gap in the job's record)
+            log.debug("forecast days %s %s: %s", model, c, exc)
+            return None
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=HRRR_WORKERS) as ex:
+        frames = list(ex.map(one, want))
+    got = [f for f in frames if f is not None and not f.empty]
+    missing = [f"{c:%Y-%m-%dT%HZ}" for c, f in zip(want, frames) if f is None or f.empty]
+    if not got:
+        return None, missing
+    df = pd.concat(got, ignore_index=True)
+    doc = page(None, df, (day + pd.Timedelta(hours=23)).tz_localize("UTC"))
+    return doc, missing
+
+
+def _wave_runs(model: str, root: str, lo: datetime, hi: datetime):
+    from . import nwps, wave_grids, waves_days
+
+    if model == "nwps":
+        arch = nwps.Archive(root)
+        return arch, waves_days._runs(arch, lo, hi, waves_days._parse_nwps)
+    arch = nwps.Archive(root, name=wave_grids.archive_name, pattern=wave_grids.ARCHIVE_NAME)
+    return arch, waves_days._runs(arch, lo, hi, waves_days._parse_necofs)
+
+
+def _wave_doc(model: str, data: bytes, run: datetime, read_nwps=None, open_necofs=None) -> dict | None:
+    from . import nwps, wave_grids, waves_days
+
+    key = f"{run:%Y-%m-%dT%HZ}"
+    if model == "nwps":
+        pts = (read_nwps or (lambda d: nwps.read_points(d, nwps.buoys())))(data)
+        return nwps.page_file(None, {key: {k: v for k, v in pts.items() if k != "grid"}}, [], run.replace(tzinfo=timezone.utc))
+    ds = (open_necofs or waves_days._open_nc)(data)
+    return wave_grids.buoy_file(None, ds, nwps.buoys(), pd.Timestamp(run))
+
+
+def backfill(ts, model: str, first: str, last: str, root: str, read_nwps=None, open_necofs=None) -> dict:
+    """Build the day files from `first` to `last` (UTC days of issue, inclusive) from our archive of `model`: the
+    forecast archive (HRRR, GFS) or the wave archives (NWPS, NECOFS). Runs already held are not read again; each day
+    is written when read, so a run cut off by its timeout can be run again to finish."""
+    if ts is None:
+        raise RuntimeError("no tile store configured (LHZN_BLUE_TILES)")
+    if not root:
+        raise RuntimeError(f"forecast days {model}: no archive given")
+    t0 = time.monotonic()
+    days = Days(ts, model)
+    summary: dict = {"model": model, "days_written": [], "runs_read": 0, "not_archived": [], "failed": []}
+    span = pd.date_range(pd.Timestamp(first), pd.Timestamp(last), freq="D")
+    if model in ("hrrr", "gfs"):
+        for day in span:
+            key = f"{day:%Y-%m-%d}"
+            doc, missing = _csv_day(model, root, day, days.held(key))
+            summary["not_archived"] += missing
+            if doc:
+                summary["runs_read"] += len(doc["cycles"])
+                days.add(doc)
+                summary["days_written"] += days.flush()
+            log.info("forecast days %s %s: %d cycles, %d not archived (%.0f s)", model, key,
+                     len((doc or {}).get("cycles", {})), len(missing), time.monotonic() - t0)
+    else:
+        lo, hi = span[0].to_pydatetime(), (span[-1] + pd.Timedelta(hours=23)).to_pydatetime()
+        arch, runs = _wave_runs(model, root, lo, hi)
+        for run, name in runs:
+            key = f"{run:%Y-%m-%dT%HZ}"
+            if key in days.held(key[:10]):
+                continue
+            try:
+                doc = _wave_doc(model, arch.get(name), run, read_nwps, open_necofs)
+            except Exception as exc:  # one damaged run never stops the rest
+                log.warning("forecast days %s %s: not read (%s)", model, key, exc)
+                summary["failed"].append(key)
+                continue
+            if doc:
+                summary["runs_read"] += 1
+                days.add(doc)
+                summary["days_written"] += days.flush()
+            log.info("forecast days %s %s read (%.0f s)", model, key, time.monotonic() - t0)
+    summary["days_written"] = sorted(set(summary["days_written"]))
+    summary["seconds"] = round(time.monotonic() - t0, 1)
+    log.info("forecast days backfill: %s", summary)
+    return summary
+
+
+__all__ = ["publish", "backfill", "day_path", "INDEX", "MODELS"]

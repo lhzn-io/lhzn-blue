@@ -75,6 +75,17 @@ JSON
 gcloud storage buckets add-iam-policy-binding "gs://$SNAP_BUCKET" "${P[@]}" \
   --member "serviceAccount:$JOB_SA" --role roles/storage.objectViewer --condition-from-file "$WAVES_COND" >/dev/null
 rm -f "$WAVES_COND"
+# Read only, and only the forecast archive (HRRR at the stations, with GFS and HRDPS beside it): forecast-days
+# --span builds past days of the forecast plots from it (forecast_days.py). The jobs still cannot overwrite or delete
+# there (object creator above). A second conditional binding, so the wave condition stays as it is.
+FC_COND="$(mktemp)"
+cat > "$FC_COND" <<JSON
+{"title": "forecast-archive-read", "description": "Read the forecast archive only (forecast_days.py backfills)",
+ "expression": "(resource.type == \"storage.googleapis.com/Object\" && resource.name.startsWith(\"$O${FC_PREFIX%/}/\")) || (resource.type == \"storage.googleapis.com/Bucket\" && ${LP//\"/\\\"}.startsWith(\"${FC_PREFIX%/}/\"))"}
+JSON
+gcloud storage buckets add-iam-policy-binding "gs://$SNAP_BUCKET" "${P[@]}" \
+  --member "serviceAccount:$JOB_SA" --role roles/storage.objectViewer --condition-from-file "$FC_COND" >/dev/null
+rm -f "$FC_COND"
 # The reliability job (reliability.py) reads and lists the receipt ledger (LEDGER_STORE) and rewrites its own
 # summaries there each night. Read and list: the whole ledger prefix. Read, write and replace: only the state
 # files, fold.json, reliability.json and the upstream/ month counts (upstream.py); the poll objects stay

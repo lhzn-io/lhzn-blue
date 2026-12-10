@@ -1511,4 +1511,13 @@ nav.crumbs {
 .meters-ended summary { cursor: pointer; }
 .meters-ended ul { list-style: none; padding: 0 0 0 14px; margin: 4px 0 8px; columns: 2 22em; }
 .meters-ended li { break-inside: avoid; margin: 0 0 3px; }
+.meters-cov { cursor: crosshair; touch-action: none; user-select: none; }
+.meters-own { cursor: pointer; }
+.meters-sel { fill: var(--ink); fill-opacity: 0.1; stroke: var(--ink-soft); stroke-width: 1; pointer-events: none; }
+.meters-readout { min-height: 1.45em; margin-top: 2px; }
+.meters-range { margin: 4px 0 10px; }
+.meters-clear { font: inherit; color: var(--link, inherit); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.meters-each { margin: 6px 0 12px; }
+.meters-each > summary { cursor: pointer; font: 600 13px/1.45 var(--sans); }
+#meters-each-plot canvas { display: block; }
 .fleet-pop .maplibregl-popup-content { font: 400 12px/1.4 var(--sans); background: var(--pop-bg); color: var(--ink); }

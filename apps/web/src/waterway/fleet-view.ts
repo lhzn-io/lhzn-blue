@@ -395,9 +395,9 @@ async function syncMap(): Promise<void> {
         `<b>${escHtml(String(p.source))}</b>: ${escHtml(String(p.provider))}<br>` +
         `${Number(p.t).toFixed(1)} &deg;C${p.z != null ? ` at ${Math.round(Number(p.z))} m` : ""}, ${when}.<br>` +
         (p.surf != null
-          ? `Surface (satellite, that night): ${Number(p.surf).toFixed(1)} &deg;C; surface minus bottom ${signed(Number(p.sb))} &deg;C.<br>`
+          ? `Surface (satellite, that night): ${Number(p.surf).toFixed(1)} &deg;C; surface minus bottom ${signed(round1(p.surf) - round1(p.t))} &deg;C.<br>`
           : `Surface: none (${escHtml(String(p.why))}).<br>`) +
-        `<small>The newest of ${p.days} day${p.days === 1 ? "" : "s"} at this site in the last ${SPAN}.</small>`);
+        `<small>${Number(p.days) === 1 ? "The only day" : `The newest of ${p.days} days`} at this site in the last ${SPAN}.</small>`);
     });
     map.on("mouseenter", TEMP_LAYER, () => (map.getCanvas().style.cursor = "pointer"));
     map.on("mouseleave", TEMP_LAYER, () => (map.getCanvas().style.cursor = ""));
@@ -431,6 +431,8 @@ const median = (xs: number[]) => {
   const s = [...xs].sort((a, b) => a - b);
   return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
 };
+/** A value to the one decimal the popup shows, so a difference of two shown values matches them. */
+const round1 = (x: unknown) => Number(Number(x).toFixed(1));
 /** "+0.4", "−1.2" (a true minus sign), "0.0" (no sign on what rounds to zero). */
 function signed(x: number, digits = 1): string {
   const r = Math.abs(x).toFixed(digits);

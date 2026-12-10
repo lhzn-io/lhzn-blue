@@ -879,7 +879,11 @@ const FIGS: Record<Kind, Fig> = {
     depthTabs: false,
     seasonal: false,
     available: (d) => !!d.met?.pressure && Number.isFinite(d.met.pressure.lastValid()),
-    window: (d) => [d.now - 10 * DAY, d.now + 2 * DAY],
+    // Around the time bar's time where it is past (the forecast as it stood then), else around the latest reading.
+    window: (d) => {
+      const t = isAsOf() ? Math.floor(asOfNow() / HOUR) * HOUR : d.now;
+      return [t - 10 * DAY, t + 2 * DAY];
+    },
     maxSpan: 100 * DAY,
     start: (d) => d.met?.pressure?.t0 ?? d.now,
     build: (d, _depth, x0, x1) => {
@@ -888,7 +892,8 @@ const FIGS: Record<Kind, Fig> = {
       const p = d.met?.pressure;
       const now = asOfNow(); // the time bar's time where it is past: the forecast as it stood then
       const mb = (v: number) => `${signed(v)} mb`;
-      const obs = xs.map((t) => (p && t <= now ? p.at(t) - p.at(t - 3 * HOUR) : NaN));
+      // Measured to the real now: at a past time the readings run on beside the forecast as it stood then.
+      const obs = xs.map((t) => (p && t <= Date.now() / 1000 ? p.at(t) - p.at(t - 3 * HOUR) : NaN));
       const fc = xs.map((t) => {
         if (t <= now) return NaN;
         const a = forecastAt(d.meta.id, t), b = forecastAt(d.meta.id, t - 3 * HOUR);

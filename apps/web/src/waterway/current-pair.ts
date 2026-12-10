@@ -233,6 +233,7 @@ export const CURRENT_PAIR: Fig = {
       p.radar === undefined ? "HF radar loading" : p.radar === null ? "HF radar does not reach this point (western Sound only)" : `HF radar, 1 km cell ${p.radar.km.toFixed(1)} km away, hourly, to ${p.radar.at.length ? fmtWhen.format(new Date(lastRadar * 1000)) : "--"}`;
     const runsNote = p.runs?.runs.length ? `NECOFS runs kept from ${fmtWhen.format(new Date(p.runs.runs[0].issued * 1000))}` : "";
     const none = p.latest === null && p.radar === null;
+    const drawn = lines.some((l) => !l.hidden && l.ys.some(Number.isFinite));
     const legend: [string, string, number, string?][] = [
       ["HF radar, measured", P.now, 1, "HF radar (measured)"],
       ["HF radar, edge or weak geometry", P.now, 0.4, "edge or weak geometry"],
@@ -248,7 +249,7 @@ export const CURRENT_PAIR: Fig = {
         areas: none ? [] : [area],
         glyphs,
         unit: ` ${cs.label}`,
-        zero: lines.some((l) => !l.hidden && l.ys.some(Number.isFinite)), // else the empty message, not empty axes
+        zero: drawn, // else the empty message, not empty axes
         minPad: 0.1,
         hoverDigits: cs.digits,
         marker: { x: asOfNow(), label: isAsOf() ? "as of" : "now" },
@@ -258,7 +259,8 @@ export const CURRENT_PAIR: Fig = {
             ? "Neither the HF radar readings nor the NECOFS runs we keep reach this time."
             : "The current data are loading.",
       },
-      legend: p.radar === null ? legend.filter(([l]) => !l.startsWith("HF radar") && l !== "NECOFS, a day ahead") : legend,
+      // An empty plot (a past time its records do not reach) lists nothing: its message says why.
+      legend: !drawn ? [] : p.radar === null ? legend.filter(([l]) => !l.startsWith("HF radar") && l !== "NECOFS, a day ahead") : legend,
       note: [axisNote, radarNote, runsNote].filter(Boolean).join(" &middot; "),
     };
   },

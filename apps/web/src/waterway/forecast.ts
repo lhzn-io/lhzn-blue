@@ -8,6 +8,7 @@ import { fmtRun, fmtWhenMin, hourOf } from "./format";
 import { WIND_UNITS, windFmt, WU } from "./units";
 import type { FcStats, FcValue, Met, StationData } from "./station-data";
 import { DATA, FORECASTS, FORECASTS_FULL, FORECAST_PAGE, requestRedraw } from "./data";
+import { asOfNow } from "./cursor";
 
 export interface FcRun { issue: number; leads: number[]; u: (number | null)[]; v: (number | null)[]; gust: (number | null)[]; t2m: (number | null)[]; mslp: (number | null)[] }
 export interface Verification { leads: number[]; by_lead: Record<string, { all: FcStats; buoys: Record<string, FcStats> }> }
@@ -37,6 +38,105 @@ type ModelPage = {
   cycles: Record<string, { leads: number[]; points: Record<string, Record<string, (number | null)[]>>; grid?: Omit<GfsGrid, "issue" | "step"> }>;
 };
 
+const cycleIssue = (key: string) => Date.parse(key.replace(/Z$/, ":00Z")) / 1000;
+
+/** A page's HRRR cycles into the runs by station, newest first; a run already held is not added again. True where any
+ * was added. */
+function addHrrrCycles(page: Pick<ModelPage, "cycles">, runs: Record<string, FcRun[]>): boolean {
+  let added = false;
+  for (const [key, c] of Object.entries(page.cycles)) {
+    const issue = cycleIssue(key);
+    for (const [id, f] of Object.entries(c.points)) {
+      const list = (runs[id] ??= []);
+      if (list.some((r) => r.issue === issue)) continue;
+      const none = c.leads.map(() => null);
+      list.push({ issue, leads: c.leads, u: f.u10 ?? none, v: f.v10 ?? none, gust: f.gust ?? none, t2m: f.t2m ?? none, mslp: f.mslp ?? none });
+      added = true;
+    }
+  }
+  Object.values(runs).forEach((r) => r.sort((a, b) => b.issue - a.issue));
+  return added;
+}
+
+/** A page's GFS cycles into the runs by station, as addHrrrCycles. */
+function addGfsCycles(page: Pick<ModelPage, "cycles">, runs: Record<string, GfsRun[]>): boolean {
+  let added = false;
+  for (const [key, c] of Object.entries(page.cycles)) {
+    const issue = cycleIssue(key);
+    for (const [id, f] of Object.entries(c.points)) {
+      const list = (runs[id] ??= []);
+      if (list.some((r) => r.issue === issue)) continue;
+      const none = c.leads.map(() => null);
+      list.push({ issue, leads: c.leads, u: f.u10 ?? none, v: f.v10 ?? none, gust: f.gust ?? none });
+      added = true;
+    }
+  }
+  Object.values(runs).forEach((r) => r.sort((a, b) => b.issue - a.issue));
+  return added;
+}
+
+/* ---------- Archived runs: the tile store's forecast/<model>/<YYYY-MM-DD>.json, the runs issued that UTC day ---------- */
+
+const TILES = import.meta.env.DEV ? "/tiles/" : "https://tiles.lhzn.blue/";
+export type ArchiveModel = "hrrr" | "gfs" | "nwps" | "necofs";
+let archiveIndex: Promise<{ days?: Partial<Record<ArchiveModel, string[]>> } | null> | null = null;
+const archiveFiles = new Map<string, Promise<unknown>>();
+let archiveBusy = 0;
+/** Whether archived runs are still on their way (a plot says nothing is archived only once they are in). */
+export const archiveLoading = (): boolean => archiveBusy > 0;
+
+/** The UTC days whose runs can reach a time: from 3 days before it through its own day ("2026-11-26"). */
+export const runDays = (t: number): string[] => [3, 2, 1, 0].map((k) => new Date((t - k * DAY) * 1000).toISOString().slice(0, 10));
+
+/** A model's archived day file, fetched once and only where the store's index lists the day; null otherwise. */
+export function archivedDay<T>(model: ArchiveModel, day: string): Promise<T | null> {
+  const key = `${model}:${day}`;
+  if (!archiveFiles.has(key)) {
+    archiveIndex ??= fetch(`${TILES}forecast/index.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    archiveBusy++;
+    archiveFiles.set(
+      key,
+      archiveIndex
+        .then((ix) => (ix?.days?.[model]?.includes(day) ? fetch(`${TILES}forecast/${model}/${day.replace(/-/g, "")}.json`).then((r) => (r.ok ? r.json() : null)) : null))
+        .catch(() => null)
+        .finally(() => archiveBusy--),
+    );
+  }
+  return archiveFiles.get(key) as Promise<T | null>;
+}
+
+/** HRRR's and GFS's archived runs that can reach a past time, added to the published ones; a redraw when any arrive. */
+export async function loadArchivedRuns(t: number): Promise<void> {
+  await loadForecast();
+  if (!FORECASTS || !FCST) return;
+  const pages = await Promise.all(runDays(t).flatMap((day) => [archivedDay<ModelPage>("hrrr", day), FORECASTS_FULL ? archivedDay<ModelPage>("gfs", day) : null]));
+  let added = false;
+  pages.forEach((pg, i) => {
+    if (!pg?.cycles) return;
+    if (i % 2 === 0) added = addHrrrCycles(pg, FCST!.runs) || added;
+    else if (GFS) added = addGfsCycles(pg, GFS.runs) || added;
+  });
+  requestRedraw(); // also when none arrived: the plots then say so
+  void added;
+}
+
+/** Whether a station's runs include one issued in the day before a time (so the forecast as it stood then is held). */
+export const runHeld = (runs: { issue: number }[] | undefined, t: number): boolean => !!runs?.some((r) => r.issue <= t && r.issue > t - DAY);
+
+/** The page's link asking for a day's runs (an email to its address), set by the page. */
+let runRequest: ((day: string, what: string) => string) | null = null;
+export const setRunRequest = (f: (day: string, what: string) => string): void => void (runRequest = f);
+const fmtNoRunDay = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", year: "numeric" });
+
+/** "No HRRR run archived for Nov 26, 2026. Request it": a plot's note where no run issued in the day before its time
+ * is held; "" while archived runs load. */
+export function noRunNote(what: string, t: number): string {
+  if (archiveLoading()) return "";
+  const day = new Date(t * 1000).toISOString().slice(0, 10);
+  const href = runRequest?.(day, `${what} runs`);
+  return `No ${what} run archived for ${fmtNoRunDay.format(new Date(t * 1000))}${href ? `. <a href="${href}">Request it</a>` : ""}`;
+}
+
 export function loadForecast(): Promise<void> {
   if (!FORECASTS) return (fcstLoading ??= Promise.resolve());
   fcstLoading ??= Promise.all([
@@ -47,27 +147,16 @@ export function loadForecast(): Promise<void> {
   ])
     .then(([page, ver, gfsPage, gfsVer]) => {
       const runs: Record<string, FcRun[]> = {};
-      for (const [key, c] of Object.entries(page.cycles)) {
-        const issue = Date.parse(key.replace(/Z$/, ":00Z")) / 1000;
-        for (const [id, f] of Object.entries(c.points)) {
-          const none = c.leads.map(() => null);
-          (runs[id] ??= []).push({ issue, leads: c.leads, u: f.u10 ?? none, v: f.v10 ?? none, gust: f.gust ?? none, t2m: f.t2m ?? none, mslp: f.mslp ?? none });
-        }
-      }
-      Object.values(runs).forEach((r) => r.sort((a, b) => b.issue - a.issue));
+      addHrrrCycles(page, runs);
       FCST = { runs, ver, generated: Date.parse(page.generated_at) / 1000 };
       if (gfsPage) {
         const g: Record<string, GfsRun[]> = {};
         const grids: GfsGrid[] = [];
+        addGfsCycles(gfsPage, g);
         for (const [key, c] of Object.entries(gfsPage.cycles)) {
           const issue = Date.parse(key.replace(/Z$/, ":00Z")) / 1000;
-          for (const [id, f] of Object.entries(c.points)) {
-            const none = c.leads.map(() => null);
-            (g[id] ??= []).push({ issue, leads: c.leads, u: f.u10 ?? none, v: f.v10 ?? none, gust: f.gust ?? none });
-          }
           if (c.grid && gfsPage.grid_encoding) grids.push({ ...c.grid, issue, step: gfsPage.grid_encoding.step });
         }
-        Object.values(g).forEach((r) => r.sort((a, b) => b.issue - a.issue));
         GFS = { runs: g, ver: gfsVer, grids: grids.sort((a, b) => b.issue - a.issue) };
       }
       requestRedraw();
@@ -149,7 +238,9 @@ export function typicalError(id: string, lead: number, key: keyof FcStats, ver: 
 
 /** The newest run's forecast for a station and hour (epoch seconds), or null where no run reaches it. */
 export function forecastAt(id: string, t: number): FcValue | null {
+  const by = asOfNow(); // at a past time on the time bar, only the runs issued by then
   for (const r of FCST?.runs[id] ?? []) {
+    if (r.issue > by) continue;
     const f = runValue(id, r, t);
     if (f) return f;
   }
@@ -180,7 +271,7 @@ function runValue(id: string, r: FcRun, t: number): FcValue | null {
  * 3-hourly leads, with GFS's own typical miss at that lead; null where no run reaches it. Air and pressure are not
  * read from GFS. */
 export function gfsAt(id: string, t: number): FcValue | null {
-  const now = Date.now() / 1000;
+  const now = asOfNow();
   for (const r of GFS?.runs[id] ?? []) {
     if (r.issue > now) continue;
     const g = gfsRunWind(r, t);
@@ -256,7 +347,7 @@ export function standIn(d: StationData, t: number): FcValue | null {
 
 /** The range of the recent runs' forecasts for one station and hour: how far they disagree. */
 export function runSpread(id: string, t: number): [number, number] | null {
-  const now = Date.now() / 1000;
+  const now = asOfNow();
   const vals = (FCST?.runs[id] ?? [])
     .filter((r) => r.issue <= now)
     .map((r) => {
@@ -272,7 +363,7 @@ export function runSpread(id: string, t: number): [number, number] | null {
  * reach 18 h, the 00, 06, 12 and 18 UTC runs 48 h, so a 48 h forecast is usually two runs). "" before the runs load. */
 export function hrrrAsOf(id: string, ts: number[]): string {
   const segs: { issue: number; from: number }[] = [];
-  const nowH = hourOf(Date.now() / 1000);
+  const nowH = hourOf(asOfNow());
   for (const t of ts) {
     if (t < nowH) continue;
     const f = forecastAt(id, hourOf(t));
@@ -311,7 +402,7 @@ const RECENT_RUNS = 24; // the last day's hourly runs; before them, only the 48 
  * hourly runs before it for a day, and the 48 h runs before those (the page file keeps them for a week). A run is
  * drawn when any of its hours falls in the window. */
 export function vintageRuns(id: string, x0 = -Infinity, x1 = Infinity): FcRun[] {
-  const now = Date.now() / 1000;
+  const now = asOfNow();
   const last = (r: FcRun) => r.issue + r.leads[r.leads.length - 1] * HOUR;
   return (FCST?.runs[id] ?? [])
     .filter((r) => r.issue <= now)
@@ -320,7 +411,7 @@ export function vintageRuns(id: string, x0 = -Infinity, x1 = Infinity): FcRun[] 
 }
 /** A run's line label in the plot: the newest is the stitched forecast's line, the others "HRRR run <time>". */
 export function vintageLabel(id: string, r: FcRun): string {
-  const now = Date.now() / 1000;
+  const now = asOfNow();
   return r === (FCST?.runs[id] ?? []).find((q) => q.issue <= now) ? "Stitched forecast" : `HRRR run ${fmtRun.format(new Date(r.issue * 1000))}`;
 }
 

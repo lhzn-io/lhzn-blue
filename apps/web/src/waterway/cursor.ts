@@ -10,6 +10,11 @@ export function setAt(t: number | null): void {
   AT = t;
 }
 export const atFuture = () => AT != null && AT * 1000 > Date.now();
+/** Whether the time bar stands in the past: the forecast plots then show the forecast as it stood at that time. */
+export const isAsOf = () => AT != null && AT * 1000 < Date.now();
+/** The time the forecast plots stand at (epoch seconds): the time bar's time where it is past, else now. A plot there
+ * draws only runs issued by then, and the measurements on both sides of it. */
+export const asOfNow = (): number => (isAsOf() ? AT! : Date.now() / 1000);
 
 const fmtAtWhen = zoned(new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", weekday: "short", hour: "numeric" }));
 /** "Tue 3 PM, 5h ago" or "Thu 9 AM, in 1d". */

@@ -16,6 +16,7 @@ import type { Fig } from "./figures";
 import { MODEL } from "./meter";
 import { M } from "./models";
 import { currentSpeed } from "./units";
+import { asOfNow, isAsOf } from "./cursor";
 
 type UV = { t: number; u: number; v: number };
 interface Radar { km: number; cell: number; at: (UV & { weak: boolean; edge: boolean })[] }
@@ -168,7 +169,7 @@ export const CURRENT_PAIR: Fig = {
   seasonal: false,
   available: (d) => d.kind === "virtual" || d.kind === "buoy",
   window: () => {
-    const now = Math.floor(Date.now() / 1000 / HOUR) * HOUR;
+    const now = Math.floor(asOfNow() / HOUR) * HOUR; // the time bar's time where it is past
     return [now - 3 * DAY, now + 2 * DAY];
   },
   maxSpan: 6 * DAY,
@@ -184,7 +185,8 @@ export const CURRENT_PAIR: Fig = {
     const along = (u: number, v: number) => (axis ? (u * axis.ax + v * axis.ay) * cs.perCms : NaN);
     const hourly = new Map((p.radar?.at ?? []).map((x) => [x.t, x]));
     const cell = p.radar?.cell ?? -1;
-    const latestAt = (t: number) => (p.latest ? lerp(p.latest, t) : null);
+    // At a past time the latest run was issued after it: only the kept runs' day-ahead line stands for the forecast then.
+    const latestAt = (t: number) => (p.latest && !isAsOf() ? lerp(p.latest, t) : null);
     const aheadAt = (t: number) => (cell >= 0 ? dayAhead(p.runs, cell, t) : null);
     const val = (x: { u: number; v: number } | null) => (x ? along(x.u, x.v) : NaN);
     const measured = (t: number, clean: boolean | null) => {
@@ -246,11 +248,15 @@ export const CURRENT_PAIR: Fig = {
         areas: none ? [] : [area],
         glyphs,
         unit: ` ${cs.label}`,
-        zero: true,
+        zero: lines.some((l) => !l.hidden && l.ys.some(Number.isFinite)), // else the empty message, not empty axes
         minPad: 0.1,
         hoverDigits: cs.digits,
-        marker: { x: Date.now() / 1000, label: "now" },
-        empty: none ? "Neither the HF radar nor the NECOFS model reaches this point." : "The current data are loading.",
+        marker: { x: asOfNow(), label: isAsOf() ? "as of" : "now" },
+        empty: none
+          ? "Neither the HF radar nor the NECOFS model reaches this point."
+          : isAsOf() && p.latest !== undefined
+            ? "Neither the HF radar readings nor the NECOFS runs we keep reach this time."
+            : "The current data are loading.",
       },
       legend: p.radar === null ? legend.filter(([l]) => !l.startsWith("HF radar") && l !== "NECOFS, a day ahead") : legend,
       note: [axisNote, radarNote, runsNote].filter(Boolean).join(" &middot; "),

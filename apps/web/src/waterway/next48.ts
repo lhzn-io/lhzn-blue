@@ -12,7 +12,8 @@ import { requestRedraw } from "./data";
 import { fmtRun } from "./format";
 import { WIND_UNITS, windFmt, windVal, WU } from "./units";
 import type { Fig } from "./figures";
-import { FCST, forecastAt, gfsAt, gfsBefore, gfsLabels, gfsRuns, gfsRunWind, gfsTag, loadForecast, MS_KT, verTag, vintageLabel, vintageRuns, type FcRun } from "./forecast";
+import { archiveLoading, FCST, forecastAt, gfsAt, gfsBefore, gfsLabels, gfsRuns, gfsRunWind, gfsTag, loadForecast, MS_KT, noRunNote, runHeld, verTag, vintageLabel, vintageRuns, type FcRun } from "./forecast";
+import { asOfNow, isAsOf } from "./cursor";
 import { revisionsOn } from "./revisions";
 import type { FcValue } from "./station-data";
 import { M } from "./models";
@@ -72,11 +73,12 @@ export const NEXT48: Fig = {
   depthTabs: false,
   seasonal: false,
   available: (d) => d.kind === "buoy" || d.kind === "shore" || d.kind === "airport" || d.kind === "virtual", // every station has HRRR runs (a virtual buoy, its HRRR cell's); drawn once they load
+  // Around the time bar's time where it is past (the forecast as it stood then), else around now.
   window: () => {
-    const now = Math.floor(Date.now() / 1000 / HOUR) * HOUR;
+    const now = Math.floor(asOfNow() / HOUR) * HOUR;
     return [now - 36 * HOUR, now + (long ? GFS_AHEAD : 48 * HOUR)];
   },
-  reach: () => Math.floor(Date.now() / 1000 / HOUR) * HOUR + GFS_AHEAD, // the zoom reaches GFS's last hour
+  reach: () => Math.floor(asOfNow() / HOUR) * HOUR + GFS_AHEAD, // the zoom reaches GFS's last hour
   maxSpan: 9 * DAY,
   build: (d, _depth, x0, x1) => {
     if (!FCST) void loadForecast();
@@ -85,7 +87,10 @@ export const NEXT48: Fig = {
     const xs = grid(x0, x1, 400).map((t) => Math.round(t / HOUR) * HOUR);
     const u = WIND_UNITS[WU];
     const fmtU = (v: number) => `${v.toFixed(u.digits)} ${u.label}`;
-    const now = Date.now() / 1000;
+    // "now" is the time the plot stands at: the time bar's time where it is past. The forecast is the runs issued by
+    // then; the measurements run on past it, as far as they reach (to the real now).
+    const now = asOfNow();
+    const realNow = Date.now() / 1000;
     const runs = FCST?.runs[d.meta.id] ?? [];
     const newest = runs.find((r) => r.issue <= now);
     const at = (r: FcRun, t: number) => {
@@ -195,11 +200,13 @@ export const NEXT48: Fig = {
       const gf = FCST && t > hrrrEnd && t >= nowH ? gfsAt(d.meta.id, t) : null;
       return gf ? { from: gf.dir, kt: gf.spd, color: M.palette().gfs } : null;
     };
-    const windAt = (t: number): WindAt | null => (t <= nowH ? measuredOr(m?.dir?.at(t) ?? NaN, m?.wind?.at(t) ?? NaN, M.palette().now, () => model(t)) : model(t));
+    const windAt = (t: number): WindAt | null => (t <= Math.floor(realNow / HOUR) * HOUR ? measuredOr(m?.dir?.at(t) ?? NaN, m?.wind?.at(t) ?? NaN, M.palette().now, () => model(t)) : model(t));
     const glyphs = windGlyphs(x0, x1, windAt);
+    // At a past time with no run issued in the day before it held: say so where it is read, in the legend.
+    const noRun = isAsOf() && FCST && !archiveLoading() && !runHeld(runs, now) ? noRunNote(virtual ? "HRRR (this point)" : "HRRR", now) : "";
     return {
       opts: {
-        xs, lines, glyphs, unit: ` ${u.label}`, zero: true, marker: { x: now, label: "now" },
+        xs, lines, glyphs, unit: ` ${u.label}`, zero: true, marker: { x: now, label: isAsOf() ? "as of" : "now" },
         spans: [
           ...reach.map((r) => ({ x0: r.x0, x1: r.x1, fill: M.palette().levelStrip[r.rank], title: reachTitle(r), edge: 3 })),
           ...inForce.map((s) => ({ x0: s.x0, x1: s.x1, fill: M.palette().advisoryStrip[s.rank], title: s.title, edge: 5 })),
@@ -211,19 +218,21 @@ export const NEXT48: Fig = {
         ],
       },
       legend: [
+        ...(noRun ? ([["", "transparent", 0, noRun]] as [string, string, number, string][]) : []),
         ...(virtual ? ([["HRRR before now", M.palette().line, 0.7, "Before now"]] as [string, string, number, string][]) : ([["Measured", M.palette().now, 1]] as [string, string, number][])),
         ["Stitched forecast", M.palette().line, 1, "HRRR"], ...(FCST?.ver ? ([["", M.palette().miss, 0.5, "HRRR error", "band"]] as [string, string, number, string, "band"][]) : []),
         ...(hasGfs ? ([["GFS forecast", M.palette().gfs, 1, "GFS"], ["", M.palette().gfs, 0.4, "GFS error", "band"]] as [string, string, number, string?, "band"?][]) : []),
         ...(hasBeside && !hasGfs ? ([["GFS beside HRRR", M.palette().gfs, 1, "GFS"]] as [string, string, number, string][]) : []),
       ],
       // Without verification (a waterway with HRRR at its stations only) there is no miss to shade.
-      note: vm ? vm.note : (FCST?.ver ? `NOAA HRRR, raw &middot; the shading is HRRR's typical miss at each lead, ${verTag()}` : "NOAA HRRR, raw &middot; not scored here") +
+      note: (noRun ? `${noRun} &middot; ` : "") +
+        (vm ? vm.note : (FCST?.ver ? `NOAA HRRR, raw &middot; the shading is HRRR's typical miss at each lead, ${verTag()}` : "NOAA HRRR, raw &middot; not scored here") +
         (hasGfs ? ` &middot; past HRRR's 48 hours, NOAA GFS (0.25&deg;, raw), shaded with its own typical miss, ${gfsTag()}` : "") +
         (hasBeside ? ` &middot; GFS also runs beside HRRR from now: where they part, the step at the handoff is the models' difference` : "") +
         (hasPast ? ` &middot; before now, GFS's last forecast before each hour; the cursor also reads HRRR's` : "") +
         ` &middot; gusts: gray measured, lavender HRRR, green GFS` +
         (inForce.length ? ` &middot; brick along the bottom: an NWS advisory in force for zone ${zone}` : "") +
-        (reach.length ? ` &middot; the fainter, thinner strip along the bottom: the hours the forecast reaches NWS's small craft level (25 kt sustained${reach.some((r) => r.rank) ? "; darker, gale, 34 kt" : ""})` : ""),
+        (reach.length ? ` &middot; the fainter, thinner strip along the bottom: the hours the forecast reaches NWS's small craft level (25 kt sustained${reach.some((r) => r.rank) ? "; darker, gale, 34 kt" : ""})` : "")),
     };
   },
 };

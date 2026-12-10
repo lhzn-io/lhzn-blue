@@ -10,6 +10,7 @@ import type { Line } from "@lhzn-io/timecharts/chart";
 import { DAY, getJson, grid, HOUR } from "@lhzn-io/timecharts/series";
 import { compass } from "@lhzn-io/timecharts/wind-dir";
 import { DATA, FORECAST_PAGE, requestRedraw } from "./data";
+import { asOfNow, isAsOf } from "./cursor";
 import type { Fig } from "./figures";
 import { FCST, GFS, loadForecast, MS_KT, pointRuns, VER_AS, type FcRun, type GfsGrid, type GfsRun } from "./forecast";
 import { M } from "./models";
@@ -448,7 +449,7 @@ export function virtualMiss(): { label: string; note: string } {
 /* ---------- Figures ---------- */
 
 const ahead = (back: number, fwd: number) => (): [number, number] => {
-  const now = Math.floor(Date.now() / 1000 / HOUR) * HOUR;
+  const now = Math.floor(asOfNow() / HOUR) * HOUR; // the time bar's time where it is past
   return [now - back, now + fwd];
 };
 const isVirtual = (d: StationData) => d.kind === "virtual";
@@ -474,10 +475,11 @@ export const VWAVES: Fig = {
       { ys: xs.map((t) => linear(at, t, (x) => x.tp)), color: M.palette().contrast, label: WW().period, hidden: true, fmt: (v) => `${v.toFixed(1)} s` },
       { ys: xs.map((t) => at.find((x) => x.t === t)?.to ?? NaN), color: M.palette().contrast, label: "From", hidden: true, fmt: (v) => compass((v + 180) % 360) },
     ];
-    if (!VB.waves) lines.length = 0; // no cell, or not yet: the empty message, not empty axes
+    // A point's waves come from the newest run only: at a past time on the time bar, none is held for then.
+    if (!VB.waves || isAsOf()) lines.length = 0; // no cell, or not yet: the empty message, not empty axes
     const glyphs = at.filter((x) => x.t >= x0 && x.t <= x1 && x.hs >= 0.05).map((x) => ({ x: x.t, deg: x.to, color: M.palette().line, title: `toward ${compass(x.to)}` }));
     return {
-      opts: { xs, lines, glyphs, unit: ` ${u.label}`, zero: true, hoverDigits: u.digits, marker: { x: Date.now() / 1000, label: "now" }, empty: VB.waves === null ? WW().empty : "The wave model is loading." },
+      opts: { xs, lines, glyphs, unit: ` ${u.label}`, zero: lines.length > 0, hoverDigits: u.digits, marker: { x: asOfNow(), label: isAsOf() ? "as of" : "now" }, empty: isAsOf() ? "This point's wave model holds its newest run only: none is archived for this time." : VB.waves === null ? WW().empty : "The wave model is loading." },
       legend: [[WW().line, M.palette().line, 1, WW().sub]],
       note: `${WW().note} &middot; not scored`,
     };
@@ -504,7 +506,7 @@ export const VCURRENT: Fig = {
     ];
     const toward = (t: number) => ((Math.atan2(linear(at, t, (x) => x.u), linear(at, t, (x) => x.v)) * 180) / Math.PI + 360) % 360;
     lines.push({ ys: xs.map((t) => (at.length ? toward(t) : NaN)), color: M.palette().line, label: "Toward", hidden: true, fmt: (v) => compass(v) });
-    if (!VB.current) lines.length = 0;
+    if (!VB.current || isAsOf()) lines.length = 0; // the newest run only: none held for a past time
     // Arrows on whole hours, between the model's 2 h steps (which fall on odd hours, where the row's thinning to
     // every 2, 3 or 6 hours would drop them all); faint under 10 cm/s (0.2 kt), near slack, where the direction turns.
     const glyphs = [];
@@ -514,10 +516,10 @@ export const VCURRENT: Fig = {
       const deg = toward(t);
       glyphs.push({ x: t, deg, color: M.palette().line, faint: Math.hypot(u, v) < 10, title: `toward ${compass(deg)}` });
     }
-    const now = Date.now() / 1000;
-    const slack = (VB.current?.slack ?? []).filter((s) => s > now).slice(0, 4).map((s) => fmtWhen.format(new Date(s * 1000)));
+    const now = asOfNow();
+    const slack = (isAsOf() ? [] : VB.current?.slack ?? []).filter((s) => s > now).slice(0, 4).map((s) => fmtWhen.format(new Date(s * 1000)));
     return {
-      opts: { xs, lines, glyphs, unit: ` ${cs.label}`, zero: true, minPad: 0.1, hoverDigits: cs.digits, marker: { x: now, label: "now" }, empty: VB.current === null ? "This point is outside the NECOFS model's mesh." : "The current model is loading." },
+      opts: { xs, lines, glyphs, unit: ` ${cs.label}`, zero: lines.length > 0, minPad: 0.1, hoverDigits: cs.digits, marker: { x: now, label: isAsOf() ? "as of" : "now" }, empty: isAsOf() ? "This point's current model holds its newest run only: none is archived for this time." : VB.current === null ? "This point is outside the NECOFS model's mesh." : "The current model is loading." },
       legend: [["NECOFS surface current", M.palette().line, 1, "NECOFS model"]],
       note: `NECOFS, raw, surface, every 2 h${slack.length ? ` &middot; slack about ${slack.join(", ")}` : ""} &middot; not scored`,
     };

@@ -20,7 +20,7 @@ import { mountAdvisories } from "../advisory";
 import { ago, escHtml, fmtClock, fmtDate, fmtRun, fmtWhenMin, signed } from "./format";
 import { zoned } from "@lhzn-io/timecharts/dst";
 import { canFullScreen, FULL_SCREEN_ICON, wireFullScreen } from "@lhzn-io/timecharts/fullscreen";
-import { AT, atFuture, atLabel, setAt, sparklineOf } from "./cursor";
+import { asOfNow, AT, atFuture, atLabel, isAsOf, setAt, sparklineOf } from "./cursor";
 import { holdRoom } from "./room";
 import { formatMapView, parseMapView, type MapView } from "../map-view";
 import { pinTimeline } from "./pin-time";
@@ -33,8 +33,8 @@ import { type Built, type Fig, legendHtml, openZoom, redrawZoom, visibleYears, w
 import { stationReadouts } from "./readouts";
 import { openAbout, wireAbout } from "./about";
 import { configureData, onModelData, requestRedraw } from "./data";
-import { chooseRun, chosenRun, FCST, forecastAt, gfsAt, HRRR_HIST_LABEL, hrrrAsOf, hrrrHist, loadForecast, mountVintage, runForecastAt, unmountRunSlider } from "./forecast";
-import { configureNwps, loadNecofsWaves, loadNwps, mountNwpsVintage, NECOFS_WAVES, necofsWavesLabel, necofsWavesRuns, necofsWavesSeries, NWPS, nwpsLabel, nwpsRunAt, nwpsRuns, nwpsSeries } from "./nwps";
+import { archiveLoading, chooseRun, chosenRun, FCST, forecastAt, gfsAt, HRRR_HIST_LABEL, hrrrAsOf, hrrrHist, loadArchivedRuns, loadForecast, mountVintage, noRunNote, runForecastAt, runHeld, setRunRequest, unmountRunSlider } from "./forecast";
+import { configureNwps, loadArchivedWaves, loadNecofsWaves, loadNwps, mountNwpsVintage, NECOFS_WAVES, necofsWavesLabel, necofsWavesRuns, necofsWavesSeries, NWPS, nwpsLabel, nwpsRunAt, nwpsRuns, nwpsSeries } from "./nwps";
 import { OUTLOOK, outlookHtml } from "./outlook";
 import { longRange, mountLongRange, NEXT48, onLongRange } from "./next48";
 import { mountRevisions, revisionsOn, setRevisionTime } from "./revisions";
@@ -786,11 +786,12 @@ const FIGS: Record<Kind, Fig> = {
     available: (d) => d.kind === "buoy" && !!wavesOf(d.meta.id)?.sensor,
     // As the Wind plot: 36 hours back to 48 ahead, or 7 days ahead with the shared "7 days" switch (NWPS reaches 6
     // days, NECOFS about 4.5), so the two plots line up in time. Full record shows the measured past.
+    // Around the time bar's time where it is past (the models as they stood then), else around now.
     window: () => {
-      const now = Math.floor(Date.now() / 1000 / HOUR) * HOUR;
+      const now = Math.floor(asOfNow() / HOUR) * HOUR;
       return [now - 36 * HOUR, now + (longRange() ? 7 * DAY : 48 * HOUR)];
     },
-    reach: () => Math.floor(Date.now() / 1000 / HOUR) * HOUR + 7 * DAY, // the zoom reaches the 7 days' end
+    reach: () => Math.floor(asOfNow() / HOUR) * HOUR + 7 * DAY, // the zoom reaches the 7 days' end
     maxSpan: 2 * 366 * DAY,
     start: (d) => d.waves?.hs?.t0 ?? d.now,
     build: (d, _depth, x0, x1) => {
@@ -847,14 +848,18 @@ const FIGS: Record<Kind, Fig> = {
         label: necofsWavesLabel(r),
         tip: false,
       })));
+      const noRun = isAsOf() && NWPS && !archiveLoading() && !runHeld(NWPS.runs.filter((r) => r.points[d.meta.id]), asOfNow()) ? noRunNote("NWPS", asOfNow()) : "";
       // The run whose line is nearest the pointer at the hovered hour (the slider follows it).
       const pick = (i: number, yv: number) => {
         const vals = nruns.map((r) => ({ r, y: val(nwpsRunAt(r, d.meta.id, xs[i])) })).filter((x) => Number.isFinite(x.y));
         return vals.length ? nwpsLabel(vals.reduce((a, b) => (Math.abs(b.y - yv) < Math.abs(a.y - yv) ? b : a)).r) : null;
       };
       return {
-        opts: { xs, lines, unit: ` ${u.label}`, zero: true, hoverDigits: u.digits, pick: hasModel ? pick : undefined, marker: hasModel || hasNecofs ? { x: Date.now() / 1000, label: "now" } : undefined, empty: `No wave readings in this window. ${wavesText(d.meta.id)} Full record shows what we hold.` },
+        opts: { xs, lines, unit: ` ${u.label}`, zero: true, hoverDigits: u.digits, pick: hasModel ? pick : undefined, marker: hasModel || hasNecofs || isAsOf() ? { x: asOfNow(), label: isAsOf() ? "as of" : "now" } : undefined, empty: `No wave readings in this window. ${wavesText(d.meta.id)} Full record shows what we hold.` },
+        // At a past time: say where no NWPS run issued in the day before it is held.
+        ...(noRun ? { note: noRun } : {}),
         legend: [
+          ...(noRun ? ([["", "transparent", 0, noRun]] as [string, string, number, string][]) : []),
           ["Significant height", measured, 1, "Height"],
           ["Highest wave", P.contrast, 0.35],
           ...(hasModel ? [["NWS wave model (NWPS)", P.line, 0.7, "NWPS model"] as [string, string, number, string]] : []),
@@ -878,7 +883,7 @@ const FIGS: Record<Kind, Fig> = {
       if (!FCST) void loadForecast();
       const xs = grid(x0, x1).map((t) => Math.round(t / HOUR) * HOUR);
       const p = d.met?.pressure;
-      const now = Date.now() / 1000;
+      const now = asOfNow(); // the time bar's time where it is past: the forecast as it stood then
       const mb = (v: number) => `${signed(v)} mb`;
       const obs = xs.map((t) => (p && t <= now ? p.at(t) - p.at(t - 3 * HOUR) : NaN));
       const fc = xs.map((t) => {
@@ -901,7 +906,7 @@ const FIGS: Record<Kind, Fig> = {
         { y0: 3.6, y1: 6, fill: P.bands[1] },
       ];
       return {
-        opts: { xs, lines, bands, unit: " mb", zero: true, floor: -4, hoverDigits: 1, marker: { x: now, label: "now" }, empty: "No pressure readings in this window." },
+        opts: { xs, lines, bands, unit: " mb", zero: true, floor: -4, hoverDigits: 1, marker: { x: now, label: isAsOf() ? "as of" : "now" }, empty: "No pressure readings in this window." },
         legend: [["Change over 3 h", P.line, 1, "Measured"], ...(hh ? [[HRRR_HIST_LABEL, P.line, 0.7, "HRRR in gaps"] as [string, string, number, string]] : []), [`HRRR forecast${(() => { const a = hrrrAsOf(d.meta.id, xs); return a ? `, ${a}` : ""; })()}`, P.line, 0.7, "HRRR forecast"]],
         note: "shaded: steady to falling slowly (under 1.6 mb in 3 h), and falling or rising quickly (3.6 to 6); beyond 6 is very rapid",
       };
@@ -1497,8 +1502,21 @@ function openWindStrip(): void {
 }
 
 /** The overview table and the map pins at the cursor's time (or the latest readings at now). */
+let asOfHour = 0; // the hour the forecast plots last stood at
 async function showAt(t: number | null): Promise<void> {
   setAt(t);
+  // The forecast plots stand at a past time on the time bar (the forecast as it stood then): redrawn when that hour
+  // changes, with the archived runs that can reach it.
+  const h = Math.floor(asOfNow() / HOUR);
+  if (h !== asOfHour) {
+    const was = asOfHour;
+    asOfHour = h;
+    if (isAsOf()) {
+      void loadArchivedRuns(asOfNow());
+      void loadArchivedWaves(asOfNow());
+    }
+    if (was || isAsOf()) requestRedraw(); // also a page opened at a past time: plots drawn before it was set
+  }
   const rowsBox = document.getElementById("sound-rows-box");
   if (rowsBox && VK === "tides") rowsBox.innerHTML = departureRowsSvg(STATIONS);
   if (VK === "tides") for (const d of STATIONS.filter((s) => s.kind === "shore")) { const [a, b] = FIGS.hilo.window(d); drawLadder(d, a, b); }
@@ -2003,6 +2021,14 @@ document.addEventListener("lhzn-flow", (e) => {
   syncUrl(true);
 });
 
+/** An email to the page's address asking for a day a source does not hold (a map layer's, or a model's runs). */
+function requestMail(day: string, what: string): string {
+  const subject = `Request: ${what}, ${CFG.name}, ${day}`;
+  const body = `Please archive ${what} for ${day} on the ${CFG.name} page, if its source still holds it.\n\n${linkUrl()}\n`;
+  return `mailto:${CFG.collect.mailTo}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
+setRunRequest(requestMail);
+
 /** The page's address for what is on screen: view, map layer, time, and optionally a plot ("WLIS-col"). */
 function linkUrl(plot?: string): string {
   const p = new URLSearchParams();
@@ -2317,11 +2343,7 @@ function fieldControls(): import("../fields").FieldControls {
       : undefined,
     windHistory: VIEW_LAYERS[VK].overlay ? windHistoryData : undefined,
     waveDay: VIEW_LAYERS[VK].overlay ? waveDayData : undefined,
-    requestDay: (day, layer) => {
-      const subject = `Request: ${layer}, ${CFG.name}, ${day}`;
-      const body = `Please archive ${layer} for ${day} on the ${CFG.name} page, if its source still holds it.\n\n${linkUrl()}\n`;
-      return `mailto:${CFG.collect.mailTo}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-    },
+    requestDay: requestMail,
     setWaveModel: VIEW_LAYERS[VK].overlay && CFG.fields.waves.models.length > 1
       ? (m) => {
           waveModel = m;

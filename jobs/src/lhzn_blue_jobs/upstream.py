@@ -733,6 +733,10 @@ def refresh(files, sources: list[Source], now: datetime, budget: Budget | None =
     cl = Clients(budget or Budget())
     today, fetched = now.date(), now.strftime("%Y-%m-%dT%H:%M:%SZ")
     ours = [s for s in sources if s.audit in METHODS and s.audit not in NO_FETCH and s.extra.get("upstream")]
+    one: dict[str, Source] = {}
+    for s in ours:  # a series two regions list (Groton's current meter) is counted once, as the first lists it
+        one.setdefault(index_name(s), s)
+    ours = list(one.values())
     indexes = {s.key: (files.read_json(index_name(s)) or {}).get("months", {}) for s in ours}
     failed: list[str] = []
     tally: dict[str, list] = {s.key: [0, 0.0, 0, 0] for s in ours}  # requests, seconds, bytes, months written

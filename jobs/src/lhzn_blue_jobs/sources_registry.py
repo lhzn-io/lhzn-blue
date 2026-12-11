@@ -348,7 +348,8 @@ def shelf_currents() -> list[Source]:
             src, ds = "ndbc", f"{st['id'].split('-', 1)[1]}/adcp"
         if src == "coops" and live:
             co = {"station": acc["station"], "product": "currents"}
-            up = {"method": "coops_months", "first": st["first"], **co}
+            # A meter the Sound counts too (Groton) keeps the Sound's first day: both rows read one set of month files.
+            up = {"method": "coops_months", "first": SOUND_FIRST.get(f"{src}/{ds}", st["first"]), **co}
             out.append(Source(src, ds, f"{st['name']}, currents", "nes", group, "obs", st.get("cadence_s"),
                               BEGAN["shelf-currents"], "coops_months", *pos, {**extra, **co, "upstream": up}))
             continue

@@ -452,6 +452,28 @@ def test_registry_rows_name_series_as_the_live_poll_does():
     assert doppler.extra["upstream"]["distinct"] and doppler.audit == "erddap_times"
     assert {r.audit for r in rows if r.src in ("cdip", "ndbc")} == {"pass_months"}
     assert all(r.began == sr.BEGAN["shelf-currents"] for r in rows)
+    # A meter the Sound counts too reads the same month files with the same upstream description.
+    from lhzn_blue_jobs import upstream
+    shared: dict = {}
+    for s in sr.all_sources():
+        if s.audit in upstream.METHODS and s.extra.get("upstream"):
+            shared.setdefault(upstream.index_name(s), []).append(s.extra["upstream"])
+    assert all(all(u == ups[0] for u in ups) for ups in shared.values())
+
+
+def test_refresh_counts_a_series_two_regions_list_once(monkeypatch):
+    from datetime import date, datetime, timezone
+
+    from lhzn_blue_jobs import upstream
+    from lhzn_blue_jobs.sources_registry import Source
+
+    up = {"method": "coops_months", "first": "2026-11-01", "station": "nl0101", "product": "currents"}
+    rows = [Source("coops", "nl0101/currents", "t", region, "g", "obs", 360, date(2026, 12, 9), "coops_months",
+                   extra={"upstream": up}) for region in ("lis", "nes")]
+    asked = []
+    monkeypatch.setattr(upstream, "fetch_window", lambda cl, u, a, b: asked.append((a, b)) or upstream.Counted(a, b, "x", None, {}))
+    upstream.refresh(_Files(), rows, datetime(2026, 12, 10, tzinfo=timezone.utc))
+    assert asked == [(date(2026, 11, 1), date(2026, 12, 10))]
 
 
 def test_erddap_distinct_and_refresh_never_fetches_pass_months(monkeypatch):

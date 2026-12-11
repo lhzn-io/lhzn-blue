@@ -100,6 +100,7 @@ const FILES: Record<string, number> = {
   "v1/northeast-shelf/live.json": 300,
   "v1/northeast-shelf/fleet.json": 1800,
   "v1/northeast-shelf/forecast-hrrr.json": 600,
+  "v1/northeast-shelf/ndbc-history.json": 3600, // two years of buoy water temperature, written once a day
 };
 
 async function data(req: Request, env: Env, path: string): Promise<Response> {

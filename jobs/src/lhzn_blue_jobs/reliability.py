@@ -334,9 +334,9 @@ def snapshot_columns(ds: str, available) -> list[str]:
     if ds.endswith("_MET"):
         from .build import MET_COLUMNS as cols
     elif ds.endswith("_WAVE"):
-        from .waves import COLUMNS
+        from .waves import ALIASES, COLUMNS
 
-        cols = list(COLUMNS)
+        cols = [*COLUMNS, *ALIASES]
     elif ds.endswith("_NTU"):
         from .turbidity import COLUMN
 

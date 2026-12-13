@@ -556,3 +556,46 @@ def test_write_upstream_seeds_a_reporting_meters_past_but_not_its_recent_or_held
     aug = files.docs[upstream.month_name(src, "2026-08")]
     assert aug["method"] == "coops_months" and aug["days"]["2026-08-15"] == 240 and aug["dh"] == {}
     assert upstream.plan(src, files.docs[upstream.index_name(src)]["months"], date(2026, 12, 10)).missing == []
+
+
+LIVE_COOPS = dict(ST_COOPS, status="live", kind="profile", name="LIS1001", operator="NOAA CO-OPS", lat=41.0, lon=-73.0,
+                  cadence_s=360)
+
+
+def _held_coops(ts):
+    """Bin 2 (the history bin) held through 2026-12-08 15:00, bin 1 through 2026-12-07 20:00."""
+    two = pd.date_range("2026-12-08T00:00Z", "2026-12-08T15:00Z", freq="h")
+    one = pd.date_range("2026-12-07T18:00Z", "2026-12-07T20:00Z", freq="h")
+    df = pd.concat([pd.DataFrame({"time": two, "bin": "2"}), pd.DataFrame({"time": one, "bin": "1"})], ignore_index=True)
+    df = df.assign(u=0.0, v=51.44, n=1, depth=np.nan)
+    doc = sc.year_doc(LIVE_COOPS, df, 2026, [{"key": "1"}, {"key": "2"}])
+    ts.put(f"{sc.PREFIX}/{LIVE_COOPS['id']}/2026.json", json.dumps(doc).encode(), 60)
+
+
+def test_live_coops_profiler_polls_its_history_bin_between_profile_hours(tmp_path):
+    ts = tiles.TileStore(str(tmp_path))
+    _held_coops(ts)
+    c = FakeClient([("datagetter", _coops_json("2026-12-08T15:00", 10, bin_="2"))])
+    sc.live(ts, pd.Timestamp("2026-12-08T16:20Z").to_pydatetime(), [LIVE_COOPS], client=c)
+    assert len(c.urls) == 1 and "bin=2&" in c.urls[0] and "begin_date=20261208%2011:00" in c.urls[0]
+    year = json.loads(ts.get(f"{sc.PREFIX}/{LIVE_COOPS['id']}/2026.json"))
+    one = year["kt"][[b["key"] for b in year["bins"]].index("1")]
+    assert year["t0"] == "2026-12-07T18:00:00Z" and one[:3] == [53, 53, 53]  # 1 kt north on the 302 degree axis: bin 1's held hours stay in the file
+
+
+def test_live_coops_profiler_polls_every_bin_on_profile_hours_from_their_newest_hour(tmp_path):
+    ts = tiles.TileStore(str(tmp_path))
+    _held_coops(ts)
+    c = FakeClient([("datagetter", _coops_json("2026-12-08T14:00", 10))])
+    sc.live(ts, pd.Timestamp("2026-12-08T15:20Z").to_pydatetime(), [LIVE_COOPS], client=c)
+    assert [u.split("bin=")[1].split("&")[0] for u in c.urls] == ["1", "2"]
+    assert all("begin_date=20261207%2020:00" in u for u in c.urls)  # bin 1's newest held hour, not 6 hours back
+
+
+def test_profile_bins_leaves_single_bin_and_other_stations_alone():
+    held = pd.DataFrame({"time": pd.to_datetime(["2026-12-08T10:00Z"]), "bin": ["1"]})
+    one = dict(LIVE_COOPS, access=dict(LIVE_COOPS["access"], bins=[1]))
+    end = pd.Timestamp("2026-12-08T16:20Z")
+    assert sc.profile_bins(one, held, end)[0] is None
+    assert sc.profile_bins(LIVE_ST, held, end)[0] is None
+    assert sc.profile_bins(LIVE_COOPS, held, end)[0] == ["2"]

@@ -18,8 +18,8 @@ Three steps, all written under ``LEDGER_STORE``:
      adds to ``restated``.
    - per record, from short-window polls (the real-time fetches, kept RECORD_DAYS): when it was first seen, and its
      hash. Latency is first seen minus the record's time. A record is ``late`` when an earlier poll had already returned
-     a record at least one cadence after it (so this one was missing then). A record received again with another hash
-     was restated (``rr``). Each fold writes these per record day: ``rt`` (records received in real time), ``lat50``
+     a record at least one cadence after it, of the same depth bin if keyed (so this one was missing then). A record
+     received again with another hash was restated (``rr``). Each fold writes these per record day: ``rt`` (records received in real time), ``lat50``
      and ``lat95`` (minutes), ``late``, ``rr``. Only from the day after the series' first poll: a first poll's window
      reaches back days, and records from before it were not waited for, so their latency would mean nothing.
    - per day of polling: ``polls``, ``err`` (errors) and ``out`` (errors that were outages: no data, not a fault).
@@ -268,20 +268,28 @@ def apply(state: dict, e: dict, cadence_s: int | None, began: str = "", counted_
     # A short window: each record, first seen when and with what hash.
     rec = state["rec"]
     hw = state.get("hw")
+    # Keyed series (depth bins): the newest record per key, so a poll of some bins does not make the others late.
+    hwk = state.setdefault("hwk", {}) if e.get("k") else state.get("hwk", {})
     w0_recent = min((w for _, w in state["w0"]), default=None)
     if "h" in e:
         t0 = _ep(e["t0"])
         keys = e.get("k") or [None] * len(e["h"])
+        newest: dict[str, int] = {}
         for dt, k, h in zip(e["dt"], keys, e["h"]):
             ep = t0 + dt
             kk = f"{ep}|{'' if k is None else k}"
+            mark = hw if k is None else hwk.get(str(k))
             r = rec.get(kk)
             if r is None:
-                late = hw is not None and w0_recent is not None and ep >= w0_recent and ep + (cadence_s or 0) <= hw
+                late = mark is not None and w0_recent is not None and ep >= w0_recent and ep + (cadence_s or 0) <= mark
                 rec[kk] = [t, h, int(late), 0]
             elif r[1] != h:
                 r[1] = h
                 r[3] += 1
+            if k is not None:
+                newest[str(k)] = max(newest.get(str(k), 0), ep)
+        for k, ep in newest.items():
+            hwk[k] = max(hwk.get(k, 0), ep)
     if e.get("newest"):
         state["hw"] = max(hw or 0, _ep(e["newest"]))
     state["w0"] = [[pt, w] for pt, w in state["w0"] if pt >= t - RECORD_DAYS * 86400] + [[t, w0]]

@@ -309,3 +309,19 @@ def test_snapshot_folded_from_began_is_folded_again_before_it(tmp_path):
     before = (s.began - timedelta(days=10)).isoformat()
     assert days[before]["up"] == 96 and days[before]["n"] == 1
     assert files.read_json("fold.json")["snapshots"] == [] and files.read_json("fold.json")["snapshots_all"] == [folder]
+
+
+def test_late_records_are_judged_per_depth_bin():
+    """A poll of one bin moves only that bin's newest record: the other bins' hours, polled later, are not late."""
+    st = reliability.new_state()
+    polled_before(st)
+
+    def bins(keys, n):
+        f = frame(D0, n, step_min=60)
+        return pd.concat([f.assign(depth=float(k)) for k in keys], ignore_index=True)
+
+    reliability.apply(st, short_entry(bins([2], 4), D0, D0 + timedelta(hours=4), D0 + timedelta(hours=4, minutes=10)), 3600)
+    reliability.apply(st, short_entry(bins([1, 2], 4), D0, D0 + timedelta(hours=4), D0 + timedelta(hours=6, minutes=10)), 3600)
+    reliability.summarize_records(st, D0 + timedelta(days=1, hours=1))
+    x = st["days"]["2026-12-01"]
+    assert x["rt"] == 8 and x["late"] == 0

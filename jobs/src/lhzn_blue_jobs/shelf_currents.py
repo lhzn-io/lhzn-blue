@@ -614,6 +614,10 @@ LIVE_FETCH_HOURS = 6  # each poll asks again for the last 6 hours (late readings
 LIVE_MAX_DAYS = 28  # at most this far back, so a window stays one request
 LIVE_BUDGET_S = 420.0  # seconds of the hourly job this poll may take; stations not reached wait for the next run
 CDIP_TAIL_PAD = 24  # acmTime entries asked beyond the window's expected count
+# A PORTS profiler answers one bin a request, and requests to one server are a second apart: up to 29 requests a
+# station. Its history bin is polled every hour, the other bins on hours divisible by this (their window starts
+# at their own newest held hour, so a missed run is caught up).
+PROFILE_EVERY_H = 3
 
 
 def ledger_series(st: dict, part: str = "") -> tuple[str, str]:
@@ -642,14 +646,15 @@ def fetch_cdip_recent(client: Client, st: dict, a: pd.Timestamp, b: pd.Timestamp
     return fetch_cdip(client, st, path, np.concatenate([np.full(lo, -np.inf), tail]), a, b)
 
 
-def fetch_window(client: Client, st: dict, a: pd.Timestamp, b: pd.Timestamp) -> pd.DataFrame:
-    """A live station's readings for [a, b), every bin and dataset, each request inside its own ledger poll."""
+def fetch_window(client: Client, st: dict, a: pd.Timestamp, b: pd.Timestamp, bins: list | None = None) -> pd.DataFrame:
+    """A live station's readings for [a, b), every bin (or ``bins``, CO-OPS) and dataset, each request inside its
+    own ledger poll."""
     from . import ledger
 
     frames = []
     if st["src"] == "coops":
         src, ds = ledger_series(st)
-        for b_ in st["access"]["bins"]:
+        for b_ in (st["access"]["bins"] if bins is None else bins):
             with ledger.poll(src, ds, a.to_pydatetime(), b.to_pydatetime()) as p:
                 raw = fetch_coops(client, st, str(b_), a, b)
                 p.received(raw, key_col="bin", value_cols=["u", "v"])
@@ -729,6 +734,18 @@ def latest(st: dict, ax: pd.DataFrame) -> dict | None:
             "dir_deg": int(round((st["axis_deg"] + math.degrees(math.atan2(x, a))) % 360)), "kt": round(a, 2), "x_kt": round(x, 2)}
 
 
+def profile_bins(st: dict, held: pd.DataFrame, end: pd.Timestamp) -> tuple[list[str] | None, pd.DataFrame]:
+    """A live poll's bins (None: all) and the held hours whose newest sets its window. A PORTS profiler between
+    PROFILE_EVERY_H hours: its history bin only. On those hours: every bin, from the other bins' newest held hour."""
+    if st["src"] != "coops" or len(st["access"]["bins"]) < 2:
+        return None, held
+    hb = str(history_bin(st))
+    if end.floor("h").hour % PROFILE_EVERY_H:
+        return [hb], held[held["bin"].astype(str) == hb] if not held.empty else held
+    others = held[held["bin"].astype(str) != hb] if not held.empty else held
+    return None, others if not others.empty else held
+
+
 def live(ts, end: datetime, stations: list[dict] | None = None, client: Client | None = None, prev: dict | None = None,
          budget_s: float = LIVE_BUDGET_S) -> dict:
     """Poll each live station from its newest held hour (the last LIVE_FETCH_HOURS at least, LIVE_MAX_DAYS at most),
@@ -760,11 +777,12 @@ def live(ts, end: datetime, stations: list[dict] | None = None, client: Client |
         a = stop - pd.Timedelta(hours=LIVE_FETCH_HOURS)
         years = sorted({(a - pd.Timedelta(days=LIVE_MAX_DAYS)).year, a.year, (stop - pd.Timedelta(hours=1)).year})
         held = pd.concat([doc_frame(_get_json(ts, f"{PREFIX}/{st['id']}/{y}.json")) for y in years], ignore_index=True)
+        bins, ref = profile_bins(st, held, end_ts)
         # From the newest held hour (it may have been partial), at most LIVE_MAX_DAYS back.
-        a = min(a, held["time"].max()) if not held.empty else stop - pd.Timedelta(days=LIVE_MAX_DAYS)
+        a = min(a, ref["time"].max()) if not ref.empty else stop - pd.Timedelta(days=LIVE_MAX_DAYS)
         a = max(a, stop - pd.Timedelta(days=LIVE_MAX_DAYS))
         try:
-            raw = fetch_window(client, st, a, stop)
+            raw = fetch_window(client, st, a, stop, bins)
             h = hourly(raw)
             fresh = ax_frame(st, h)
             merged = pd.concat([held, fresh], ignore_index=True).drop_duplicates(["time", "bin"], keep="last").sort_values(["time", "bin"])

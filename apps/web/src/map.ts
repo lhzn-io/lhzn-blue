@@ -74,7 +74,9 @@ export const mapReady = (): Promise<maplibregl.Map> => ready;
 
 /** Depth contours from a bathymetry file (scripts/build-isobaths.py): thin lines just under the basemap's labels, so
  * they sit above any surface field and below every data mark; 50 m only once the coast is resolved; depths along the
- * lines from zoom 7. Fetched once, drawn again after a theme change replaces the style. */
+ * lines from zoom 7. In the light theme the water deeper than 50 and 200 m is lightened over the basemap's water, as a
+ * paper chart tints its shallows and leaves deep water white. Fetched once, drawn again after a theme change replaces
+ * the style. */
 let isoFc: unknown = null;
 const isoWatched = new WeakSet<maplibregl.Map>();
 export function isobaths(url: string): void {
@@ -93,6 +95,17 @@ export function isobaths(url: string): void {
     if (!m.getSource("isobaths")) m.addSource("isobaths", { type: "geojson", data: isoFc as never });
     if (m.getLayer("isobaths")) return;
     const ink = t === "light" ? "#1c2a48" : "#ffffff";
+    if (t === "light")
+      m.addLayer(
+        {
+          id: "depth-bands",
+          type: "fill",
+          source: "isobaths",
+          filter: ["has", "deeper"],
+          paint: { "fill-color": ["match", ["get", "deeper"], 50, "rgb(228,238,246)", "rgb(246,249,252)"], "fill-antialias": false },
+        },
+        m.getLayer("waterway") ? "waterway" : firstLabel(m), // just over the basemap's water, under its rivers and shore
+      );
     m.addLayer(
       {
         id: "isobaths",

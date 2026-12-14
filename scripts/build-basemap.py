@@ -9,7 +9,7 @@ The maps draw OpenFreeMap's hosted OpenMapTiles vector tiles (https://openfreema
 a style of our own in place of OpenFreeMap's Positron and Dark, so the site hosts no tiles. The style keeps what a
 reader of water conditions needs and leaves out the rest:
 
-- land and water in Positron's (light) and Dark's (dark) colors, so the overlays keep their contrast;
+- land and water: in light, a paper chart's buff land and pale blue water; in dark, OpenFreeMap's Dark colors;
 - a thin shoreline on the water polygons, full strength on the sea ("ocean" class) and fainter on rivers and lakes;
 - rivers and canals, and streams from zoom 11;
 - a faint dashed state and country line (land boundaries only);
@@ -120,12 +120,14 @@ PLACE_SIZE = ["interpolate", ["linear"], ["zoom"],
               14, ["match", CLS, "city", 16, "town", 13, 12]]
 
 PAL = {
-    # land and water as OpenFreeMap's Positron and Dark draw them, so overlay colors keep their contrast
+    # Light: in the manner of a paper chart, without its symbols: buff land and pale blue water (the chart's shallow
+    # tint; a page with bathymetry lightens its deeper water above this, see map.ts isobaths), both faint enough that
+    # the data's color scales keep their contrast. Dark: as OpenFreeMap's Dark draws it.
     "light": {
-        "land": "rgb(242,243,240)", "water": "rgb(194,200,202)", "shore": "#93a2a9",
-        "river": "hsl(195,17%,78%)", "admin": "hsl(0,0%,78%)",
-        "water_text": "#495e91", "island_text": "#5c6470", "city": "#2f3640", "town": "#434b55", "village": "#5f6873",
-        "halo": "rgba(255,255,255,0.8)",
+        "land": "rgb(246,241,225)", "water": "rgb(214,229,240)", "shore": "#7f8f9b",
+        "river": "rgb(190,212,228)", "admin": "hsl(35,14%,72%)",
+        "water_text": "#3f5f8a", "island_text": "#5c6470", "city": "#2f3640", "town": "#434b55", "village": "#5f6873",
+        "halo": "rgba(246,241,225,0.85)",
     },
     "dark": {
         "land": "rgb(12,12,12)", "water": "rgb(27,27,29)", "shore": "#4d5662",

@@ -136,11 +136,13 @@ async function data(req: Request, env: Env, path: string): Promise<Response> {
 // Waterway pages with a page per station: /<waterway>/<station>/ is the waterway's own page, which reads the station
 // from the path (so a station's address can be shared and Back works without page code). The Sound has pages of its
 // own at that depth (forecast, tides, models), so its station paths are its stations; elsewhere the page sends an
-// unknown station back to the overview.
+// unknown station back to the overview. A waterway's page may sit below another page (the Northeast Shelf's
+// observations).
 const ids = (...files: { stations: { id: string }[] }[]) => new Set(files.flatMap((f) => f.stations.map((s) => s.id.toLowerCase())));
 const WATERWAYS: Record<string, Set<string> | null> = {
   "long-island-sound": ids(buoys, shore, airports, { stations: shore.meters }),
   "piscataqua-region": null,
+  "northeast-shelf/observations": null,
 };
 /** River gauges: their plots have pages (/long-island-sound/conn/flow/), but a gauge has no station page. */
 const PLOT_ONLY: Record<string, Set<string>> = {
@@ -148,7 +150,10 @@ const PLOT_ONLY: Record<string, Set<string>> = {
 };
 /** A station's page, or one of its plots' pages (the plot alone, with the time bar: waterway/embed.ts); the plots are
  * the page's own list. */
-const STATION_PATH = new RegExp(`^/([a-z0-9-]+)/([a-z0-9-]{2,20})(?:/(${Object.keys(plotPages).join("|")}))?/?$`, "i");
+const STATION_PATH = new RegExp(
+  `^/(${Object.keys(WATERWAYS).sort((a, b) => b.length - a.length).join("|")})/([a-z0-9-]{2,20})(?:/(${Object.keys(plotPages).join("|")}))?/?$`,
+  "i",
+);
 
 /** A virtual buoy's page (/long-island-sound/at/41.050,-72.900/: the point read from the models only, see the page's
  * waterway/virtual.ts), or its wind plot's page (.../wind/): the waterway's page, kept out of search results, with the

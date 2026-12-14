@@ -85,7 +85,7 @@ const onStation = (d: StationData) => !STATION_ID || d.meta.id === STATION_ID;
 /** Whether a shore station has anything to show in a view: a tide gauge with no weather sensors stays out of Wind &
  * waves, and one with no thermometer out of Temperature (USGS Rye reports water level only). */
 const hasView = (d: StationData, v: VarKey) =>
-  v !== "fleet" && // the Bottom view has no stations: its panel is waterway/fleet-view.ts
+  v !== "bottom" && // the Bottom view has no stations: its panel is waterway/fleet-view.ts
   v !== "meters" && // nor the Current meters view: waterway/meters-view.ts
   (d.kind !== "shore" ||
   (v === "wind" ? !!(d.met?.wind || d.met?.air || d.met?.pressure)
@@ -178,12 +178,15 @@ function currentTheme(): Theme {
 let VK: VarKey = "wind"; // a first visit opens on Wind & waves (the waves map); a link or a remembered view wins
 /** What a link asked for: ?view=oxygen&layer=sst&t=-30d#WLIS-col (see linkUrl). */
 const LINK = new URLSearchParams(location.search);
+// The Bottom view was "fleet" until 2026-12-14: old links still open it.
+if (LINK.get("view") === "fleet") LINK.set("view", "bottom");
 /** The map's view where a reader moved it or a link names it ("map=41.0512,-72.8034,9.60"); null for the page's own view
  * (the waterway, or a station's page on its station). */
 let mapLink: MapView | null = parseMapView(LINK.get("map"));
 let VIEW_ASKED = !!LINK.get("view"); // a link or a remembered view; otherwise the waterway's own first view
 try {
-  const saved = LINK.get("view") ?? localStorage.getItem("lhzn-blue-water-var");
+  const kept = localStorage.getItem("lhzn-blue-water-var");
+  const saved = LINK.get("view") ?? (kept === "fleet" ? "bottom" : kept);
   if (saved && saved in WATER_VARS) VK = saved as VarKey;
   VIEW_ASKED ||= !!saved;
 } catch {
@@ -1318,7 +1321,7 @@ function turbTable(): string {
  * far the costliest part to draw; its height is held from the column as drawn). */
 function statusHtml(all: StationData[], survey = false): string {
   if (VIRTUAL) return virtualSources(); // a virtual buoy has no row in the tables: where its values come from instead
-  if (VK === "fleet") return FLEET?.statusHtml() ?? ""; // the Bottom view: its sources, from waterway/fleet-view.ts
+  if (VK === "bottom") return FLEET?.statusHtml() ?? ""; // the Bottom view: its sources, from waterway/fleet-view.ts
   if (VK === "meters") return METERS?.statusHtml() ?? ""; // the Current meters view: waterway/meters-view.ts
   if (MAP_VIEWS.includes(VK)) return ""; // the Currents, Waves and Comfort views are the map alone
   const stations = all.filter(onStation);
@@ -1365,9 +1368,9 @@ function statusGrid(all: StationData[], timeOnly = false): void {
 
 /** The Bottom view on or off: its panel in the sections, its sources in the status column and its dots on the map. */
 async function syncFleet(): Promise<void> {
-  if (!PARTS.fleet || (VK !== "fleet" && !FLEET)) return;
-  FLEET ??= await PARTS.fleet();
-  await FLEET.show(VK === "fleet", document.getElementById("fleet-view"), { syncUrl: () => syncUrl(true), redrawStatus: () => statusGrid(STATIONS) });
+  if (!PARTS.bottom || (VK !== "bottom" && !FLEET)) return;
+  FLEET ??= await PARTS.bottom();
+  await FLEET.show(VK === "bottom", document.getElementById("fleet-view"), { syncUrl: () => syncUrl(true), redrawStatus: () => statusGrid(STATIONS) });
 }
 
 /** The Current meters view on or off, as the Bottom view. */
@@ -1551,8 +1554,10 @@ async function overviewMap(stations: StationData[]): Promise<void> {
   const box = $("map");
   void wireTimeline(box);
   try {
-    const { configureMap, drawMap, onReaderMove } = await import("../map");
+    const { configureMap, drawMap, isobaths, marineNames, onReaderMove } = await import("../map");
     if (CFG.map) configureMap(CFG.map);
+    if (CFG.isobaths) isobaths(CFG.isobaths);
+    if (CFG.names) marineNames(CFG.names);
     onReaderMove((v) => {
       mapLink = v;
       syncUrl(true);
@@ -1999,7 +2004,7 @@ const VIEW_LAYERS: Record<VarKey, { offer: FieldKind[]; def: FieldKind | "none";
   comfort: { offer: ["comfort"], def: "comfort", overlay: true }, // the map is the view, with both overlays on offer
   tides: { offer: [], def: "none" },
   rivers: { offer: [], def: "none" },
-  fleet: { offer: [], def: "none" }, // the Bottom view draws its own dots (waterway/fleet-view.ts)
+  bottom: { offer: [], def: "none" }, // the Bottom view draws its own dots (waterway/fleet-view.ts)
   meters: { offer: [], def: "none" }, // the Current meters view draws its own dots (waterway/meters-view.ts)
 };
 // A linked layer wins on load; otherwise the view's default. A layer picked by hand lasts until the view changes.
@@ -2059,7 +2064,7 @@ function linkUrl(plot?: string): string {
   const lt = timelineModule?.linkTime(); // the hour in UTC, so the link does not drift with the clock
   if (lt) p.set("t", lt);
   if (PLOT_PAGE && PLOT_DEPTH) p.set("depth", PLOT_DEPTH.toLowerCase()); // a plot page's depth tab
-  if (VK === "fleet") for (const [k, v] of FLEET?.linkParams() ?? []) p.set(k, v); // the Bottom view's mode and window
+  if (VK === "bottom") for (const [k, v] of FLEET?.linkParams() ?? []) p.set(k, v); // the Bottom view's mode and window
   // The coverage strip's months; the link's own until the view's module has read them.
   if (VK === "meters") for (const [k, v] of METERS ? METERS.linkParams() : LINK.get("months") ? [["months", LINK.get("months")!]] : []) p.set(k, v);
   // A link to one plot ("WLIS-yoy") keeps the depth its tabs show, where that is not the first.
@@ -2276,6 +2281,7 @@ function historyData(kind: FieldKind): Promise<RasterHistory | null> {
 }
 
 function applyWide(): void {
+  document.documentElement.dataset.view = VK; // styles by view (site.css: the Bottom view's buoys)
   document.querySelector(".overview")?.classList.toggle("map-wide", mapWide);
   // The Currents and Waves views are the map: no status column or station list, the map as tall as the window allows.
   // The box changes height, so the map is fitted to the waterway again (a station's page keeps its own place).
@@ -2581,7 +2587,7 @@ async function main(): Promise<void> {
           ? `<h2 class="station-group">${CFG.groups.shore}</h2>${stations.filter((d) => d.kind === "shore").map(sectionHtml).join("")}` +
             (CFG.groups.meter && stations.some((d) => d.kind === "meter") ? `<h2 class="station-group">${CFG.groups.meter}</h2>${stations.filter((d) => d.kind === "meter").map(sectionHtml).join("")}` : "") +
             (CFG.groups.prediction && stations.some((d) => d.kind === "prediction") ? `<h2 class="station-group">${CFG.groups.prediction}</h2>${stations.filter((d) => d.kind === "prediction").map(sectionHtml).join("")}` : "")
-          : VK === "fleet"
+          : VK === "bottom"
           ? `<section class="fleet" id="fleet-view"></section>`
           : VK === "meters"
           ? `<section class="fleet" id="meters-view"></section>`
@@ -3603,7 +3609,7 @@ export interface PageParts {
   shoreData(u: unknown): void;
   diagram?: { configure(host: { stations(): StationData[]; redrawTable(): void }): void; sync(): void };
   /** The Bottom view (waterway/fleet-view.ts), on the pages that offer it: loaded when the view is first opened. */
-  fleet?: () => Promise<typeof import("./fleet-view")>;
+  bottom?: () => Promise<typeof import("./fleet-view")>;
   /** The Current meters view (waterway/meters-view.ts), likewise. */
   meters?: () => Promise<typeof import("./meters-view")>;
 }

@@ -39,7 +39,12 @@ export const NORTHEAST_SHELF: StationDataWaterway = {
   zonesUrl: "",
   map: { home: [[-77.6, 34.8], [-63.0, 46.0]], near: [[-79, 33.5], [-62, 47]] },
   advisories: { office: "" },
-  views: ["temp", "wind", "fleet", "meters"],
+  views: ["temp", "wind", "bottom", "meters"],
+  names: "/northeast-shelf/names.geojson", // the same gazetteer as the ocean-models page
+  isobaths: "/northeast-shelf/isobaths.geojson",
+  // A page per buoy (/northeast-shelf/observations/ndbc-44008/): this year's water temperature against the last, and
+  // the wind; the buoys in the place menu, not as links of their own (there are 28).
+  stationPages: { views: { buoy: ["temp", "wind"] }, chips: [], menu: [{ title: "Buoys", kinds: ["buoy"] }] },
   // DOPPIO currents, GFS wind, GFS-Wave waves and MUR SST from the shelf tile store (waterway/shelf-fields.ts); no NWPS or NECOFS waves.
   fields: { layers: ["waves", "wind", "currents", "sst"], waves: { models: [], necofsFile: "" }, source: "shelf", labels: { waves: "Waves (GFS-Wave)", wind: "Wind (GFS)", currents: "Surface currents (DOPPIO)" } },
   defaults: { embedStation: "NDBC-44008", outlookStation: "NDBC-44008", tideStation: "", view: "temp" },

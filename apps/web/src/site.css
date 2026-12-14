@@ -302,6 +302,19 @@ main { padding: 0 var(--gutter) 40px; }
 .stab:focus-visible { outline: 1px solid var(--accent-hi); outline-offset: 2px; }
 .station-group { margin: 34px 0 0; padding-top: 14px; border-top: 1px solid var(--rule); font: 700 10.5px/1.2 var(--sans); letter-spacing: 0.22em; text-transform: uppercase; color: var(--accent); }
 .pin-id { font: 700 10px/1 var(--sans); letter-spacing: 0.16em; color: var(--ink); text-shadow: var(--pin-shadow); }
+/* The Bottom view: the buoys are not its subject, so they step back to faint dots with their codes and let the gear and
+   glider records, and clicks on them, through. */
+:root[data-view="bottom"] .pin { pointer-events: none; }
+:root[data-view="bottom"] .pin .pin-dot { width: 5px; height: 5px; border: 0; background: var(--faint); box-shadow: none; opacity: 0.5; }
+:root[data-view="bottom"] .pin .pin-bar { display: none; }
+:root[data-view="bottom"] .pin .pin-id { margin: -4px 0 0 3px; font: 400 8.5px/1 var(--mono); letter-spacing: 0.04em; color: var(--dim); opacity: 0.6; text-shadow: none; }
+/* The shelf's observations page: one map height in every view, so the Temp view's long buoy table does not stretch
+   the map past the others'. */
+body.shelf-obs .overview { align-items: start; }
+body.shelf-obs .overview .map { flex: none; height: clamp(440px, 64svh, 640px); }
+@media (max-width: 560px) { body.shelf-obs .overview .map { height: max(360px, 58svh); } }
+/* A station's code beside its name in the status table, as its pin is labeled. */
+.status-grid tbody th .st-code { margin-left: 5px; font: 400 9px/1 var(--mono); letter-spacing: 0.04em; color: var(--faint); }
 .pin-pop .maplibregl-popup-content { background: var(--pop-bg); color: var(--ink); font: 11px/1.5 var(--mono); border-left: 2px solid var(--accent); border-radius: 0; padding: 8px 10px; }
 .pin-pop .maplibregl-popup-tip { display: none; }
 .pin-pop b { font-family: var(--sans); font-size: 12.5px; color: var(--accent); }

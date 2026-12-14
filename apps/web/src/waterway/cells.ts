@@ -392,7 +392,11 @@ export function airportPin(d: StationData): Pin {
 export function stationTables(stations: StationData[], SG: string, href: (d: StationData) => string = (d) => `#${d.meta.id}`): string {
   const buoys = stations.filter((d) => d.kind === "buoy");
   const shore = stations.filter((d) => d.kind === "shore");
-  const name = (d: StationData) => `<th scope="row"><a href="${href(d)}"${href(d).startsWith("#") ? "" : ` data-place="${d.meta.id}"`}><i class="dot${d.kind === "shore" ? " shore" : ""} ${overallState(d)}"></i>${d.meta.name}</a></th>`;
+  const code = (d: StationData) => {
+    const c = d.meta.id.replace(/^NDBC-/, "");
+    return c !== d.meta.name ? ` <small class="st-code">${c}</small>` : "";
+  };
+  const name = (d: StationData) => `<th scope="row"><a href="${href(d)}"${href(d).startsWith("#") ? "" : ` data-place="${d.meta.id}"`}><i class="dot${d.kind === "shore" ? " shore" : ""} ${overallState(d)}"></i>${d.meta.name}${code(d)}</a></th>`;
   const wind = `wind (${WIND_UNITS[WU].label})`;
   const waterUnit = M.view() === "temp" ? tempHtml() : unitName(M.view());
   const what = `${V().label.toLowerCase()} (${waterUnit})`;

@@ -1,4 +1,5 @@
-/** The Northeast Shelf observations page (/northeast-shelf/observations/): the engine's waterway page
+/** The Northeast Shelf observations page (/northeast-shelf/observations/, and a page per buoy at
+ * /northeast-shelf/observations/<station>/): the engine's waterway page
  * (waterway/page.ts), mounted with the shelf's config, its data adapter, its own parts, the Bottom view
  * (waterway/fleet-view.ts) and the Current meters view (waterway/meters-view.ts). */
 import "./site.css";
@@ -17,7 +18,7 @@ mountWaterwayPage(NORTHEAST_SHELF, {
   gaugeAbout: () => "",
   shoreTable: () => "",
   shoreData: () => undefined,
-  fleet: () => import("./waterway/fleet-view"),
+  bottom: () => import("./waterway/fleet-view"),
   meters: () => import("./waterway/meters-view"),
-});
+}, { stationPages: { base: "/northeast-shelf/observations/" } });
 mountMethod();

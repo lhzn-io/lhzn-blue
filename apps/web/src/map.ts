@@ -72,6 +72,116 @@ const ready = new Promise<maplibregl.Map>((r) => (resolveReady = r));
 /** The map, once its first style has loaded. */
 export const mapReady = (): Promise<maplibregl.Map> => ready;
 
+/** Depth contours from a bathymetry file (scripts/build-isobaths.py): thin lines just under the basemap's labels, so
+ * they sit above any surface field and below every data mark; 50 m only once the coast is resolved; depths along the
+ * lines from zoom 7. Fetched once, drawn again after a theme change replaces the style. */
+let isoFc: unknown = null;
+const isoWatched = new WeakSet<maplibregl.Map>();
+export function isobaths(url: string): void {
+  const firstLabel = (m: maplibregl.Map) => m.getStyle().layers?.find((l) => l.type === "symbol" && l.id !== "isobath-depths")?.id;
+  // A surface field added later goes beneath the labels too, so above the lines: move them back up, once per change.
+  const keepUp = (m: maplibregl.Map) => {
+    const ids = m.getStyle().layers?.map((l) => l.id) ?? [];
+    const lab = firstLabel(m);
+    const i = ids.indexOf("isobaths");
+    if (i < 0 || !lab || (ids[i + 1] === "isobath-depths" && ids[i + 2] === lab)) return;
+    m.moveLayer("isobaths", lab);
+    m.moveLayer("isobath-depths", lab);
+  };
+  const add = (m: maplibregl.Map, t: Theme) => {
+    if (!isoFc) return;
+    if (!m.getSource("isobaths")) m.addSource("isobaths", { type: "geojson", data: isoFc as never });
+    if (m.getLayer("isobaths")) return;
+    const ink = t === "light" ? "#1c2a48" : "#ffffff";
+    m.addLayer(
+      {
+        id: "isobaths",
+        type: "line",
+        source: "isobaths",
+        filter: ["any", [">=", ["get", "d"], 100], [">=", ["zoom"], 7]],
+        paint: {
+          "line-color": ink,
+          "line-opacity": ["match", ["get", "d"], 200, 0.32, 0.2],
+          "line-width": ["match", ["get", "d"], 200, 0.8, 0.6],
+        },
+      },
+      firstLabel(m),
+    );
+    m.addLayer(
+      {
+      id: "isobath-depths",
+      type: "symbol",
+      source: "isobaths",
+      minzoom: 7,
+      filter: ["any", [">=", ["get", "d"], 100], [">=", ["zoom"], 8]],
+      layout: {
+        "symbol-placement": "line",
+        "symbol-spacing": 500,
+        "text-field": ["concat", ["to-string", ["get", "d"]], " m"],
+        "text-font": ["Noto Sans Regular"],
+        "text-size": 9.5,
+        "text-max-angle": 30,
+      },
+      paint: { "text-color": ink, "text-opacity": 0.4 },
+      },
+      firstLabel(m),
+    );
+    if (!isoWatched.has(m)) {
+      isoWatched.add(m);
+      m.on("styledata", () => keepUp(m));
+    }
+  };
+  onStyle(add);
+  void fetch(url)
+    .then((r) => (r.ok ? r.json() : null))
+    .then((fc) => {
+      if (!fc) return;
+      isoFc = fc;
+      if (current?.isStyleLoaded()) add(current, theme);
+    })
+    .catch((e) => console.warn("isobaths:", e));
+}
+
+/** Marine feature names from a gazetteer file (banks, canyons, basins), in italic as charts set them, ranked as the
+ * file ranks them: the largest from the opening view, the rest as the map closes in. Fetched once, drawn again after a
+ * theme change replaces the style; the pins stay above them. */
+let marineFc: unknown = null;
+export function marineNames(url: string): void {
+  const add = (m: maplibregl.Map, t: Theme) => {
+    if (!marineFc) return;
+    if (!m.getSource("marine-names")) m.addSource("marine-names", { type: "geojson", data: marineFc as never });
+    if (m.getLayer("marine-names")) return;
+    m.addLayer({
+      id: "marine-names",
+      type: "symbol",
+      source: "marine-names",
+      filter: ["any", ["==", ["get", "rank"], 1], ["all", ["==", ["get", "rank"], 2], [">=", ["zoom"], 6.5]], [">=", ["zoom"], 8.5]],
+      layout: {
+        "text-field": ["get", "name"],
+        "text-font": ["Noto Sans Italic"],
+        "text-size": ["match", ["get", "rank"], 1, 13, 2, 11.5, 10.5],
+        "text-max-width": 8,
+        "text-padding": 3,
+        "symbol-sort-key": ["get", "rank"],
+      },
+      paint: {
+        // No halo and a muted ink: the names place the reader, the data stays the subject.
+        "text-color": t === "light" ? "#1c2a48" : "#ffffff",
+        "text-opacity": 0.42,
+      },
+    });
+  };
+  onStyle(add);
+  void fetch(url)
+    .then((r) => (r.ok ? r.json() : null))
+    .then((fc) => {
+      if (!fc) return;
+      marineFc = fc;
+      if (current?.isStyleLoaded()) add(current, theme);
+    })
+    .catch((e) => console.warn("marine names:", e));
+}
+
 /** Run `hook` on every style load (and now, if a style is already loaded). */
 export function onStyle(hook: (map: maplibregl.Map, theme: Theme) => void): void {
   styleHooks.push(hook);
@@ -194,6 +304,9 @@ function labelText(p: Pin): string {
   box.innerHTML = `${p.name}: ${p.label.replace(/<br>/g, "; ")}`;
   return box.textContent ?? "";
 }
+/** The word beside a pin: its code, else its id, an NDBC buoy's without the prefix (NDBC-44008 is 44008, as NDBC
+ * and the status table name it). */
+export const pinCode = (p: { id: string; code?: string }): string => p.code ?? p.id.replace(/^NDBC-/, "");
 const pinClass = (p: Pin) => `pin pin-${p.state}${p.kind === "shore" ? " pin-shore" : p.kind === "gauge" ? " pin-gauge" : ""}`;
 
 /** New labels and states for pins already on the map (unknown ids are ignored). */
@@ -215,7 +328,7 @@ function marker(map: maplibregl.Map, p: Pin, go: string): maplibregl.Marker {
   el.type = "button";
   el.className = pinClass(p);
   el.setAttribute("aria-label", labelText(p));
-  el.innerHTML = `<span class="pin-bar" hidden></span><span class="pin-dot"></span><span class="pin-id">${p.code ?? p.id}</span>`;
+  el.innerHTML = `<span class="pin-bar" hidden></span><span class="pin-dot"></span><span class="pin-id">${pinCode(p)}</span>`;
   setBar(el, p.bar);
   const popup = new maplibregl.Popup({ offset: 14, closeButton: false, className: "pin-pop" }).setHTML(
     `<b>${p.name}</b><br>${p.label}<br><span class="pin-go">${go}</span>`,

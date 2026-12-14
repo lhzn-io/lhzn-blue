@@ -22,7 +22,7 @@
       href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Josefin+Sans:wght@300;400;600;700&family=Martian+Mono:wght@300;400;500&display=swap"
     />
   </head>
-  <body>
+  <body class="shelf-obs">
     <div class="topbar">
       <button class="fresh drop-btn" id="fresh" type="button" aria-expanded="false" aria-controls="updated">loading</button>
       <p class="updated" id="updated" aria-live="polite"><b>Loading</b>reading the latest station data</p>
@@ -33,7 +33,7 @@
         <span aria-hidden="true">View</span>
         <button class="tab" type="button" data-var="temp" aria-pressed="true">Temp</button>
         <button class="tab" type="button" data-var="wind" aria-pressed="false">Wind &amp; waves</button>
-        <button class="tab" type="button" data-var="fleet" aria-pressed="false">Bottom</button>
+        <button class="tab" type="button" data-var="bottom" aria-pressed="false">Bottom</button>
         <button class="tab" type="button" data-var="meters" aria-pressed="false">Current meters</button>
       </div>
       <details class="suggest info" id="about-drawer">
@@ -97,7 +97,7 @@
         <div class="var-switch pb-views" role="group" aria-label="View">
           <button class="tab" type="button" data-var="temp" aria-pressed="true">Temp</button>
           <button class="tab" type="button" data-var="wind" aria-pressed="false">Wind &amp; waves</button>
-          <button class="tab" type="button" data-var="fleet" aria-pressed="false">Bottom</button>
+          <button class="tab" type="button" data-var="bottom" aria-pressed="false">Bottom</button>
           <button class="tab" type="button" data-var="meters" aria-pressed="false">Current meters</button>
         </div>
       </nav>

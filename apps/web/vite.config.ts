@@ -150,7 +150,7 @@ function devStyles(): Plugin {
 // (comma-separated) in a git-ignored .env.local.
 export default defineConfig(({ mode }) => ({
   base: "/",
-  plugins: [devStyles(), waterwayNav(), localData(["/long-island-sound/", "/piscataqua-region/", ...(loadEnv(mode, import.meta.dirname, "").LHZN_STATION_PAGES ?? "").split(",").map((s) => s.trim()).filter(Boolean)])],
+  plugins: [devStyles(), waterwayNav(), localData(["/long-island-sound/", "/piscataqua-region/", "/northeast-shelf/observations/", ...(loadEnv(mode, import.meta.dirname, "").LHZN_STATION_PAGES ?? "").split(",").map((s) => s.trim()).filter(Boolean)])],
   server: { fs: { allow: [REPO] } },
   build: {
     target: "es2022",

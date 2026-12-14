@@ -20,8 +20,10 @@ GRID = {"lon0": -71.0, "lat0": 40.0, "dlon": 0.01, "dlat": 0.01, "nx": 4, "ny": 
 
 @pytest.fixture(autouse=True)
 def answering(monkeypatch):
-    """CoastWatch answers the guard's question unless a test says otherwise; no request leaves the machine."""
+    """The satellite server answers the guard's question unless a test says otherwise, with an Earthdata token set
+    (MUR is read from PO.DAAC); no request leaves the machine."""
     coastwatch_guard.reset()
+    monkeypatch.setenv("EARTHDATA_TOKEN", "test-token")
     monkeypatch.setattr(coastwatch_guard, "servers", lambda ids: ["https://cw.example/erddap"])
 
     class Ok:
@@ -62,7 +64,7 @@ def _fake(monkeypatch, value_shift=0.0, end="2026-12-09 16:00"):
     def composite(ids, bbox, end, days):
         assert days == sm.WINDOW_DAYS
         ds = xr.Dataset({"value": (("lat", "lon"), value, {"units": "degC"}), "age_days": (("lat", "lon"), age)}, coords={"lat": lat, "lon": lon})
-        ds.attrs.update(products="sst_mur", attribution="NASA JPL MUR SST, via NOAA CoastWatch (PO.DAAC)")
+        ds.attrs.update(products="sst_mur_podaac", attribution="NASA JPL MUR SST, via NASA PO.DAAC")
         return ds
 
     calls = []

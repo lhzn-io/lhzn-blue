@@ -140,4 +140,10 @@ if [ -n "${TILES_R2_ACCESS_KEY_ID:-}" ] && [ -n "${TILES_R2_SECRET_ACCESS_KEY:-}
   put_secret lhzn-blue-r2-secret "$TILES_R2_SECRET_ACCESS_KEY"
   echo "R2 keys in Secret Manager"
 fi
+# The Earthdata Login token for MUR SST from NASA PO.DAAC (EARTHDATA_TOKEN in the env or the environment; tokens last
+# 60 days, so re-run this after renewing it at urs.earthdata.nasa.gov).
+if [ -n "${EARTHDATA_TOKEN:-}" ]; then
+  put_secret "${EARTHDATA_TOKEN_SECRET:-lhzn-blue-earthdata-token}" "$EARTHDATA_TOKEN"
+  echo "Earthdata token in Secret Manager"
+fi
 echo "setup complete: $JOB_SA, secret $CF_TOKEN_SECRET, snapshots in $SNAPSHOT_STORE"

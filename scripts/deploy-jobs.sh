@@ -10,6 +10,8 @@
 #   JOB_SA           service account email the jobs run as
 #   CF_TOKEN_SECRET  Secret Manager secret holding the Cloudflare API token (Workers KV edit)
 #   USGS_KEY_SECRET  optional: Secret Manager secret holding a USGS Water Data API key (api.data.gov)
+#   EARTHDATA_TOKEN_SECRET optional: Secret Manager secret holding an Earthdata Login token, for MUR SST from NASA
+#                    PO.DAAC (default lhzn-blue-earthdata-token, passed to the jobs when it exists; setup-gcp.sh)
 #   SNAPSHOT_STORE   gs://bucket/prefix the snapshot job saves the server's datasets to
 #   FORECAST_STORE   gs://bucket/prefix the forecast job archives HRRR at the stations to
 #   NWPS_STORE       optional: gs://bucket/prefix for the NWPS wave model runs (default: nwps-okx beside FORECAST_STORE)
@@ -60,6 +62,12 @@ LEDGER_STORE="${LEDGER_STORE:-${FORECAST_STORE%/*}/ledger}"
 case "$LEDGER_STORE" in gs://*) ;; *) echo "LEDGER_STORE must be a gs:// prefix: $LEDGER_STORE" >&2; exit 1 ;; esac
 SECRETS="CLOUDFLARE_API_TOKEN=${CF_TOKEN_SECRET}:latest"
 [ -n "${USGS_KEY_SECRET:-}" ] && SECRETS="${SECRETS},USGS_API_KEY=${USGS_KEY_SECRET}:latest"
+EARTHDATA_TOKEN_SECRET="${EARTHDATA_TOKEN_SECRET:-lhzn-blue-earthdata-token}"
+if gcloud secrets describe "$EARTHDATA_TOKEN_SECRET" --project "$GCP_PROJECT" >/dev/null 2>&1; then
+  SECRETS="${SECRETS},EARTHDATA_TOKEN=${EARTHDATA_TOKEN_SECRET}:latest"
+else
+  echo "no secret $EARTHDATA_TOKEN_SECRET: the jobs read no MUR SST (setup-gcp.sh with EARTHDATA_TOKEN set)" >&2
+fi
 
 # Per job: timeout and memory. `live` and `latest` read the LISICOS panels (Tesseract) when the server is down. `fields` reads the model mesh and satellite grids, so it gets the most memory;
 # `snapshot` holds one dataset's whole record at a time. The Piscataqua Region's jobs (region.py) run on their own:

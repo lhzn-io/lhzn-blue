@@ -249,3 +249,59 @@ def test_lake_ontario_is_not_water():
     lat = np.array([43.5])
     assert not sm.water_mask(grid, lon, lat, np.array([[-50.0, -50.0]])).any()  # the lake's bed below 0 m
     assert sm.water_mask({**grid, "lat0": 38.3, "lon0": -76.3}, lon + 0.3, lat - 5.2, np.array([[-10.0, -10.0]])).all()  # the Chesapeake
+
+
+def _etopo_nc(lat, lon, z) -> bytes:
+    """A stand-in ERDDAP .nc reply: z on (latitude, longitude), latitude descending as ERDDAP serves ETOPO."""
+    ds = xr.Dataset({"z": (("latitude", "longitude"), z[::-1])}, coords={"latitude": lat[::-1], "longitude": lon})
+    return ds.to_netcdf()
+
+
+def test_etopo_reads_oceanwatch_on_0_to_360_and_returns_west_longitudes(monkeypatch):
+    asked = []
+
+    class Reply:
+        def __init__(self, body):
+            self.content = body
+
+        def raise_for_status(self):
+            pass
+
+    def get(url, headers=None, timeout=None):
+        asked.append(url)
+        lat = np.array([40.0, 40.01])
+        lon = np.array([289.5, 289.51])  # 0 to 360, as OceanWatch's copy runs
+        return Reply(_etopo_nc(lat, lon, np.array([[-30.0, 5.0], [-40.0, -1.0]], dtype=np.float32)))
+
+    monkeypatch.setattr(requests, "get", get)
+    monkeypatch.setattr(sm, "ETOPO_CHUNK_DEG", 1.0)
+    lon, lat, z = sm.etopo([-70.5, 40.0, -70.49, 40.02])
+    assert asked[0].startswith("https://oceanwatch.pifsc.noaa.gov/")
+    assert "(289.50000):1:(289.51000)" in asked[0]  # the west longitudes asked east of 0
+    assert np.allclose(lon, [-70.5, -70.49])
+    assert np.allclose(lat, [40.0, 40.01])
+    assert z.tolist() == [[-30.0, 5.0], [-40.0, -1.0]]
+
+
+def test_etopo_falls_back_to_the_next_server(monkeypatch):
+    tried = []
+
+    def from_(url, shift, bbox):
+        tried.append((url.split("/erddap")[0], shift))
+        if "oceanwatch" in url:
+            raise ConnectionError("refused")
+        return np.array([-70.5]), np.array([40.0]), np.array([[-30.0]], dtype=np.float32)
+
+    monkeypatch.setattr(sm, "_etopo_from", from_)
+    lon, _, _ = sm.etopo([-70.5, 40.0, -70.4, 40.1])
+    assert tried == [("https://oceanwatch.pifsc.noaa.gov", 360.0), ("https://coastwatch.pfeg.noaa.gov", 0.0)]
+    assert lon.tolist() == [-70.5]
+
+
+def test_etopo_fails_when_every_server_fails(monkeypatch):
+    def from_(url, shift, bbox):
+        raise ConnectionError("refused")
+
+    monkeypatch.setattr(sm, "_etopo_from", from_)
+    with pytest.raises(RuntimeError, match="every server failed"):
+        sm.etopo([-70.5, 40.0, -70.4, 40.1])

@@ -55,7 +55,13 @@ SST_STEP = 0.01  # deg C, fields.RASTERS["sst"]
 KEEP_DAYS = 731  # two years, for the time bar's date field
 LATEST_S = 300
 IMMUTABLE_S = 365 * 86400
-ETOPO = "https://coastwatch.pfeg.noaa.gov/erddap/griddap/ETOPO_2022_v1_15s.nc"
+# ETOPO 2022 on two NOAA ERDDAP servers, tried in order: NOAA OceanWatch (Pacific Islands Fisheries Science Center),
+# whose copy runs 0 to 360 degrees east, then NOAA CoastWatch (West Coast Node), -180 to 180, which refuses
+# connections from some cloud networks. The two return the same values (checked 2026-12-14).
+ETOPO_SERVERS = (
+    ("https://oceanwatch.pifsc.noaa.gov/erddap/griddap/ETOPO_2022_v1_15s.nc", 360.0),
+    ("https://coastwatch.pfeg.noaa.gov/erddap/griddap/ETOPO_2022_v1_15s.nc", 0.0),
+)
 ETOPO_CHUNK_DEG = 1.5  # rows of the box per request (about 360 by 2,640 samples)
 WATER_SHARE = 0.5  # a pixel is water when at least this share of its ETOPO samples lies below 0 m
 WATER = "NOAA ETOPO 2022 (15 arc-second): pixels at least half below 0 m; Lake Ontario left out"
@@ -76,22 +82,42 @@ def _grid(lon: np.ndarray, lat: np.ndarray) -> dict:
 
 
 def etopo(bbox: list[float]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """ETOPO 2022's 15 arc-second elevation over the box (m, below 0 the sea floor): lon, lat (ascending), z (lat, lon)."""
+    """ETOPO 2022's 15 arc-second elevation over the box (m, below 0 the sea floor): lon (-180 to 180), lat
+    (ascending), z (lat, lon). From the first of ETOPO_SERVERS that answers every request; the box must not cross
+    the meridian where a server's longitudes wrap (0 degrees for OceanWatch's copy)."""
+    errors = []
+    for url, shift in ETOPO_SERVERS:
+        try:
+            return _etopo_from(url, shift, bbox)
+        except Exception as err:  # noqa: BLE001 - any failure moves on to the next server
+            log.warning("shelf sst: ETOPO from %s failed: %s", url.split("/erddap")[0], err)
+            errors.append(err)
+    raise RuntimeError(f"ETOPO 2022: every server failed ({len(errors)})") from errors[-1]
+
+
+def _etopo_from(url: str, shift: float, bbox: list[float]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The box from one server, in ETOPO_CHUNK_DEG rows of latitude; ``shift`` is added to a west longitude (360 for
+    a server whose longitudes run 0 to 360) and taken off again."""
     import requests
     import xarray as xr
 
     x0, y0, x1, y1 = bbox
+
+    def e(x: float) -> float:
+        return x + shift if x < 0 else x
+
     parts, lon = [], None
     edges = np.arange(y0, y1, ETOPO_CHUNK_DEG)
     for a in edges:
         b = min(y1, a + ETOPO_CHUNK_DEG)
-        q = f"z[({a:.5f}):1:({b - 1e-6:.5f})][({x0:.5f}):1:({x1:.5f})]"
-        r = requests.get(f"{ETOPO}?{q}", headers={"User-Agent": USER_AGENT}, timeout=300)
+        q = f"z[({a:.5f}):1:({b - 1e-6:.5f})][({e(x0):.5f}):1:({e(x1):.5f})]"
+        r = requests.get(f"{url}?{q}", headers={"User-Agent": USER_AGENT}, timeout=300)
         r.raise_for_status()
         with xr.open_dataset(io.BytesIO(r.content)) as ds:
             ds = ds.sortby("latitude")
             parts.append((ds["latitude"].values, ds["z"].values.astype(np.float32)))
             lon = ds["longitude"].values
+    lon = np.where(lon > 180, lon - 360, lon)
     lat = np.concatenate([p[0] for p in parts])
     z = np.concatenate([p[1] for p in parts], axis=0)
     lat, keep = np.unique(lat, return_index=True)  # a row on a chunk's edge comes once

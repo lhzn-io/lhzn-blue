@@ -3388,9 +3388,11 @@ function windReading(d: StationData): string[] {
 }
 
 /** The waterway's own page (/long-island-sound/) keeps to the waterway as a whole: the map, the tables, the outlook and
- * the wind across it. Each station's plots are on its own page, listed below the map; the Rivers and Turbidity views
- * are already the whole waterway's and keep their sections. A waterway without station pages shows every section. */
-const soundWide = () => !!PAGES && !!CFG.stationPages && !STATION_ID && !EMBED && !VIRTUAL && VK !== "rivers" && VK !== "turbidity";
+ * the wind across it. Each station's plots are on its own page, listed below the map; the Rivers, Turbidity, Bottom and
+ * Current meters views are already the whole waterway's and keep their sections. A waterway without station pages
+ * shows every section. */
+const soundWide = () => !!PAGES && !!CFG.stationPages && !STATION_ID && !EMBED && !VIRTUAL && VK !== "rivers" && VK !== "turbidity" &&
+  VK !== "bottom" && VK !== "meters";
 
 /** The station pages of the view on screen, by group, as links in place of the sections. */
 function stationIndexHtml(stations: StationData[]): string {

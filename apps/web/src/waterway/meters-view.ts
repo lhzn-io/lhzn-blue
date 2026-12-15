@@ -157,7 +157,9 @@ async function syncMap(): Promise<void> {
       map.on("mouseleave", id, () => (map.getCanvas().style.cursor = ""));
     }
   }
+  // isStyleLoaded is false while tiles load, and onStyle runs only on a later style load: draw when the map is idle.
   if (map.isStyleLoaded()) add(map);
+  else map.once("idle", () => add(map));
 }
 
 /* ---------- The list ---------- */

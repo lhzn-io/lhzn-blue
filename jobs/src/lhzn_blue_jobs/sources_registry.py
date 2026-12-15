@@ -380,6 +380,7 @@ ARCHIVES_BEGAN = date(2026, 12, 8)
 SMAST = "http://www.smast.umassd.edu:8080/thredds"
 DOPPIO_TDS = "https://tds.marine.rutgers.edu/thredds/dodsC/roms/doppio"
 CW_NOAA = "https://coastwatch.noaa.gov/erddap"
+CMR = "https://cmr.earthdata.nasa.gov"
 VIIRS = ("NPP", "N20", "N21")  # the order forcingkit reads them in; a day counts if any holds it
 NECOFS_HINDCAST_YEARS = range(2017, 2025)  # the GOM7-mesh years, one folder each; 1978 to 2016 are gom3_YYYYMM.nc
 
@@ -415,9 +416,11 @@ def archives() -> list[Source]:
           {"method": "grid_times", "per": "whole", "rolling": True, "first": "2026-09-09",
            "axes": [{"url": "https://dods.ndbc.noaa.gov/thredds/dodsC/hfradar_usegc_1km", "var": "time",
                      "units": "seconds since 1970-01-01"}]}),
-        a("coastwatch", "sst-archive", "MUR SST, CoastWatch ERDDAP", "lis", "Satellite archives", "field", 86400,
-          {"method": "grid_times", "per": "whole", "per_day": True, "first": "2002-06-01",
-           "axes": [{"server": "https://coastwatch.pfeg.noaa.gov/erddap", "dataset": "jplMURSST41"}]}),
+        # MUR is read from PO.DAAC (forcingkit 0.31), so its archive is counted there: one granule a day, named for
+        # its 09:00 UTC center (the granule runs 21:00 to 21:00).
+        a("podaac", "mur-archive", "MUR SST, NASA PO.DAAC", "lis", "Satellite archives", "field", 86400,
+          {"method": "cmr_granules", "server": CMR, "collection": "C1996881146-POCLOUD", "per": "month",
+           "first": "2002-06-01", "pattern": r"^(?P<d>\d{8})090000-JPL-L4_GHRSST-SSTfnd-MUR-GLOB"}),
         a("coastwatch", "chl-archive", "VIIRS chlorophyll (SNPP, NOAA-20, NOAA-21), CoastWatch", "lis", "Satellite archives",
           "field", 86400, {"method": "grid_times", "per": "whole", "per_day": True, "first": "2026-02-01", "axes": _viirs("chla")}),
         a("coastwatch", "kd490-archive", "VIIRS Kd490 (SNPP, NOAA-20, NOAA-21), CoastWatch", "lis", "Satellite archives",

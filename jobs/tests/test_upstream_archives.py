@@ -44,7 +44,7 @@ def test_archives_registered_with_their_methods():
     keys = {s.key for s in arcs}
     assert {"noaa-hrrr/aws-archive", "noaa-gfs/aws-archive", "eccc-hrdps/datamart", "nws-nwps/nomads-okx",
             "necofs/gom7-archive", "necofs/hindcast", "doppio/realtime", "doppio/reanalysis", "hfradar/usegc-1km",
-            "coastwatch/sst-archive", "coastwatch/chl-archive", "coastwatch/kd490-archive"} == keys
+            "podaac/mur-archive", "coastwatch/chl-archive", "coastwatch/kd490-archive"} == keys
     assert all(s.audit in upstream.ARCHIVE_METHODS and s.extra["upstream"]["first"] for s in arcs)
     assert arcs[-1].key == "noaa-gfs/aws-archive"  # one request a day on its first pass: last in the run
     # No poll of ours carries these keys; the poll rows stay as they were.
@@ -241,3 +241,27 @@ def test_a_missing_store_object_is_none_in_one_request():
     assert files.read_json("upstream/x/gone.json") is None
     assert files.read_json("upstream/x/here.json") == {"a": 1}
     assert calls == ["ledger/upstream/x/gone.json", "ledger/upstream/x/here.json"]
+
+
+def test_cmr_granules_count_one_day_each_by_month(tmp_path, monkeypatch):
+    files = reliability.Files(str(tmp_path))
+    name = "{:%Y%m%d}090000-JPL-L4_GHRSST-SSTfnd-MUR-GLOB-v02.0-fv04.1"
+
+    def answer(url):
+        a = pd.Timestamp(url.split("temporal=")[1][:10])
+        b = pd.Timestamp(url.split(",")[1][:10])
+        # The search returns granules that overlap the window: the day before it too (21:00 to 21:00 ranges).
+        days = [d for d in pd.date_range(a - pd.Timedelta(days=1), b - pd.Timedelta(days=1)) if d != pd.Timestamp("2026-11-07")]
+        rows = [f"{name.format(d)},{name.format(d)},x,y,https://archive.example/f.nc,,,,1" for d in days]
+        return "\n".join(["Granule UR,Producer Granule ID,Start Time,End Time,Online Access URLs,Browse URLs,Cloud Cover,Day/Night,Size", *rows])
+
+    urls = fake(monkeypatch, answer)
+    s = arch(86400, method="cmr_granules", server="https://cmr.example", collection="C1-TEST", per="month",
+             first="2026-11-01", pattern=r"^(?P<d>\d{8})090000-JPL-L4_GHRSST-SSTfnd-MUR-GLOB")
+    upstream.refresh(files, [s], NOW)
+    assert len(urls) == 2 and all("collection_concept_id=C1-TEST" in u and "granules.csv" in u for u in urls)
+    nov = files.read_json(upstream.month_name(s, "2026-11"))["days"]
+    assert len(nov) == 30 and nov["2026-11-07"] == 0 and sum(nov.values()) == 29
+    assert "2026-10-31" not in nov
+    dec = files.read_json(upstream.month_name(s, "2026-12"))["days"]
+    assert dec["2026-12-08"] == 1 and "2026-12-09" not in dec  # only days ended before the run

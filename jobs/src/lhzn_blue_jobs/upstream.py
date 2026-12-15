@@ -36,6 +36,9 @@ Model and satellite archives (sources_registry.archives), where a record is a mo
 - ``grid_times``: the whole time axis of one or more gridded datasets in one request each (``axes``: ERDDAP griddap
   ``dataset``s, or OPeNDAP ``url``, ``var`` and ``units``). With ``per_day``, a day counts once however many
   datasets or passes hold it.
+- ``cmr_granules``: granules of one collection in NASA's Common Metadata Repository (``server``, ``collection``,
+  a concept id), one CSV search per request unit with ``temporal`` over its days; ``pattern`` groups as for
+  ``listing``, on each granule's name (Granule UR). A listed granule counts as held even when its file does not read.
 - ``listing``: files or cycle folders named in a directory index or THREDDS catalog (``urls``, templates on
   ``{ymd}`` when ``per`` is day). ``pattern`` groups: ``d`` (a day, digits in any separators), ``h`` (a cycle hour),
   ``m`` (a YYYYMM month file, which counts one for each of its days); ``shift_days`` moves a file's day to the day
@@ -88,7 +91,7 @@ from .sources_registry import Source
 log = logging.getLogger(__name__)
 
 UTC = timezone.utc
-ARCHIVE_METHODS = ("s3_cycles", "grid_times", "listing")
+ARCHIVE_METHODS = ("s3_cycles", "grid_times", "listing", "cmr_granules")
 VALUE_METHODS = ("coops_months", "usgs_months", "iem_months")
 NO_FETCH = ("pass_months",)  # months another job wrote; the fold reads them, refresh never fetches them
 METHODS = ("erddap_times", "cdip_times", *ARCHIVE_METHODS, *VALUE_METHODS, *NO_FETCH)
@@ -345,6 +348,16 @@ def s3_names(cl: Clients, up: dict, key_prefix: str) -> list[str]:
         token = m.group(1)
 
 
+def cmr_names(cl: Clients, up: dict, a: date, b: date) -> list[str]:
+    """Names (Granule UR) of the collection's granules whose time range meets [a, b), from CMR's CSV search; a month
+    holds at most a few dozen daily granules, so one page of 2,000 serves it."""
+    base = up["server"].rstrip("/")
+    url = (f"{base}/search/granules.csv?collection_concept_id={quote(up['collection'], safe='')}"
+           f"&temporal={a:%Y-%m-%d}T00:00:00Z,{b:%Y-%m-%d}T00:00:00Z&page_size=2000")
+    lines = (cl.get(base, url) or "").splitlines()
+    return [ln.split(",", 1)[0] for ln in lines[1:] if ln]
+
+
 def index_names(text: str | None) -> list[str]:
     """Names linked from a directory index (``href``) or listed in a THREDDS catalog (``name``)."""
     return re.findall(r'(?:href|name)="([^"?]+)"', text or "")
@@ -395,6 +408,9 @@ def fetch_unit(cl: Clients, up: dict, a: date | None, today: date) -> np.ndarray
             text = cl.get(_server(u), _fill(u, a) if a else u)
             names += index_names(text)
         return named_times(names, up["pattern"], day=a, shift_days=up.get("shift_days", 0), last=last)
+    if up["method"] == "cmr_granules":
+        b = _next_month(a) if up.get("per", "month") == "month" else a + timedelta(days=1)
+        return named_times(cmr_names(cl, up, a, b), up["pattern"], last=last)
     if up["method"] == "grid_times":
         times = np.concatenate([fetch_axis(cl, ax) for ax in up["axes"]] or [_EMPTY])
         if up.get("per_day"):

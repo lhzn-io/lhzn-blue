@@ -1535,3 +1535,43 @@ nav.crumbs {
 .meters-each > summary { cursor: pointer; font: 600 13px/1.45 var(--sans); }
 #meters-each-plot canvas { display: block; }
 .fleet-pop .maplibregl-popup-content { font: 400 12px/1.4 var(--sans); background: var(--pop-bg); color: var(--ink); }
+
+/* The Current meters view (waterway/meters-view.ts): the station list under the map, the open station docked beside
+   it in the status column's place, and the full station view (.meters-full) with the map as a locator. */
+.meters-dock, .meters-list { display: none; }
+.meters-on .overview > #status { display: none; }
+.meters-on .meters-dock { display: block; align-self: start; min-width: 0; position: sticky; top: 8px; max-height: calc(100svh - 16px); overflow: auto; overscroll-behavior: contain; padding-right: 4px; }
+.meters-on .meters-list { display: block; margin-top: 10px; min-width: 0; }
+.meters-dock .station-group { margin-top: 0; }
+.meters-dock { scroll-margin-top: 96px; } /* below the pinned time bar */
+.meters-list-scroll { max-height: 340px; overflow-y: auto; }
+.meters-list .fleet-table caption { position: sticky; top: 0; background: var(--bg, var(--ground, transparent)); }
+.meters-table tr.meters-row-on th, .meters-table tr.meters-row-on td { background: var(--panel); }
+.meters-modes { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-bottom: 6px; }
+.meters-inview-list { margin-left: auto; font: 400 12px/1.3 var(--sans); color: var(--ink-soft); }
+.meters-bar { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin: 0 0 6px; font: 400 12.5px/1.4 var(--sans); }
+.meters-bar button { font: inherit; color: var(--link, inherit); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.meters-bar button:disabled { color: var(--faint); cursor: default; text-decoration: none; }
+.meters-bar .meters-full-link { font-weight: 600; }
+.meters-pickers { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 2px 0 4px; font: 400 12px/1.4 var(--sans); color: var(--ink-soft); }
+.meters-pickers select { font: inherit; margin-left: 4px; }
+.meters-key { display: inline-block; width: 14px; height: 2px; margin-right: 6px; vertical-align: middle; }
+.meters-key-cmp { background: var(--ink-soft); }
+.meters-stats td { text-align: right; }
+.meters-stats tr.meters-odd th, .meters-stats tr.meters-odd td { background: color-mix(in srgb, var(--delayed) 14%, transparent); color: var(--delayed); }
+.meters-multiples .fleet-strip { display: block; }
+/* The full station view: the station across the page, the map a locator beside it, the list folded away. */
+.overview.meters-full { grid-template-columns: minmax(0, 1fr) minmax(240px, 300px); }
+.overview.meters-full > .meters-dock { grid-column: 1; grid-row: 1; position: static; max-height: none; overflow: visible; }
+.overview.meters-full > .map-col { grid-column: 2; grid-row: 1; align-self: start; position: sticky; top: 96px; }
+.meters-on body.shelf-obs .overview.meters-full .map { min-height: 0; height: 360px; }
+.overview.meters-full .meters-list { display: none; }
+@media (max-width: 1180px) {
+  .meters-on .meters-dock { position: static; max-height: none; overflow: visible; }
+  .overview.meters-full { grid-template-columns: 1fr; }
+  .overview.meters-full > .map-col { grid-column: 1; grid-row: 2; position: static; }
+}
+.meters-year { margin-left: 8px; font: 400 12px/1.3 var(--sans); color: var(--ink-soft); }
+.meters-year select { font: inherit; margin-left: 4px; }
+/* A shorter map beside the dock, so the list under it is in view. */
+@media (min-width: 1181px) { .meters-on body.shelf-obs .overview:not(.meters-full) .map { min-height: 0; height: clamp(380px, 52svh, 520px); } }

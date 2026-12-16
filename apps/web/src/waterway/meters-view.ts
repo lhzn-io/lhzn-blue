@@ -1,14 +1,17 @@
 /** The Current meters view: every current meter and buoy current profiler on the shelf, past and present, from the
- * tile store (jobs: shelf_currents.py). Four parts:
- * - coverage: stations holding readings per month by source, on one axis from the first station to now; a drag across
- *   months lists the stations with readings in them and limits the map to those; a fold-out with one row per station
- *   (optionally only those in the map's view), and the open station's own months;
- * - the map: one dot per station, gold where it reports now, a gray ring where it has stopped;
- * - the list: the live stations with their newest reading, and the stopped ones by source with their dates;
- * - one station at a time, loaded on a click: its hourly speed by depth and its current along the station's axis, over
- *   the last 30 days (live) or a whole year, from that station's year files only.
- * The station list is about 0.5 MB once; a year file loads only when its station is opened. A missing hour stays
- * blank: no gap is filled. Loaded on demand by the pages that offer the view (PageParts.meters). */
+ * tile store (jobs: shelf_currents.py). Four places on the page:
+ * - the map: one dot per station, gold where it reports now, a gray ring where it has stopped, a ring on the open one;
+ * - the list under the map: one line per station, the reporting or the stopped ones, by default those in the map's view;
+ * - the dock beside the map (in the status column's place): with no station open, the stations per source and the
+ *   coverage strip (stations holding readings per month by source; a drag across months keeps the stations with
+ *   readings in them, on the map and in the list); with one open, that station: its months, its hourly speed by depth,
+ *   its current along the station's axis at a chosen depth (another depth drawn beside it for comparison), a summary of
+ *   each depth over the window, its nearest meters, and links to its record, a CSV of the window and this view;
+ * - below, a fold-out with one row per station, month by month.
+ * The full station view (`full=1`) puts the open station across the page, with the map as a locator beside it and the
+ * current at each depth as small multiples. The open station is in the page's address (`meter=`), so a link opens it.
+ * The station list is about 0.5 MB once; a year file loads only when its station is opened. A missing hour stays blank:
+ * no gap is filled, and no reading is removed. Loaded on demand by the pages that offer the view (PageParts.meters). */
 import { CURRENTS_FLOOR, CURRENTS_RAMP, CURRENTS_RAMP_DARK, CURRENTS_TOP } from "@lhzn-io/timecharts/currents-ramp";
 import { getJson } from "@lhzn-io/timecharts/series";
 import { escHtml } from "./format";
@@ -35,24 +38,39 @@ const SOURCES: [string, string][] = [
   ["ndbc", "NOAA NDBC buoy profilers"],
   ["ooi", "OOI Coastal Pioneer Array"],
 ];
-const srcName = (s: string) => SOURCES.find(([k]) => k === s)?.[1] ?? s;
 const SHORT: Record<string, string> = { coops: "CO-OPS", neracoos: "NERACOOS", cdip: "CDIP", ndbc: "NDBC", ooi: "OOI" };
 
 let DOC: StationsDoc | null = null;
 let LOADING: Promise<void> | null = null;
 let ON = false;
 let HOST: { syncUrl(): void; redrawStatus(): void } | null = null;
+/** The page's section area (the month-by-month chart), the dock beside the map, and the list under it. */
 let EL: HTMLElement | null = null;
+let DOCK: HTMLElement | null = null;
+let LISTBOX: HTMLElement | null = null;
 let PICK: Station | null = null;
+/** The full station view: the open station across the page's width, the map a locator beside it (`full=1`). */
+let FULL = false;
 /** The window shown for the open station: "recent" (the last 30 days) or a year. */
 let WINDOW: "recent" | number = "recent";
+/** The open station's line: its bin, and a second bin drawn beside it (-1: none). Reset when another station opens. */
+let LINE = -1;
+let CMP = -1;
+/** The window's hours as drawn, for the CSV. */
+let SHOWN: Frame | null = null;
+/** The list: the reporting stations or the stopped ones, and only those in the map's view. */
+let LIST: "live" | "ended" = "live";
+let LIST_IN_VIEW = true;
 const YEARS = new Map<string, Promise<YearDoc | null>>();
 const LIVE_DAYS = 30;
 
 const KT_PER_MS = 1.943844;
 const dark = () => document.documentElement.dataset.theme !== "light";
-const gold = () => getComputedStyle(document.documentElement).getPropertyValue("--now").trim() || "#d8a23a";
-const dim = () => getComputedStyle(document.documentElement).getPropertyValue("--dim").trim() || "#888888";
+const css = (name: string, fallback: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+const gold = () => css("--now", "#d8a23a");
+const dim = () => css("--dim", "#888888");
+const overview = () => document.querySelector<HTMLElement>(".overview");
+const refit = () => void import("../map").then((m) => m.refitMap());
 
 async function load(): Promise<void> {
   LOADING ??= getJson<StationsDoc>(`${TILES}stations.json`).then((doc) => {
@@ -70,6 +88,7 @@ function year(id: string, y: number): Promise<YearDoc | null> {
 
 const live = (s: Station) => s.status === "live";
 const day = (iso: string | null) => (iso ? iso.slice(0, 10) : "?");
+const yearOf = (iso: string | null) => (iso ? iso.slice(0, 4) : "?");
 const binText = (b: Bin | undefined) =>
   !b ? "" : b.label ?? (b.depth_m != null ? `${Math.round(b.depth_m)} m` : b.dist_m != null ? `${Math.round(b.dist_m)} m from the meter` : `bin ${b.key}`);
 /** A bin's row label: its depth or its distance from the meter in meters, else the last part of its name. */
@@ -81,6 +100,13 @@ const ageText = (iso: string, now: number) => {
   const h = (now - Date.parse(iso)) / 3.6e6;
   return h < 48 ? `${Math.max(0, Math.round(h))} h ago` : `${Math.round(h / 24)} days ago`;
 };
+/** Great-circle distance in km. */
+function km(a: { lat: number; lon: number }, b: { lat: number; lon: number }): number {
+  const r = Math.PI / 180;
+  const h = Math.sin(((b.lat - a.lat) * r) / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(((b.lon - a.lon) * r) / 2) ** 2;
+  return 12742 * Math.asin(Math.sqrt(h));
+}
+const latLon = (s: Station) => `${Math.abs(s.lat).toFixed(2)}° ${s.lat >= 0 ? "N" : "S"}, ${Math.abs(s.lon).toFixed(2)}° ${s.lon < 0 ? "W" : "E"}`;
 
 /* ---------- Colors: speed on the tempo ramp, as the map's currents ---------- */
 
@@ -124,6 +150,7 @@ async function syncMap(): Promise<void> {
     if (source) source.setData(data);
     else m.addSource("meters", { type: "geojson", data });
     const edge = dark() ? "#111111" : "#faf7f0";
+    const ink = css("--ink", "#1d2b4c");
     if (!m.getLayer("meters-ended"))
       m.addLayer({
         id: "meters-ended", type: "circle", source: "meters", filter: ["==", ["get", "live"], 0],
@@ -134,18 +161,28 @@ async function syncMap(): Promise<void> {
         id: "meters-live", type: "circle", source: "meters", filter: ["==", ["get", "live"], 1],
         paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 5, 4.5, 10, 7.5], "circle-color": gold(), "circle-stroke-width": 1, "circle-stroke-color": edge },
       });
+    // The open station: a ring around its dot.
+    if (!m.getLayer("meters-pick"))
+      m.addLayer({
+        id: "meters-pick", type: "circle", source: "meters", filter: ["==", ["get", "id"], ""],
+        paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 5, 8, 10, 12], "circle-color": "rgba(0,0,0,0)", "circle-stroke-width": 2, "circle-stroke-color": ink },
+      });
     m.setFilter("meters-ended", ["all", ["==", ["get", "live"], 0], ["==", ["get", "on"], 1]]);
     m.setFilter("meters-live", ["all", ["==", ["get", "live"], 1], ["==", ["get", "on"], 1]]);
+    m.setFilter("meters-pick", ["==", ["get", "id"], PICK?.id ?? ""]);
     m.setPaintProperty("meters-ended", "circle-stroke-color", dim());
     m.setPaintProperty("meters-live", "circle-color", gold());
     m.setPaintProperty("meters-live", "circle-stroke-color", edge);
-    for (const id of LAYERS) m.setLayoutProperty(id, "visibility", ON ? "visible" : "none");
+    m.setPaintProperty("meters-pick", "circle-stroke-color", ink);
+    for (const id of [...LAYERS, "meters-pick"]) m.setLayoutProperty(id, "visibility", ON ? "visible" : "none");
   };
   if (!HOOKED) {
     HOOKED = true;
     mapMod.onStyle((m) => add(m)); // again after a theme change replaces the style
     map.on("moveend", () => {
-      if (ON && IN_VIEW) drawEach();
+      if (!ON) return;
+      if (IN_VIEW) drawEach();
+      if (LIST_IN_VIEW) renderList();
     });
     for (const id of LAYERS) {
       map.on("click", id, (e) => {
@@ -162,32 +199,72 @@ async function syncMap(): Promise<void> {
   else map.once("idle", () => add(map));
 }
 
-/* ---------- The list ---------- */
+/* ---------- The list: one line per station ---------- */
 
 function readingHtml(s: Station): string {
   const r = s.last_obs;
   if (!r) return `<small>no reading yet</small>`;
   const b = s.bins.find((x) => x.key === r.bin);
-  return `${r.spd_kt.toFixed(2)} kt toward ${r.dir_deg}°<br><small>${escHtml(binText(b))}; ${ageText(r.time, Date.now())}</small>`;
+  return `${r.spd_kt.toFixed(2)} kt toward ${r.dir_deg}° <small>${escHtml(binText(b))}, ${ageText(r.time, Date.now())}</small>`;
 }
 
-function liveTable(list: Station[]): string {
+/** The stations the list shows: reporting or stopped, within the chosen months, and in the map's view if asked. */
+function listed(): Station[] {
+  let all = (DOC?.stations ?? []).filter((s) => (LIST === "live") === live(s));
+  if (RANGE) all = all.filter((s) => hoursIn(s, RANGE![0], RANGE![1]));
+  if (LIST_IN_VIEW && MAPREF) {
+    const b = MAPREF.getBounds();
+    all = all.filter((s) => b.contains([s.lon, s.lat]));
+  }
+  return LIST === "live"
+    ? all.sort((a, b) => a.name.localeCompare(b.name))
+    : all.sort((a, b) => (b.last ?? "").localeCompare(a.last ?? "") || a.name.localeCompare(b.name));
+}
+
+function renderList(): void {
+  const box = LISTBOX;
+  if (!box || !DOC) return;
+  const list = listed();
+  const all = DOC.stations;
+  const nLive = all.filter(live).length;
   const rows = list.map((s) =>
-    `<tr><th scope="row"><button type="button" class="meters-open" data-id="${s.id}">${escHtml(s.name)}</button><br><small>${escHtml(s.operator)}</small></th>` +
-    `<td>${readingHtml(s)}</td><td>${s.bins.length > 1 ? `${s.bins.length} depths` : "1 depth"}</td><td>${day(s.first)}</td></tr>`).join("");
-  return `<table class="fleet-table meters-table"><caption>Reporting now: ${list.length} stations, newest hourly mean</caption>` +
-    `<thead><tr><th>Station</th><th>Newest</th><th>Depths</th><th>Since</th></tr></thead><tbody>${rows}</tbody></table>`;
+    `<tr${PICK === s ? ` class="meters-row-on"` : ""}><th scope="row"><button type="button" class="meters-open" data-id="${s.id}">${escHtml(s.name)}</button></th>` +
+    `<td>${SHORT[s.src] ?? s.src}</td><td>${s.bins.length || 1}</td>` +
+    `<td>${yearOf(s.first)} to ${live(s) ? "now" : yearOf(s.last)}</td><td>${live(s) ? readingHtml(s) : `<small>${escHtml(s.project ?? "")}</small>`}</td></tr>`).join("");
+  const span = RANGE ? (RANGE[0] === RANGE[1] ? mText(RANGE[0]) : `${mText(RANGE[0])} to ${mText(RANGE[1])}`) : "";
+  const where = [RANGE ? `with readings in ${span}` : "", LIST_IN_VIEW ? "in the map's view" : ""].filter(Boolean).join(", ");
+  box.innerHTML =
+    `<div class="tabs meters-modes" role="group" aria-label="Stations">` +
+    `<button class="tab" type="button" data-list="live" aria-pressed="${LIST === "live"}">Reporting (${nLive})</button>` +
+    `<button class="tab" type="button" data-list="ended" aria-pressed="${LIST === "ended"}">Stopped (${all.length - nLive})</button>` +
+    `<label class="meters-inview-list"><input type="checkbox"${LIST_IN_VIEW ? " checked" : ""}> In the map's view</label></div>` +
+    (list.length
+      ? `<div class="fleet-scroll meters-list-scroll"><table class="fleet-table meters-table"><caption>${list.length} station${list.length === 1 ? "" : "s"}${where ? `, ${where}` : ""}</caption>` +
+        `<thead><tr><th>Station</th><th>Source</th><th>Depths</th><th>Record</th><th>${LIST === "live" ? "Newest hourly mean" : "Project"}</th></tr></thead><tbody>${rows}</tbody></table></div>`
+      : `<p class="note">No ${LIST === "live" ? "reporting" : "stopped"} station${where ? ` ${where}` : ""}. Zoom out, or clear the box to list them all.</p>`);
+  box.querySelectorAll<HTMLButtonElement>("[data-list]").forEach((b) =>
+    b.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      LIST = b.dataset.list === "ended" ? "ended" : "live";
+      renderList();
+    }),
+  );
+  box.querySelector<HTMLInputElement>(".meters-inview-list input")?.addEventListener("change", (ev) => {
+    LIST_IN_VIEW = (ev.target as HTMLInputElement).checked;
+    renderList();
+  });
+  hookOpen(box);
 }
 
-function endedHtml(list: Station[]): string {
-  return SOURCES.map(([src]) => {
-    const mine = list.filter((s) => s.src === src).sort((a, b) => (b.last ?? "").localeCompare(a.last ?? ""));
-    if (!mine.length) return "";
-    const items = mine.map((s) =>
-      `<li><button type="button" class="meters-open" data-id="${s.id}">${escHtml(s.name)}</button> ` +
-      `<small>${day(s.first)} to ${day(s.last)}${s.project ? `; ${escHtml(s.project)}` : ""}${s.url ? `; <a href="${s.url}">record at ${escHtml(s.operator)}</a>` : ""}</small></li>`).join("");
-    return `<details class="meters-ended"><summary>${escHtml(srcName(src))}: ${mine.length} stopped</summary><ul>${items}</ul></details>`;
-  }).join("");
+/** The station buttons in `root` open their station. */
+function hookOpen(root: HTMLElement): void {
+  root.querySelectorAll<HTMLButtonElement>(".meters-open").forEach((b) =>
+    b.addEventListener("click", (ev) => {
+      ev.stopPropagation(); // the sections' own tab handler expects a station around a tab
+      const s = DOC?.stations.find((x) => x.id === b.dataset.id);
+      if (s) void open(s, true, b.dataset.month ? Number(b.dataset.month) : undefined);
+    }),
+  );
 }
 
 /* ---------- One station ---------- */
@@ -214,8 +291,8 @@ async function frame(s: Station): Promise<Frame | null> {
     end = start + docs[0].n * docs[0].step * 1000;
   }
   // Shallowest first where every bin has a depth (the file keeps CO-OPS's bin numbers, which count from the meter).
-  const listed = s.bins.length ? s.bins : docs[docs.length - 1].bins;
-  const bins = listed.every((b) => b.depth_m != null) ? [...listed].sort((p, q) => p.depth_m! - q.depth_m!) : listed;
+  const own = s.bins.length ? s.bins : docs[docs.length - 1].bins;
+  const bins = own.every((b) => b.depth_m != null) ? [...own].sort((p, q) => p.depth_m! - q.depth_m!) : own;
   const n = Math.round((end - start) / 3.6e6);
   const a = bins.map(() => new Array<number | null>(n).fill(null));
   const x = bins.map(() => new Array<number | null>(n).fill(null));
@@ -236,16 +313,25 @@ async function frame(s: Station): Promise<Frame | null> {
   return { t0: start, n, bins, a, x };
 }
 
-/** The bin the line follows: the newest reading's (the real-time bin for CO-OPS), else the first. */
+/** The bin the line follows by default: the newest reading's (the real-time bin for CO-OPS), else the first. */
 const lineBin = (s: Station, f: Frame) => Math.max(0, f.bins.findIndex((b) => b.key === s.last_obs?.bin));
 
-const PLOT_W = 720;
+/** The dock's plots' width in px, fitted to the dock before each draw; the month-by-month chart below keeps EACH_W. */
+let PLOT_W = 720;
 const LABEL_W = 92;
+const EACH_W = 720;
+const rowHeight = (rows: number) => (rows > 12 ? 6 : rows > 1 ? 10 : 18);
+
+/** Fit PLOT_W to the dock: 200 to 720 px beside the map, up to 1100 in the full station view. */
+function fitWidth(): void {
+  const w = DOCK?.clientWidth ?? 0;
+  if (w) PLOT_W = Math.round(Math.max(200, Math.min(FULL ? 1100 : 720, w - LABEL_W - 8)));
+}
 
 /** Speed by depth and hour on the tempo ramp, one column per pixel (the hours in it averaged); blank where none. */
 function drawSpeed(canvas: HTMLCanvasElement, f: Frame): void {
   const rows = f.bins.length;
-  const rowH = rows > 12 ? 6 : rows > 1 ? 10 : 18;
+  const rowH = rowHeight(rows);
   const ratio = window.devicePixelRatio || 1;
   canvas.width = PLOT_W * ratio;
   canvas.height = rows * rowH * ratio;
@@ -272,19 +358,21 @@ function drawSpeed(canvas: HTMLCanvasElement, f: Frame): void {
   }
 }
 
-/** Ticks on the window's time axis: days across 30 days, months across a year. */
+/** Ticks on the window's time axis: days across 30 days (every Monday on a narrow plot), months across a year. */
 function ticks(f: Frame): { x: number; label: string }[] {
   const out: { x: number; label: string }[] = [];
   const span = f.n * 3.6e6;
   const end = f.t0 + span;
   if (f.n <= 24 * 40) {
+    const daily = f.n <= 24 * 10 || PLOT_W / (f.n / 24) >= 34;
     for (let t = Math.ceil(f.t0 / 86400e3) * 86400e3; t < end; t += 86400e3) {
       const d = new Date(t);
-      if (f.n <= 24 * 10 || d.getUTCDay() === 1) out.push({ x: ((t - f.t0) / span) * PLOT_W, label: `${d.getUTCMonth() + 1}/${d.getUTCDate()}` });
+      if (daily || d.getUTCDay() === 1) out.push({ x: ((t - f.t0) / span) * PLOT_W, label: `${d.getUTCMonth() + 1}/${d.getUTCDate()}` });
     }
   } else {
     const y = new Date(f.t0).getUTCFullYear();
-    for (let m = 0; m < 12; m++) {
+    const every = PLOT_W < 420 ? 2 : 1;
+    for (let m = 0; m < 12; m += every) {
       const t = Date.UTC(y, m, 1);
       if (t >= f.t0 && t < end) out.push({ x: ((t - f.t0) / span) * PLOT_W, label: new Date(t).toLocaleDateString("en-US", { month: "short", timeZone: "UTC" }) });
     }
@@ -292,14 +380,8 @@ function ticks(f: Frame): { x: number; label: string }[] {
   return out;
 }
 
-/** The current along the station's axis at one bin, gold, with zero marked; hours missing leave a break. */
-function alongSvg(s: Station, f: Frame, r: number): string {
-  const h = 120;
-  const vals = f.a[r];
-  const finite = vals.filter((v): v is number => v != null);
-  const top = Math.max(0.2, ...finite.map(Math.abs));
-  const y = (v: number) => h / 2 - (v / top) * (h / 2 - 6);
-  const per = PLOT_W / f.n;
+/** One bin's values as an SVG path on the plot's x axis, broken where hours are missing. */
+function pathOf(vals: (number | null)[], y: (v: number) => number, per: number): string {
   let path = "";
   let pen = false;
   vals.forEach((v, i) => {
@@ -310,31 +392,206 @@ function alongSvg(s: Station, f: Frame, r: number): string {
     path += `${pen ? "L" : "M"}${(i * per).toFixed(1)},${y(v).toFixed(1)}`;
     pen = true;
   });
+  return path;
+}
+
+/** The current along the station's axis at bin r, gold, with bin c (if any) beside it in the ink color; zero marked;
+ * hours missing leave a break. One scale for both. */
+function alongSvg(s: Station, f: Frame, r: number, c: number): string {
+  const h = 120;
+  const finite = [...f.a[r], ...(c >= 0 ? f.a[c] : [])].filter((v): v is number => v != null);
+  const top = Math.max(0.2, ...finite.map(Math.abs));
+  const y = (v: number) => h / 2 - (v / top) * (h / 2 - 6);
+  const per = PLOT_W / f.n;
   const tk = ticks(f).map((t) => `<line x1="${LABEL_W + t.x}" x2="${LABEL_W + t.x}" y1="0" y2="${h}" class="fleet-rule"/><text x="${LABEL_W + t.x}" y="${h + 11}" text-anchor="middle" class="fleet-tick">${t.label}</text>`).join("");
   const sign = s.axis === "flood" ? ["flood", "ebb"] : ["north", "south"];
+  const second = c >= 0 ? `<path d="${pathOf(f.a[c], y, per)}" transform="translate(${LABEL_W},0)" fill="none" stroke="${css("--ink-soft", "#555555")}" stroke-width="1" stroke-opacity="0.8"/>` : "";
   return `<svg class="fleet-strip" viewBox="0 0 ${LABEL_W + PLOT_W + 4} ${h + 14}" width="${LABEL_W + PLOT_W + 4}" role="img" aria-label="Current along the axis, knots">` +
     `${tk}<line x1="${LABEL_W}" x2="${LABEL_W + PLOT_W}" y1="${h / 2}" y2="${h / 2}" class="fleet-rule"/>` +
     `<text x="0" y="12" class="fleet-sub">+${top.toFixed(1)} kt ${sign[0]}</text><text x="0" y="${h / 2 + 4}" class="fleet-sub">0</text><text x="0" y="${h - 2}" class="fleet-sub">${top.toFixed(1)} kt ${sign[1]}</text>` +
-    `<path d="${path}" transform="translate(${LABEL_W},0)" fill="none" stroke="${gold()}" stroke-width="1.2"/></svg>`;
+    `${second}<path d="${pathOf(f.a[r], y, per)}" transform="translate(${LABEL_W},0)" fill="none" stroke="${gold()}" stroke-width="1.2"/></svg>`;
 }
 
 function binLabels(f: Frame): string {
   const rows = f.bins.length;
-  const rowH = rows > 12 ? 6 : rows > 1 ? 10 : 18;
+  const rowH = rowHeight(rows);
   const every = rows > 12 ? Math.ceil(rows / 8) : 1;
   return f.bins.map((b, i) => (i % every ? "" : `<text x="${LABEL_W - 6}" y="${i * rowH + rowH / 2 + 3}" text-anchor="end" class="fleet-tick">${escHtml(binShort(b))}</text>`)).join("");
 }
 
+/** The full station view's small multiples: the current along the axis at each depth (at most 12, evenly spaced from
+ * the shallowest to the deepest), one scale for all, so the depths can be compared at a glance. */
+function eachDepthHtml(s: Station, f: Frame, st: BinStats[]): string {
+  const rows = f.bins.length;
+  const pick = rows <= 12 ? f.bins.map((_, i) => i) : [...new Set(Array.from({ length: 12 }, (_, k) => Math.round((k * (rows - 1)) / 11)))];
+  // The scale: the largest 99th percentile of |along| among the depths not shaded in the table; a shaded depth's
+  // readings beyond it are drawn at the strip's edge (clipped), not removed.
+  const p99 = (r: number) => {
+    const v = f.a[r].filter((x): x is number => x != null).map(Math.abs).sort((p, q) => p - q);
+    return v.length ? v[Math.floor(0.99 * (v.length - 1))] : 0;
+  };
+  const sound = pick.filter((r) => !st[r]?.odd);
+  const top = Math.max(0.2, ...(sound.length ? sound : pick).map(p99));
+  const clipped = pick.some((r) => f.a[r].some((v) => v != null && Math.abs(v) > top));
+  const h = 40;
+  const y = (v: number) => h / 2 - (Math.max(-top, Math.min(top, v)) / top) * (h / 2 - 2);
+  const per = PLOT_W / f.n;
+  const line = gold();
+  const strips = pick.map((r) =>
+    `<svg class="fleet-strip" viewBox="0 0 ${LABEL_W + PLOT_W + 4} ${h}" width="${LABEL_W + PLOT_W + 4}" role="img" aria-label="Current along the axis at ${escHtml(binShort(f.bins[r]))}">` +
+    `<line x1="${LABEL_W}" x2="${LABEL_W + PLOT_W}" y1="${h / 2}" y2="${h / 2}" class="fleet-rule"/>` +
+    `<text x="${LABEL_W - 6}" y="${h / 2 + 3}" text-anchor="end" class="fleet-tick">${escHtml(binShort(f.bins[r]))}</text>` +
+    `<path d="${pathOf(f.a[r], y, per)}" transform="translate(${LABEL_W},0)" fill="none" stroke="${line}" stroke-width="0.9"/></svg>`).join("");
+  const tk = ticks(f).map((t) => `<text x="${LABEL_W + t.x}" y="10" text-anchor="middle" class="fleet-tick">${t.label}</text>`).join("");
+  return `<figure class="fleet-fig meters-multiples"><figcaption>Current ${escHtml(axisText(s))} at ${pick.length === rows ? "each depth" : `${pick.length} of ${rows} depths`}, one scale: ±${top.toFixed(1)} kt` +
+    `${clipped ? "; readings beyond it drawn at the edge" : ""}</figcaption>` +
+    `<div class="fleet-scroll">${strips}<svg class="fleet-strip" viewBox="0 0 ${LABEL_W + PLOT_W + 4} 12" width="${LABEL_W + PLOT_W + 4}" aria-hidden="true">${tk}</svg></div></figure>`;
+}
+
+/** Each bin over the window: hours with a reading, median and 99th percentile speed (kt), and the share of
+ * consecutive hours whose direction turns more than 90°. */
+interface BinStats { hours: number; med: number; p99: number; turns: number; odd: boolean }
+function binStats(f: Frame): BinStats[] {
+  const out = f.bins.map((_, r) => {
+    const sp: number[] = [];
+    let turns = 0, pairs = 0, prev: number | null = null;
+    for (let i = 0; i < f.n; i++) {
+      const a = f.a[r][i], x = f.x[r][i];
+      if (a == null || x == null) {
+        prev = null;
+        continue;
+      }
+      sp.push(Math.hypot(a, x));
+      const d = Math.atan2(x, a);
+      if (prev != null) {
+        let dd = Math.abs(d - prev);
+        if (dd > Math.PI) dd = 2 * Math.PI - dd;
+        pairs++;
+        if (dd > Math.PI / 2) turns++;
+      }
+      prev = d;
+    }
+    sp.sort((p, q) => p - q);
+    const q = (p: number) => (sp.length ? sp[Math.floor(p * (sp.length - 1))] : NaN);
+    return { hours: sp.length, med: q(0.5), p99: q(0.99), turns: pairs ? turns / pairs : NaN, odd: false };
+  });
+  // A bin far from the others: its 99th percentile over three times theirs (their median) and its turns over twice
+  // theirs. Shaded in the table only; its readings stay as published.
+  const mid = (v: number[]) => {
+    const w = v.filter(Number.isFinite).sort((p, q) => p - q);
+    return w.length ? w[Math.floor((w.length - 1) / 2)] : NaN;
+  };
+  out.forEach((b, i) => {
+    const others = out.filter((o, j) => j !== i && o.hours > 24);
+    if (b.hours < 24 || others.length < 2) return;
+    b.odd = b.p99 > 3 * mid(others.map((o) => o.p99)) && b.turns > 2 * mid(others.map((o) => o.turns));
+  });
+  return out;
+}
+
+function statsHtml(f: Frame, st: BinStats[]): string {
+  const pct = (v: number) => (Number.isFinite(v) ? `${Math.round(v * 100)}%` : "");
+  const kt = (v: number) => (Number.isFinite(v) ? v.toFixed(2) : "");
+  const word = f.bins.some((b) => b.dist_m != null) ? "Bin" : "Depth";
+  const rows = f.bins.map((b, i) => {
+    const s = st[i];
+    return `<tr${s.odd ? ` class="meters-odd"` : ""}><th scope="row">${escHtml(binShort(b))}</th><td>${s.hours.toLocaleString("en-US")}</td><td>${kt(s.med)}</td><td>${kt(s.p99)}</td><td>${pct(s.turns)}</td></tr>`;
+  }).join("");
+  const odd = st.some((s) => s.odd);
+  return `<div class="fleet-scroll"><table class="fleet-table meters-stats"><caption>Each ${word.toLowerCase()} over the window</caption>` +
+    `<thead><tr><th>${word}</th><th>Hours</th><th>Median kt</th><th>99th pct kt</th><th>Turns &gt; 90°</th></tr></thead><tbody>${rows}</tbody></table></div>` +
+    `<p class="note">Turns: the share of consecutive hours whose direction changes by more than 90°.` +
+    `${odd ? " Shaded: far from the other depths in both speed and turns. Its readings are shown as the operator published them." : ""}</p>`;
+}
+
+/** The nearest stations to s, with their distance. */
+function nearestHtml(s: Station): string {
+  const near = (DOC?.stations ?? []).filter((x) => x !== s).map((x) => [x, km(s, x)] as const).sort((p, q) => p[1] - q[1]).slice(0, 4);
+  if (!near.length) return "";
+  const rows = near.map(([x, d]) => `<tr><th scope="row"><button type="button" class="meters-open" data-id="${x.id}">${escHtml(x.name)}</button></th><td>${d < 10 ? d.toFixed(1) : Math.round(d)} km</td><td>${yearOf(x.first)} to ${live(x) ? "now" : yearOf(x.last)}</td></tr>`).join("");
+  return `<div class="fleet-scroll"><table class="fleet-table"><caption>Nearest meters</caption><thead><tr><th>Station</th><th>Distance</th><th>Record</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+/** The drawn window as CSV: one row per hour and bin holding a reading. */
+function csvOf(s: Station, f: Frame): string {
+  const lines = [`# ${s.name} (${s.operator}), hourly means, knots; along: ${axisText(s)}; across: 90 degrees clockwise from it`, "time_utc,bin,depth_m,along_kt,across_kt"];
+  for (let i = 0; i < f.n; i++) {
+    const t = new Date(f.t0 + i * 3.6e6).toISOString().slice(0, 13) + ":00Z";
+    f.bins.forEach((b, r) => {
+      const a = f.a[r][i], x = f.x[r][i];
+      if (a == null && x == null) return;
+      lines.push(`${t},${b.key},${b.depth_m ?? b.dist_m ?? ""},${a == null ? "" : a.toFixed(2)},${x == null ? "" : x.toFixed(2)}`);
+    });
+  }
+  return lines.join("\n") + "\n";
+}
+
+/** This page's address with the open station, in the full station view or beside the map. */
+function fullHref(full: boolean): string {
+  const u = new URL(location.href);
+  if (PICK) u.searchParams.set("meter", PICK.id);
+  if (full) u.searchParams.set("full", "1");
+  else u.searchParams.delete("full");
+  return `${u.pathname}${u.search}${u.hash}`;
+}
+
+function bar(): string {
+  return `<div class="meters-bar"><button type="button" class="meters-back">All stations</button>` +
+    (FULL
+      ? `<a class="meters-full-link" href="${escHtml(fullHref(false))}" data-full="0">Back to the map</a>`
+      : `<a class="meters-full-link" href="${escHtml(fullHref(true))}" data-full="1">Full station view</a>`) +
+    `<button type="button" class="meters-copy">Copy link</button>` +
+    `${PICK?.url ? `<a href="${PICK.url}">The operator's record</a>` : ""}` +
+    `<button type="button" class="meters-csv" disabled>CSV of the window</button></div>`;
+}
+
+/** Into or out of the full station view: the page's layout, the map's size, the address, the dock redrawn. As the
+ * view's other choices, it replaces the address rather than adding a history entry (the page's own Back handler
+ * rewrites the address from the view's state); "Back to the map" leaves it. */
+function setFull(on: boolean): void {
+  FULL = on && !!PICK;
+  overview()?.classList.toggle("meters-full", FULL && ON);
+  refit();
+  HOST?.syncUrl();
+  if (PICK) void drawStation(PICK);
+  if (FULL) {
+    DOCK?.scrollIntoView({ block: "start" });
+    void locate();
+  }
+}
+
+/** The locator: the map centered on the open station, at a zoom that shows its neighbors (about 300 km across). */
+async function locate(): Promise<void> {
+  if (!PICK) return;
+  const m = await import("../map");
+  const map = await m.mapReady();
+  map.resize();
+  void m.focusOn({ lon: PICK.lon, lat: PICK.lat, zoom: 6.6 }, true);
+}
+
 async function drawStation(s: Station): Promise<void> {
-  const box = EL?.querySelector<HTMLElement>("#meters-station");
+  const box = DOCK;
   if (!box) return;
-  const yearsBtns = [`<button class="tab" type="button" data-win="recent" aria-pressed="${WINDOW === "recent"}">Last ${LIVE_DAYS} days${live(s) ? "" : " of record"}</button>`,
-    ...[...s.years].reverse().map((y) => `<button class="tab" type="button" data-win="${y}" aria-pressed="${WINDOW === y}">${y}</button>`)].join("");
+  overview()?.classList.toggle("meters-full", FULL && ON);
+  fitWidth();
+  const depths = s.bins.filter((b) => b.depth_m != null).map((b) => b.depth_m!);
+  const span = depths.length > 1 ? `, ${Math.round(Math.min(...depths))} to ${Math.round(Math.max(...depths))} m` : depths.length ? ` at ${Math.round(depths[0])} m` : "";
+  // The last 30 days, and the years: a tab each where there are few, else a menu.
+  const recent = `<button class="tab" type="button" data-win="recent" aria-pressed="${WINDOW === "recent"}">Last ${LIVE_DAYS} days${live(s) ? "" : " of record"}</button>`;
+  const yrs = [...s.years].reverse();
+  const yearsBtns = yrs.length <= 4
+    ? recent + yrs.map((y) => `<button class="tab" type="button" data-win="${y}" aria-pressed="${WINDOW === y}">${y}</button>`).join("")
+    : recent + `<label class="meters-year">Year <select class="meters-year-pick"><option value=""${WINDOW === "recent" ? " selected" : ""}>choose</option>` +
+      yrs.map((y) => `<option value="${y}"${WINDOW === y ? " selected" : ""}>${y}</option>`).join("") + `</select></label>`;
   box.innerHTML =
-    `<h3>${escHtml(s.name)}</h3>` +
-    `<p class="note">${escHtml(s.operator)}${s.project ? `, ${escHtml(s.project)}` : ""}. ${live(s) ? "Reporting" : "Stopped"}; records ${day(s.first)} to ${day(s.last)}.` +
-    `${s.url ? ` <a href="${s.url}">The operator's record</a>.` : ""}</p>` + stationCovSvg(s) +
-    `<div class="tabs meters-years" role="group" aria-label="Window">${yearsBtns}</div><p class="note">Loading.</p>`;
+    bar() +
+    `<h2 class="station-group meters-name">${escHtml(s.name)}</h2>` +
+    `<p class="note">${escHtml(s.operator)}${s.project ? `, ${escHtml(s.project)}` : ""}. ${latLon(s)}. ` +
+    `${s.bins.length > 1 ? `${s.bins.length} depths` : "1 depth"}${span}. ${live(s) ? "Reporting" : "Stopped"}; records ${day(s.first)} to ${day(s.last)}.</p>` +
+    stationCovSvg(s) +
+    `<div class="tabs meters-years" role="group" aria-label="Window">${yearsBtns}</div><p class="note meters-wait">Loading.</p>` +
+    nearestHtml(s);
+  hookDock(box, s);
   const own = box.querySelector<SVGSVGElement>(".meters-own");
   own?.addEventListener("click", (ev) => {
     ev.stopPropagation();
@@ -354,35 +611,123 @@ async function drawStation(s: Station): Promise<void> {
       void drawStation(s);
     }),
   );
+  box.querySelector<HTMLSelectElement>(".meters-year-pick")?.addEventListener("change", (ev) => {
+    const v = (ev.target as HTMLSelectElement).value;
+    if (!v) return;
+    WINDOW = Number(v);
+    void drawStation(s);
+  });
   const f = await frame(s);
   if (PICK !== s) return; // another station was opened meanwhile
-  const out = box.querySelector<HTMLElement>("p.note:last-child")!;
+  const out = box.querySelector<HTMLElement>(".meters-wait");
+  if (!out) return;
+  SHOWN = null;
   if (!f || !f.a.some((row) => row.some((v) => v != null))) {
     out.textContent = WINDOW === "recent" ? `No hourly means in the last ${LIVE_DAYS} days of its record.` : `No hourly means in ${WINDOW}.`;
     return;
   }
-  const r = lineBin(s, f);
+  SHOWN = f;
+  const csvBtn = box.querySelector<HTMLButtonElement>(".meters-csv");
+  if (csvBtn) csvBtn.disabled = false;
+  if (LINE < 0 || LINE >= f.bins.length) LINE = lineBin(s, f);
+  if (CMP >= f.bins.length) CMP = -1;
   const rows = f.bins.length;
-  const rowH = rows > 12 ? 6 : rows > 1 ? 10 : 18;
+  const st = binStats(f);
+  const word = f.bins.some((b) => b.dist_m != null) ? "distance from the meter" : "depth";
+  const opts = (sel: number, none: boolean) =>
+    (none ? `<option value="-1"${sel < 0 ? " selected" : ""}>none</option>` : "") +
+    f.bins.map((b, i) => `<option value="${i}"${i === sel ? " selected" : ""}>${escHtml(binShort(b))}</option>`).join("");
   const fig = document.createElement("div");
   fig.innerHTML =
-    `<figure class="fleet-fig"><figcaption>Speed by ${f.bins.some((b) => b.dist_m != null) ? "distance from the meter" : "depth"}, hourly mean (tempo scale, as the map's currents; blank: no reading)</figcaption>` +
-    `<div class="fleet-scroll meters-speed"><svg class="meters-labels" width="${LABEL_W}" height="${rows * rowH}">${binLabels(f)}</svg><canvas></canvas></div></figure>` +
-    `<figure class="fleet-fig"><figcaption>Current ${escHtml(axisText(s))} at ${escHtml(binText(f.bins[r]))}, knots</figcaption><div class="fleet-scroll">${alongSvg(s, f, r)}</div></figure>`;
+    `<figure class="fleet-fig"><figcaption>Speed by ${word}, hourly mean (tempo scale, as the map's currents; blank: no reading)</figcaption>` +
+    `<div class="fleet-scroll meters-speed"><svg class="meters-labels" width="${LABEL_W}" height="${rows * rowHeight(rows)}">${binLabels(f)}</svg><canvas></canvas></div></figure>` +
+    `<figure class="fleet-fig"><figcaption>Current ${escHtml(axisText(s))}, knots</figcaption>` +
+    (rows > 1
+      ? `<div class="meters-pickers"><label><span class="meters-key" style="background:${gold()}"></span>at <select class="meters-line">${opts(LINE, false)}</select></label>` +
+        `<label><span class="meters-key meters-key-cmp"></span>beside it <select class="meters-cmp">${opts(CMP, true)}</select></label></div>`
+      : "") +
+    `<div class="fleet-scroll meters-along">${alongSvg(s, f, LINE, CMP)}</div></figure>` +
+    (FULL && rows > 1 ? eachDepthHtml(s, f, st) : "") +
+    (rows > 1 ? statsHtml(f, st) : "");
   out.replaceWith(fig);
   drawSpeed(fig.querySelector("canvas")!, f);
+  const redrawLine = () => {
+    const el = fig.querySelector<HTMLElement>(".meters-along");
+    if (el) el.innerHTML = alongSvg(s, f, LINE, CMP);
+  };
+  fig.querySelector<HTMLSelectElement>(".meters-line")?.addEventListener("change", (ev) => {
+    LINE = Number((ev.target as HTMLSelectElement).value);
+    redrawLine();
+  });
+  fig.querySelector<HTMLSelectElement>(".meters-cmp")?.addEventListener("change", (ev) => {
+    CMP = Number((ev.target as HTMLSelectElement).value);
+    redrawLine();
+  });
 }
 
-/** Open a station: its last 30 days if it reports, else its last year; or the year of `month` where it holds one. */
+/** The dock's bar: back to all stations, the full station view, copy this view's link, the window as CSV. */
+function hookDock(box: HTMLElement, s: Station): void {
+  hookOpen(box);
+  box.querySelector<HTMLAnchorElement>(".meters-full-link")?.addEventListener("click", (ev) => {
+    if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button !== 0) return; // a new tab or window follows the link
+    ev.preventDefault();
+    ev.stopPropagation();
+    setFull((ev.currentTarget as HTMLElement).dataset.full === "1");
+  });
+  box.querySelector(".meters-back")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    PICK = null;
+    SHOWN = null;
+    if (FULL) setFull(false);
+    renderDock();
+    renderList();
+    void syncMap();
+    HOST?.syncUrl();
+  });
+  const copy = box.querySelector<HTMLButtonElement>(".meters-copy");
+  copy?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    HOST?.syncUrl();
+    void navigator.clipboard?.writeText(location.href).then(() => {
+      copy.textContent = "Link copied";
+      setTimeout(() => (copy.textContent = "Copy link"), 2000);
+    });
+  });
+  box.querySelector(".meters-csv")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    if (!SHOWN) return;
+    const url = URL.createObjectURL(new Blob([csvOf(s, SHOWN)], { type: "text/csv" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${s.id}-${WINDOW === "recent" ? "last-30-days" : WINDOW}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+}
+
+/** Open a station in the dock: its last 30 days if it reports, else its last year; or the year of `month` where it
+ * holds one. */
 async function open(s: Station, scroll = false, month?: number): Promise<void> {
+  if (PICK !== s) {
+    LINE = -1;
+    CMP = -1;
+  }
   PICK = s;
   WINDOW = live(s) || !s.years.length ? "recent" : s.years[s.years.length - 1];
   if (month != null) {
     const held = s.years.find((y) => y >= Math.floor(month / 12)); // years are ascending
     if (held != null) WINDOW = held;
   }
-  await drawStation(s);
-  if (scroll) EL?.querySelector("#meters-station")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  HOST?.syncUrl();
+  void syncMap();
+  renderList();
+  const done = drawStation(s);
+  if (scroll && DOCK) {
+    DOCK.scrollTop = 0;
+    const r = DOCK.getBoundingClientRect();
+    if (r.top < 0 || r.top > window.innerHeight * 0.6) DOCK.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+  await done;
 }
 
 /* ---------- Coverage: hours with a reading per month ---------- */
@@ -423,11 +768,18 @@ const monthCode = (m: number) => `${Math.floor(m / 12)}${String((m % 12) + 1).pa
 /** The months chosen on the coverage strip, first and last (inclusive), or none; a link's `months` sets them. */
 let RANGE: [number, number] | null = null;
 let LINK_READ = false;
+/** The station a link names (`meter=`), opened once the station list has loaded. */
+let LINK_METER: string | null = null;
 
-/** The view's part of the page's address: the chosen months ("months=201401-201506"). */
+/** The view's part of the page's address: the chosen months ("months=201401-201506"), the open station, and the full
+ * station view. */
 export function linkParams(): [string, string][] {
-  if (!RANGE) return [];
-  return [["months", RANGE[0] === RANGE[1] ? monthCode(RANGE[0]) : `${monthCode(RANGE[0])}-${monthCode(RANGE[1])}`]];
+  const out: [string, string][] = [];
+  if (RANGE) out.push(["months", RANGE[0] === RANGE[1] ? monthCode(RANGE[0]) : `${monthCode(RANGE[0])}-${monthCode(RANGE[1])}`]);
+  const id = PICK?.id ?? LINK_METER;
+  if (id) out.push(["meter", id]);
+  if (id && FULL) out.push(["full", "1"]);
+  return out;
 }
 /** The per-station chart lists only the stations inside the map's view. */
 let IN_VIEW = false;
@@ -448,15 +800,16 @@ function setAxis(all: Station[]): void {
   }));
 }
 
-/** Year ticks on the shared axis: every 5 years across more than 15, else every year. */
-function yearTicks(h: number): string {
+/** Year ticks on an axis `width` px wide from x0: every 5 years across more than 15 (or on a narrow axis), else every
+ * year. */
+function yearTicks(h: number, x0: number, width: number): string {
   const y0 = Math.floor(AX.m0 / 12), y1 = Math.floor((AX.m0 + AX.n - 1) / 12);
-  const step = y1 - y0 > 15 ? 5 : 1;
-  const w = PLOT_W / AX.n;
+  const step = y1 - y0 > 15 || width / (y1 - y0 + 1) < 30 ? 5 : 1;
+  const w = width / AX.n;
   let out = "";
   for (let y = Math.ceil(y0 / step) * step; y <= y1; y += step) {
-    const x = COV_L + (y * 12 - AX.m0) * w;
-    if (x < COV_L) continue;
+    const x = x0 + (y * 12 - AX.m0) * w;
+    if (x < x0) continue;
     out += `<line x1="${x}" x2="${x}" y1="0" y2="${h}" class="fleet-rule"/><text x="${x}" y="${h + 11}" text-anchor="middle" class="fleet-tick">${y}</text>`;
   }
   return out;
@@ -479,10 +832,10 @@ function coverageSvg(): string {
   });
   const sel = RANGE ? `<rect class="meters-sel" x="${COV_L + (RANGE[0] - AX.m0) * w}" y="0" width="${(RANGE[1] - RANGE[0] + 1) * w}" height="${h}"/>` : "";
   return `<svg class="fleet-strip meters-cov" viewBox="0 0 ${COV_L + PLOT_W + 4} ${h + 14}" width="${COV_L + PLOT_W + 4}" role="img" aria-label="Stations reporting per month, by source">` +
-    `${yearTicks(h)}${rows}<rect class="meters-sel meters-drag" x="0" y="0" width="0" height="${h}" visibility="hidden"/>${sel}</svg>`;
+    `${yearTicks(h, COV_L, PLOT_W)}${rows}<rect class="meters-sel meters-drag" x="0" y="0" width="0" height="${h}" visibility="hidden"/>${sel}</svg>`;
 }
 
-/** The month under a pointer on a strip drawn on the shared axis (clamped to it). */
+/** The month under a pointer on the coverage strip (clamped to it). */
 function monthAt(el: Element, clientX: number): number {
   const r = el.getBoundingClientRect();
   const vb = COV_L + PLOT_W + 4;
@@ -491,11 +844,20 @@ function monthAt(el: Element, clientX: number): number {
 }
 
 function readout(text: string): void {
-  const el = EL?.querySelector<HTMLElement>("#meters-readout");
+  const el = document.getElementById("meters-readout");
   if (el) el.textContent = text;
 }
 
-const READOUT_HELP = "Point at a month for its stations. Drag across months (or click one) to list the stations holding readings in them; the map then shows only those.";
+const READOUT_HELP = "Point at a month for its stations. Drag across months (or click one) to keep the stations holding readings in them, on the map and in the list.";
+
+/** A range chosen or cleared: the dock, the list, the month-by-month chart and the map follow. */
+function rangeChanged(): void {
+  renderDock();
+  renderList();
+  drawEach();
+  void syncMap();
+  HOST?.syncUrl();
+}
 
 function hookCoverage(svg: SVGSVGElement): void {
   const drag = svg.querySelector<SVGRectElement>(".meters-drag")!;
@@ -526,27 +888,8 @@ function hookCoverage(svg: SVGSVGElement): void {
     const m = monthAt(svg, e.clientX);
     RANGE = from <= m ? [from, m] : [m, from];
     from = null;
-    render();
-    void syncMap();
-    HOST?.syncUrl();
+    rangeChanged();
   });
-}
-
-/** The stations holding readings in the chosen months, by source, with their hours there. */
-function rangeHtml(all: Station[]): string {
-  if (!RANGE) return "";
-  const [a, b] = RANGE;
-  const span = a === b ? mText(a) : `${mText(a)} to ${mText(b)}`;
-  const hit = all.map((s) => [s, hoursIn(s, a, b)] as const).filter(([, h]) => h);
-  const open = hit.length <= 40;
-  const groups = SOURCES.map(([src]) => {
-    const mine = hit.filter(([s]) => s.src === src).sort((p, q) => q[1] - p[1]);
-    if (!mine.length) return "";
-    const items = mine.map(([s, h]) => `<li><button type="button" class="meters-open" data-id="${s.id}" data-month="${a}">${escHtml(s.name)}</button> <small>${h.toLocaleString("en-US")} h</small></li>`).join("");
-    return `<details class="meters-ended"${open ? " open" : ""}><summary>${escHtml(srcName(src))}: ${mine.length}</summary><ul>${items}</ul></details>`;
-  }).join("");
-  return `<div class="meters-range"><p class="note">Readings in ${span}: ${hit.length} station${hit.length === 1 ? "" : "s"}, each with its hours holding a reading. ` +
-    `<button type="button" class="meters-clear">Show all stations</button></p>${groups}</div>`;
 }
 
 /** Rows of the per-station chart: per source, a header, then its stations by first month. */
@@ -588,7 +931,7 @@ function drawEach(): void {
     top += "head" in r ? headH : rowH;
   }
   EACH = { rows, rowH, y };
-  const width = EACH_L + PLOT_W + 4;
+  const width = EACH_L + EACH_W + 4;
   const ratio = window.devicePixelRatio || 1;
   box.innerHTML = `<canvas></canvas>`;
   const canvas = box.querySelector("canvas")!;
@@ -598,11 +941,10 @@ function drawEach(): void {
   canvas.style.height = `${top + 14}px`;
   const g = canvas.getContext("2d")!;
   g.scale(ratio, ratio);
-  const css = getComputedStyle(document.documentElement);
-  const ink = css.getPropertyValue("--dim").trim() || "#888888";
-  const w = PLOT_W / AX.n;
+  const ink = dim();
+  const w = EACH_W / AX.n;
   // year rules and labels
-  g.strokeStyle = css.getPropertyValue("--chart-rule").trim() || "rgba(128,128,128,0.3)";
+  g.strokeStyle = css("--chart-rule", "rgba(128,128,128,0.3)");
   g.fillStyle = ink;
   g.font = "9px ui-monospace, monospace";
   g.textAlign = "center";
@@ -618,7 +960,7 @@ function drawEach(): void {
     g.fillText(String(yr), x, top + 11);
   }
   if (RANGE) {
-    g.fillStyle = css.getPropertyValue("--chart-rule").trim() || "rgba(128,128,128,0.3)";
+    g.fillStyle = css("--chart-rule", "rgba(128,128,128,0.3)");
     g.fillRect(EACH_L + (RANGE[0] - AX.m0) * w, 0, (RANGE[1] - RANGE[0] + 1) * w, top);
   }
   const fill = gold();
@@ -658,12 +1000,13 @@ function drawEach(): void {
     if (k < 0) return null;
     const r = EACH.rows[k];
     if ("head" in r) return null;
-    return { s: r.s, m: AX.m0 + Math.max(0, Math.min(AX.n - 1, Math.floor((px / PLOT_W) * AX.n))) };
+    return { s: r.s, m: AX.m0 + Math.max(0, Math.min(AX.n - 1, Math.floor((px / EACH_W) * AX.n))) };
   };
+  const tip = EL?.querySelector<HTMLElement>("#meters-each-readout");
   canvas.addEventListener("mousemove", (e) => {
     const hit = at(e);
     canvas.style.cursor = hit ? "pointer" : "";
-    if (hit) readout(`${hit.s.name} (${SHORT[hit.s.src]}), ${mText(hit.m)}: ${hoursAt(hit.s, hit.m).toLocaleString("en-US")} of ${mHours(hit.m)} hours with a reading.`);
+    if (hit && tip) tip.textContent = `${hit.s.name} (${SHORT[hit.s.src]}), ${mText(hit.m)}: ${hoursAt(hit.s, hit.m).toLocaleString("en-US")} of ${mHours(hit.m)} hours with a reading.`;
   });
   canvas.addEventListener("click", (e) => {
     const hit = at(e);
@@ -684,7 +1027,8 @@ function stationCovSvg(s: Station): string {
     if (hrs) cells += `<rect x="${(LABEL_W + i * w).toFixed(2)}" y="1" width="${(w + 0.4).toFixed(2)}" height="${h - 2}" fill="${fill}" fill-opacity="${(0.25 + 0.75 * Math.min(1, hrs / mHours(f + i))).toFixed(2)}"><title>${mText(f + i)}: ${hrs} of ${mHours(f + i)} hours</title></rect>`;
   });
   let tk = "";
-  const yEvery = n > 180 ? 5 : n > 48 ? 2 : 1;
+  const years = n / 12;
+  const yEvery = years > 15 || PLOT_W / years < 26 ? 5 : years > 4 || PLOT_W / years < 40 ? 2 : 1;
   for (let m = f; m < f + n; m++) {
     const yr = Math.floor(m / 12);
     if (m % 12 === 0 && yr % yEvery === 0) tk += `<line x1="${LABEL_W + (m - f) * w}" x2="${LABEL_W + (m - f) * w}" y1="0" y2="${h}" class="fleet-rule"/><text x="${LABEL_W + (m - f) * w}" y="${h + 11}" text-anchor="middle" class="fleet-tick">${yr}</text>`;
@@ -695,60 +1039,13 @@ function stationCovSvg(s: Station): string {
     `${tk}${cells}</svg></div></figure>`;
 }
 
-/* ---------- Panel ---------- */
+/* ---------- The dock and the panel ---------- */
 
 const TITLE = "Current meters and profilers";
 
-function render(): void {
-  if (!EL || !DOC) return;
-  const all = DOC.stations;
-  const on = all.filter(live).sort((a, b) => a.name.localeCompare(b.name));
-  const off = all.filter((s) => !live(s));
-  const wasOpen = !!EL.querySelector<HTMLDetailsElement>(".meters-each")?.open;
-  setAxis(all);
-  EL.innerHTML =
-    `<h2 class="station-group">${TITLE}</h2>` +
-    `<p class="note">${all.length} stations that measured or measure the current on the shelf: ${on.length} reporting now (gold on the map) and ${off.length} stopped (gray rings). ` +
-    `Hourly means of each station's readings, split along its axis (the flood direction for CO-OPS meters, true north for the others) and across it. A missing hour is left blank. Open a station from the list or the map.</p>` +
-    `<figure class="fleet-fig"><figcaption>Stations holding readings per month, by source (darker: more stations)</figcaption>` +
-    `<div class="fleet-scroll">${coverageSvg()}</div></figure>` +
-    `<p class="note meters-readout" id="meters-readout" aria-live="polite">${READOUT_HELP}</p>` +
-    rangeHtml(all) +
-    `<details class="meters-each"${wasOpen ? " open" : ""}><summary>Each station, month by month</summary>` +
-    `<p class="note"><label><input type="checkbox" class="meters-inview"${IN_VIEW ? " checked" : ""}> Only the stations in the map's view</label>. ` +
-    `Darker: more of the month's hours hold a reading. Point at a row for its station; click to open it at that month's year.</p>` +
-    `<div class="fleet-scroll" id="meters-each-plot"></div></details>` +
-    `<section id="meters-station" class="meters-station"></section>` +
-    `<div class="fleet-scroll">${liveTable(on)}</div>` +
-    `<h3>Stopped</h3>${endedHtml(off)}`;
-  EL.querySelectorAll<HTMLButtonElement>(".meters-open").forEach((b) =>
-    b.addEventListener("click", (ev) => {
-      ev.stopPropagation(); // the sections' own tab handler expects a station around a tab
-      const s = all.find((x) => x.id === b.dataset.id);
-      if (s) void open(s, true, b.dataset.month ? Number(b.dataset.month) : undefined);
-    }),
-  );
-  hookCoverage(EL.querySelector<SVGSVGElement>(".meters-cov")!);
-  EL.querySelector(".meters-clear")?.addEventListener("click", (ev) => {
-    ev.stopPropagation();
-    RANGE = null;
-    render();
-    void syncMap();
-    HOST?.syncUrl();
-  });
-  EL.querySelector(".meters-each")?.addEventListener("toggle", () => drawEach());
-  EL.querySelector<HTMLInputElement>(".meters-inview")?.addEventListener("change", (ev) => {
-    IN_VIEW = (ev.target as HTMLInputElement).checked;
-    drawEach();
-  });
-  drawEach();
-  if (PICK) void drawStation(PICK);
-  HOST?.redrawStatus();
-}
-
-/** The status column in the Current meters view: stations per source, reporting and stopped. */
-export function statusHtml(): string {
-  if (!DOC) return `<p class="note">Loading the current meters.</p>`;
+/** The stations per source, reporting and stopped. */
+function sourcesTable(): string {
+  if (!DOC) return "";
   const rows = SOURCES.map(([src, name]) => {
     const mine = DOC!.stations.filter((s) => s.src === src);
     if (!mine.length) return "";
@@ -756,35 +1053,160 @@ export function statusHtml(): string {
     const first = mine.map((s) => s.first).filter((d): d is string => !!d).sort()[0];
     return `<tr><th scope="row">${escHtml(name)}</th><td>${on}</td><td>${mine.length - on}</td><td>${first ? first.slice(0, 4) : ""}</td></tr>`;
   }).join("");
-  return `<div class="fleet-scroll"><table class="fleet-table"><caption>Current meters and profilers by source</caption>` +
+  return `<div class="fleet-scroll"><table class="fleet-table"><caption>Stations by source</caption>` +
     `<thead><tr><th>Source</th><th>Reporting</th><th>Stopped</th><th>Since</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
-/** Show or hide the view: its panel in `el` (the page's section area) and its map layers. */
-export async function show(on: boolean, el: HTMLElement | null, host: { syncUrl(): void; redrawStatus(): void; months?: string | null }): Promise<void> {
+/** The dock: the open station, or with none open, what the view holds, the sources and the coverage strip. */
+function renderDock(): void {
+  if (!DOCK || !DOC) return;
+  if (PICK) {
+    void drawStation(PICK);
+    return;
+  }
+  overview()?.classList.remove("meters-full");
+  fitWidth();
+  const all = DOC.stations;
+  const on = all.filter(live).length;
+  const span = RANGE ? (RANGE[0] === RANGE[1] ? mText(RANGE[0]) : `${mText(RANGE[0])} to ${mText(RANGE[1])}`) : "";
+  const hit = RANGE ? all.filter((s) => hoursIn(s, RANGE![0], RANGE![1])).length : 0;
+  DOCK.innerHTML =
+    `<h2 class="station-group">${TITLE}</h2>` +
+    `<p class="note">${all.length} stations that measured or measure the current on the shelf: ${on} reporting now (gold on the map) and ${all.length - on} stopped (gray rings). ` +
+    `Hourly means of each station's readings, split along its axis (the flood direction for CO-OPS meters, true north for the others) and across it. A missing hour is left blank. ` +
+    `Open a station from the map or the list under it; it opens here.</p>` +
+    sourcesTable() +
+    `<figure class="fleet-fig"><figcaption>Stations holding readings per month, by source (darker: more stations)</figcaption><div class="fleet-scroll">${coverageSvg()}</div></figure>` +
+    `<p class="note meters-readout" id="meters-readout" aria-live="polite">${READOUT_HELP}</p>` +
+    (RANGE ? `<p class="note">Readings in ${span}: ${hit} station${hit === 1 ? "" : "s"}, on the map and in the list. <button type="button" class="meters-clear">Show all stations</button></p>` : "");
+  hookCoverage(DOCK.querySelector<SVGSVGElement>(".meters-cov")!);
+  DOCK.querySelector(".meters-clear")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    RANGE = null;
+    rangeChanged();
+  });
+}
+
+/** The section below the overview: the stations month by month (the list is under the map, the station beside it). */
+function render(): void {
+  if (!EL || !DOC) return;
+  const wasOpen = !!EL.querySelector<HTMLDetailsElement>(".meters-each")?.open;
+  setAxis(DOC.stations);
+  EL.innerHTML =
+    `<h2 class="station-group">${TITLE}: each station's record</h2>` +
+    `<details class="meters-each"${wasOpen ? " open" : ""}><summary>Each station, month by month</summary>` +
+    `<p class="note"><label><input type="checkbox" class="meters-inview"${IN_VIEW ? " checked" : ""}> Only the stations in the map's view</label>. ` +
+    `Darker: more of the month's hours hold a reading. Point at a row for its station; click to open it at that month's year.</p>` +
+    `<p class="note" id="meters-each-readout" aria-live="polite"></p>` +
+    `<div class="fleet-scroll" id="meters-each-plot"></div></details>`;
+  EL.querySelector(".meters-each")?.addEventListener("toggle", () => drawEach());
+  EL.querySelector<HTMLInputElement>(".meters-inview")?.addEventListener("change", (ev) => {
+    IN_VIEW = (ev.target as HTMLInputElement).checked;
+    drawEach();
+  });
+  renderList();
+  drawEach();
+  renderDock();
+}
+
+/** The status column is the dock's place in this view (the dock holds the sources): nothing to draw there. */
+export function statusHtml(): string {
+  return "";
+}
+
+/** The dock beside the map, in the status column's place, and the list under the map in its column: kept by this
+ * module and shown only while the view is on (site.css: .meters-on). */
+function dock(): void {
+  if (!LISTBOX?.isConnected) {
+    const col = document.querySelector<HTMLElement>(".map-col");
+    if (col) {
+      LISTBOX = document.createElement("section");
+      LISTBOX.id = "meters-list";
+      LISTBOX.className = "meters-list";
+      LISTBOX.setAttribute("aria-label", "Current meters: the stations");
+      col.append(LISTBOX);
+    }
+  }
+  if (DOCK?.isConnected) return;
+  const status = document.getElementById("status");
+  if (!status) return;
+  DOCK = document.createElement("section");
+  DOCK.id = "meters-dock";
+  DOCK.className = "meters-dock";
+  DOCK.setAttribute("aria-label", "Current meters: the open station, or all stations");
+  status.after(DOCK);
+}
+
+let WIDTH_SEEN = 0;
+let RESIZE: ReturnType<typeof setTimeout> | undefined;
+/** The dock's plots follow its width: redraw once a resize settles. */
+function onResize(): void {
+  clearTimeout(RESIZE);
+  RESIZE = setTimeout(() => {
+    const w = DOCK?.clientWidth ?? 0;
+    if (!ON || !w || w === WIDTH_SEEN) return;
+    WIDTH_SEEN = w;
+    renderDock();
+  }, 200);
+}
+let LISTENING = false;
+
+/** Show or hide the view: its dock beside the map, its list under it, its chart in `el` (the page's section area) and
+ * its map layers. */
+export async function show(on: boolean, el: HTMLElement | null, host: { syncUrl(): void; redrawStatus(): void; months?: string | null; meter?: string | null; full?: string | null }): Promise<void> {
   ON = on;
   HOST = host;
   if (!LINK_READ) {
     LINK_READ = true;
     RANGE = parseMonths(host.months ?? null); // the page's link, once
+    LINK_METER = host.meter ?? null;
+    FULL = !!LINK_METER && host.full === "1";
+  }
+  if (!LISTENING) {
+    LISTENING = true;
+    window.addEventListener("resize", onResize);
   }
   // The stations' pins hide while the view is on: its own dots include every buoy that carried a current meter.
   document.documentElement.classList.toggle("meters-on", on);
   if (!on) {
+    if (overview()?.classList.contains("meters-full")) {
+      overview()?.classList.remove("meters-full");
+      refit();
+    }
     if (DOC) void syncMap();
     return;
   }
   EL = el;
-  if (EL && !DOC) EL.innerHTML = `<h2 class="station-group">${TITLE}</h2><p class="note">Loading.</p>`;
+  dock();
+  if (DOCK && !DOC) DOCK.innerHTML = `<h2 class="station-group">${TITLE}</h2><p class="note">Loading.</p>`;
   try {
     await load();
   } catch (err) {
     console.error(err);
-    if (EL) EL.innerHTML = `<h2 class="station-group">${TITLE}</h2><p class="note">The current meters' station list is unavailable.</p>`;
+    if (DOCK) DOCK.innerHTML = `<h2 class="station-group">${TITLE}</h2><p class="note">The current meters' station list is unavailable.</p>`;
     return;
   }
   if (!ON) return;
+  if (LINK_METER) {
+    const s = DOC?.stations.find((x) => x.id === LINK_METER);
+    LINK_METER = null;
+    if (s) {
+      PICK = s;
+      WINDOW = live(s) || !s.years.length ? "recent" : s.years[s.years.length - 1];
+      // With months chosen, the year of the last one, unless a reporting station's months reach last month.
+      const y = RANGE ? Math.floor(RANGE[1] / 12) : null;
+      if (RANGE && y != null && s.years.includes(y) && !(live(s) && RANGE[1] >= thisMonth() - 1)) WINDOW = y;
+    } else FULL = false;
+  }
+  if (FULL) {
+    overview()?.classList.add("meters-full");
+    refit();
+  }
   render();
+  WIDTH_SEEN = DOCK?.clientWidth ?? 0;
   await syncMap();
-  if (RANGE) host.syncUrl(); // a linked range clamped to this month reads back as it stands
+  if (FULL) void locate();
+  renderList(); // the map's bounds are known now
+  host.redrawStatus();
+  if (RANGE || PICK) host.syncUrl(); // a linked range clamped to this month reads back as it stands
 }

@@ -15,6 +15,7 @@ from lhzn_blue_jobs import shelf_mur as sm
 from lhzn_blue_jobs import tiles
 from lhzn_blue_jobs.build import Store
 
+REVISIONS = sm.revisions  # the real CMR query; the autouse fixture stands it in
 GRID = {"lon0": -71.0, "lat0": 40.0, "dlon": 0.01, "dlat": 0.01, "nx": 4, "ny": 3}
 
 
@@ -31,6 +32,7 @@ def answering(monkeypatch):
             return None
 
     monkeypatch.setattr(coastwatch_guard.requests, "get", lambda url, **kw: Ok())
+    monkeypatch.setattr(sm, "revisions", lambda first, last: {})  # no CMR unless a test gives revisions
     yield
     coastwatch_guard.reset()
 
@@ -305,3 +307,151 @@ def test_etopo_fails_when_every_server_fails(monkeypatch):
     monkeypatch.setattr(sm, "_etopo_from", from_)
     with pytest.raises(RuntimeError, match="every server failed"):
         sm.etopo([-70.5, 40.0, -70.4, 40.1])
+
+
+def _daily(monkeypatch, shift: dict | None = None):
+    """MUR read as at a day's 09:00 analysis (age 0), its value 10 C plus the day of the month plus ``shift[day]``;
+    returns the days read (YYYYMMDD)."""
+    lon = -71.0 + 0.01 * np.arange(4)
+    lat = 40.0 + 0.01 * np.arange(3)
+    read = []
+
+    def composite(ids, bbox, end, days):
+        t = pd.Timestamp(end)
+        day = f"{t:%Y%m%d}"
+        read.append(day)
+        value = np.full((3, 4), 10.0 + t.day + (shift or {}).get(day, 0.0), dtype=np.float32)
+        age = np.full((3, 4), (t - t.normalize()).total_seconds() / 86400 - 0.375, dtype=np.float32)  # 0 at 09:00
+        ds = xr.Dataset({"value": (("lat", "lon"), value, {"units": "degC"}), "age_days": (("lat", "lon"), age)}, coords={"lat": lat, "lon": lon})
+        ds.attrs.update(products="sst_mur_podaac", attribution="NASA JPL MUR SST, via NASA PO.DAAC")
+        return ds
+
+    from forcingkit.fetchers import coastwatch
+
+    monkeypatch.setattr(coastwatch, "composite", composite)
+    monkeypatch.setattr(sm, "etopo", lambda bbox: (-71.0025 + 0.005 * np.arange(8), 39.9975 + 0.005 * np.arange(6), np.full((6, 8), -20.0)))
+    return read
+
+
+def _sst(ts, file):
+    return float(np.nanmean(np.asarray(tiles.decode_values(ts.get(f"shelf/v1/{file}"))["sst"])))
+
+
+def test_the_newest_day_is_named_by_its_cmr_revision(tmp_path, monkeypatch):
+    _daily(monkeypatch)
+    monkeypatch.setattr(sm, "revisions", lambda first, last: {"20261210": 2})
+    ts = tiles.TileStore(str(tmp_path / "tiles"))
+    assert sm.publish(Store(str(tmp_path / "out")), pd.Timestamp("2026-12-10 09:00", tz="UTC"), ts) == []
+    latest = json.loads(ts.get(sm.LATEST))
+    assert latest["file"] == "sst/days/20261210/mur.r2.bin"
+    assert latest["files"] == {"2026-12-10": "sst/days/20261210/mur.r2.bin"} and latest["revisions"] == {"2026-12-10": 2}
+    assert ts.get("shelf/v1/sst/days/20261210/mur.bin") is None
+
+
+def test_a_day_posted_again_is_read_again_and_the_old_file_goes_a_run_later(tmp_path, monkeypatch):
+    _daily(monkeypatch)
+    ts = tiles.TileStore(str(tmp_path / "tiles"))
+    store = Store(str(tmp_path / "out"))
+    revs = {"20261210": 2}
+    monkeypatch.setattr(sm, "revisions", lambda first, last: dict(revs))
+    sm.publish(store, pd.Timestamp("2026-12-10 09:00", tz="UTC"), ts)
+    assert _sst(ts, "sst/days/20261210/mur.r2.bin") == pytest.approx(20.0)
+
+    read = _daily(monkeypatch, shift={"20261210": 0.5})  # the 10th's analysis, posted again a day later
+    revs.update({"20261210": 4, "20261211": 2})
+    assert sm.publish(store, pd.Timestamp("2026-12-11 09:00", tz="UTC"), ts) == []
+    assert read == ["20261211", "20261210"]  # the newest day, then the 10th again, at its analysis time
+    latest = json.loads(ts.get(sm.LATEST))
+    assert latest["days"] == ["2026-12-10", "2026-12-11"] and latest["file"] == "sst/days/20261211/mur.r2.bin"
+    assert latest["files"]["2026-12-10"] == "sst/days/20261210/mur.r4.bin" and latest["revisions"]["2026-12-10"] == 4
+    assert latest["extents"]["2026-12-10"] == [20.5, 20.5]
+    assert _sst(ts, latest["files"]["2026-12-10"]) == pytest.approx(20.5)
+    assert latest["superseded"] == ["sst/days/20261210/mur.r2.bin"]
+    assert ts.get("shelf/v1/sst/days/20261210/mur.r2.bin") is not None  # a page holding the old index still reads it
+
+    read.clear()
+    sm.publish(store, pd.Timestamp("2026-12-11 15:00", tz="UTC"), ts)  # nothing posted again: only the deletion
+    latest = json.loads(ts.get(sm.LATEST))
+    assert ts.get("shelf/v1/sst/days/20261210/mur.r2.bin") is None and latest["superseded"] == []
+    assert read == ["20261211"]
+
+
+def test_a_day_without_a_revision_is_read_again_once_cmr_answers(tmp_path, monkeypatch):
+    _daily(monkeypatch)
+    ts = tiles.TileStore(str(tmp_path / "tiles"))
+    store = Store(str(tmp_path / "out"))
+
+    def down(first, last):
+        raise requests.ConnectionError("CMR down")
+
+    monkeypatch.setattr(sm, "revisions", down)
+    assert sm.publish(store, pd.Timestamp("2026-12-10 09:00", tz="UTC"), ts) == []  # an outage: a warning, not a fault
+    assert json.loads(ts.get(sm.LATEST))["file"] == "sst/days/20261210/mur.bin"  # still written
+
+    monkeypatch.setattr(sm, "revisions", lambda first, last: {"20261210": 6})
+    assert sm.publish(store, pd.Timestamp("2026-12-10 15:00", tz="UTC"), ts) == []
+    latest = json.loads(ts.get(sm.LATEST))
+    assert latest["file"] == "sst/days/20261210/mur.r6.bin" and latest["superseded"] == ["sst/days/20261210/mur.bin"]
+
+
+def test_revisions_are_capped_per_run_the_furthest_behind_first(tmp_path, monkeypatch):
+    read = _daily(monkeypatch)
+    ts = tiles.TileStore(str(tmp_path / "tiles"))
+    store = Store(str(tmp_path / "out"))
+    days = [f"202612{d:02d}" for d in range(1, 9)]
+    first = {d: 18 - 2 * i for i, d in enumerate(days)}  # older days further along, as MUR's are
+    for d in days:
+        monkeypatch.setattr(sm, "revisions", lambda a, b, d=d: {d: first[d]})
+        sm.publish(store, pd.Timestamp(d, tz="UTC") + pd.Timedelta(hours=9), ts)
+    read.clear()
+    # Every day posted again: the 1st by 1 revision, the 8th by 8.
+    monkeypatch.setattr(sm, "revisions", lambda a, b: {d: first[d] + i + 1 for i, d in enumerate(days)})
+    monkeypatch.setattr(sm, "REVISE_PER_RUN", 3)
+    sm.publish(store, pd.Timestamp("2026-12-08 15:00", tz="UTC"), ts)
+    assert read == ["20261208", "20261208", "20261207", "20261206"]  # the newest (held), then the three furthest behind
+
+
+def test_a_revision_read_that_fails_keeps_the_held_file(tmp_path, monkeypatch):
+    _daily(monkeypatch)
+    ts = tiles.TileStore(str(tmp_path / "tiles"))
+    store = Store(str(tmp_path / "out"))
+    monkeypatch.setattr(sm, "revisions", lambda a, b: {"20261210": 2})
+    sm.publish(store, pd.Timestamp("2026-12-10 09:00", tz="UTC"), ts)
+    before = ts.get(sm.LATEST)
+    from forcingkit.fetchers import coastwatch
+
+    real = coastwatch.composite
+
+    def flaky(ids, bbox, end, days):
+        if pd.Timestamp(end).hour == 9 and pd.Timestamp(end).day == 10:
+            raise ConnectionError("PO.DAAC HTTP 500")
+        return real(ids, bbox, end, days)
+
+    monkeypatch.setattr(coastwatch, "composite", flaky)
+    monkeypatch.setattr(sm, "revisions", lambda a, b: {"20261210": 4})
+    assert sm.publish(store, pd.Timestamp("2026-12-10 15:00", tz="UTC"), ts) == []  # an outage: tried again next run
+    assert ts.get(sm.LATEST) == before
+
+
+def test_revisions_reads_cmr_s_revision_ids(monkeypatch):
+    asked = {}
+
+    class Reply:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"items": [
+                {"meta": {"revision-id": 8}, "umm": {"GranuleUR": "20261211090000-JPL-L4_GHRSST-SSTfnd-MUR-GLOB-v02.0-fv04.1"}},
+                {"meta": {"revision-id": 2}, "umm": {"GranuleUR": "20261214090000-JPL-L4_GHRSST-SSTfnd-MUR-GLOB-v02.0-fv04.1"}},
+            ]}
+
+    def get(url, params=None, headers=None, timeout=None):
+        asked.update(url=url, **params)
+        return Reply()
+
+    monkeypatch.setattr(requests, "get", get)
+    out = REVISIONS(pd.Timestamp("2026-12-05", tz="UTC"), pd.Timestamp("2026-12-15 03:00", tz="UTC"))
+    assert out == {"20261211": 8, "20261214": 2}
+    assert asked["url"].endswith("/granules.umm_json") and asked["collection_concept_id"] == "C1996881146-POCLOUD"
+    assert asked["temporal"] == "2026-12-05T00:00:00Z,2026-12-15T23:59:59Z"

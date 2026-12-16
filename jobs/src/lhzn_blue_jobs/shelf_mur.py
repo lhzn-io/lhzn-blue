@@ -15,19 +15,33 @@ Each run reads the last ``WINDOW_DAYS`` of MUR (fields.RASTERS's window for SST:
 age) and names the result by the newest analysis day in it. A day already in the store is not written again, so the
 job's four runs a day write once a day, when MUR posts a new analysis (about a day behind).
 
+MUR posts each day's analysis again as later observations arrive: in NASA's CMR a granule's revision id rises by
+about two a day for nine days, then settles (checked 2026-12-15; the first 12-11 analysis differed from the settled one
+by 0.35 C on average, up to 3.3 C). Each run asks CMR once for the revisions of the last ``REVISE_DAYS`` and reads
+again, from the newest revision, each held day whose revision has moved on (at most ``REVISE_PER_RUN`` a run, the
+furthest behind first). A day's file is named by its revision, so every file stays immutable and the index names the
+current one; a superseded file is deleted on the next run that rewrites the index, after the index's 5 minutes have
+passed for any page that read the old name. Without CMR the run writes the newest day as before, as ``mur.bin``, and
+revises nothing.
+
 Published layout (under ``shelf/v1/``):
 
-- ``sst/days/<YYYYMMDD>/mur.bin``: a values blob (tiles.encode_values) over the grid's pixels, row-major from the
-  south-west: ``sst`` (deg C, rounded to 0.01) as a static uint16 field (65535 where there is no value: land,
-  outside the box) and ``age`` (days since the pixel's analysis at the run that wrote it) as one uint8 step.
-  Immutable; ``KEEP_DAYS`` kept (two years). The page reads a past day's file when the time bar moves to it.
+- ``sst/days/<YYYYMMDD>/mur.r<revision>.bin`` (``mur.bin`` for a day written without a revision: the backfill's
+  settled days, days written before 2026-12-15, a run without CMR): a values blob (tiles.encode_values) over the
+  grid's pixels, row-major from the south-west: ``sst`` (deg C, rounded to 0.01) as a static uint16 field (65535
+  where there is no value: land, outside the box) and ``age`` (days since the pixel's analysis at the run that wrote
+  it) as one uint8 step. Immutable; ``KEEP_DAYS`` kept (two years). The page reads a past day's file when the time
+  bar moves to it.
 - ``sst-latest.json`` (5 minutes): ``{schema, generated_at, day, time, file, grid, window_days, units, products,
-  source, attribution, water, days, extents}``; ``grid`` as fields.raster's (south-west pixel center, spacing, size);
-  ``days`` the days held, oldest first; ``extents`` each held day's lowest and highest temperature (deg C), so the
-  page's color range over the days held needs no day file but the one shown.
+  source, attribution, water, days, extents, files, revisions, superseded}``; ``grid`` as fields.raster's (south-west
+  pixel center, spacing, size); ``days`` the days held, oldest first; ``extents`` each held day's lowest and highest
+  temperature (deg C), so the page's color range over the days held needs no day file but the one shown; ``files``
+  and ``revisions`` each revised day's file and CMR revision (a day absent from ``files`` is at ``mur.bin``);
+  ``superseded`` the files replaced by the last revisions, deleted by the next run that writes the index.
 
-R2 writes: 2 on the run that finds a new day, none otherwise; the mask's first computation 1 more. No Workers KV.
-``backfill`` (``shelf-mur --span FIRST:LAST``, by hand) fills past days: one write a day, one for the index.
+R2 writes: 2 on the run that finds a new day, none otherwise; 1 for each revised day and 1 for the index on a run
+that revises (about nine a day, once MUR's daily reposts are in); the mask's first computation 1 more. No Workers
+KV. ``backfill`` (``shelf-mur --span FIRST:LAST``, by hand) fills past days: one write a day, one for the index.
 """
 
 from __future__ import annotations
@@ -55,6 +69,8 @@ SST_STEP = 0.01  # deg C, fields.RASTERS["sst"]
 KEEP_DAYS = 731  # two years, for the time bar's date field
 LATEST_S = 300
 IMMUTABLE_S = 365 * 86400
+REVISE_DAYS = 10  # MUR's reposts of a day end about nine days after it (CMR revision ids, checked 2026-12-15)
+REVISE_PER_RUN = 5  # days read again in one run; the job's four runs a day cover the nine reposted each day
 # ETOPO 2022 on two NOAA ERDDAP servers, tried in order: NOAA OceanWatch (Pacific Islands Fisheries Science Center),
 # whose copy runs 0 to 360 degrees east, then NOAA CoastWatch (West Coast Node), -180 to 180, which refuses
 # connections from some cloud networks. The two return the same values (checked 2026-12-14).
@@ -185,7 +201,12 @@ def _extent(value: np.ndarray) -> list[float] | None:
     return [round(float(v.min()), 2), round(float(v.max()), 2)] if v.size else None
 
 
-def _extents(ts: tiles.TileStore, days: list[str], known: dict) -> dict:
+def _day_file(day: str, revision: int | None = None) -> str:
+    """A day's file under ``shelf/v1/``: named by its CMR revision, or ``mur.bin`` without one."""
+    return f"sst/days/{day}/mur.r{revision}.bin" if revision else f"sst/days/{day}/mur.bin"
+
+
+def _extents(ts: tiles.TileStore, days: list[str], known: dict, files: dict | None = None) -> dict:
     """Each held day's extent, from the index where it is already listed, else from the day's file (once)."""
     out = {}
     for d in days:
@@ -193,7 +214,7 @@ def _extents(ts: tiles.TileStore, days: list[str], known: dict) -> dict:
         if k in known:
             out[k] = known[k]
             continue
-        blob = ts.get(f"{BASE}/days/{d}/mur.bin")
+        blob = ts.get(f"shelf/v1/{(files or {}).get(k) or _day_file(d)}")
         if blob:
             out[k] = _extent(tiles.decode_values(blob)["sst"])
     return out
@@ -224,23 +245,44 @@ def _fetch(ts: tiles.TileStore, end: datetime) -> tuple:
     return f"{newest:%Y%m%d}", newest, value, age, _grid(lon, lat), ds
 
 
-def _put_day(ts: tiles.TileStore, day: str, value: np.ndarray, age: np.ndarray, grid: dict) -> np.ndarray:
+def _put_day(
+    ts: tiles.TileStore, day: str, value: np.ndarray, age: np.ndarray, grid: dict, revision: int | None = None
+) -> tuple[np.ndarray, str]:
+    """The day's file, cut to the water: (the values written, the file under ``shelf/v1/``)."""
     water = _mask(ts, grid)
     value = value.copy()
     age = age.copy()
     value[~water] = np.nan
     age[~np.isfinite(value)] = np.nan
-    ts.put(f"{BASE}/days/{day}/mur.bin", encode(value, age), IMMUTABLE_S, immutable=True)
-    log.info("shelf sst: MUR %s, %d of %d pixels water with a value", day, int(np.isfinite(value).sum()), value.size)
-    return value
+    file = _day_file(day, revision)
+    ts.put(f"shelf/v1/{file}", encode(value, age), IMMUTABLE_S, immutable=True)
+    log.info(
+        "shelf sst: MUR %s (revision %s), %d of %d pixels water with a value",
+        day, revision or "unknown", int(np.isfinite(value).sum()), value.size,
+    )
+    return value, file
+
+
+REVISION_KEYS = ("files", "revisions", "superseded")
 
 
 def _put_latest(ts: tiles.TileStore, base: dict, held: list[str], known: dict, newest_value: np.ndarray | None = None) -> None:
-    """The index: ``base`` (the newest day's fields) with the days held and each day's extent."""
+    """The index: ``base`` (the newest day's fields, with any ``files``, ``revisions`` and ``superseded``) with the
+    days held and each day's extent; ``files`` and ``revisions`` are kept to the days held."""
     days = sorted(held)[-KEEP_DAYS:]
     if newest_value is not None:
         known = {**known, base["day"]: _extent(newest_value)}
-    latest = {**base, "days": [_dashed(d) for d in days], "extents": _extents(ts, days, known)}
+    keep = {_dashed(d) for d in days}
+    files = {k: v for k, v in (base.get("files") or {}).items() if k in keep}
+    revisions = {k: v for k, v in (base.get("revisions") or {}).items() if k in keep}
+    latest = {
+        **{k: v for k, v in base.items() if k not in REVISION_KEYS},
+        "days": [_dashed(d) for d in days],
+        "extents": _extents(ts, days, known, files),
+        "files": files,
+        "revisions": revisions,
+        "superseded": list(base.get("superseded") or []),
+    }
     ts.put(LATEST, json.dumps(latest, separators=(",", ":")).encode(), LATEST_S, "application/json")
     try:
         _cleanup(ts, days)
@@ -254,9 +296,8 @@ def _previous(ts: tiles.TileStore) -> dict | None:
 
 
 def publish(store: Store, end: datetime | None = None, ts: tiles.TileStore | None = None) -> list[str]:
-    """The newest MUR day over the box into the tile store, when not there yet. Returns faults."""
-    from forcingkit.fetchers import coastwatch
-
+    """The newest MUR day over the box into the tile store, when not there yet, then held days MUR has posted again
+    (_revise). Returns faults."""
     failed: list[str] = []
     ts = ts or tiles.store_for(store.root)
     if ts is None:
@@ -265,33 +306,69 @@ def publish(store: Store, end: datetime | None = None, ts: tiles.TileStore | Non
     t_end = pd.Timestamp(end or now_utc())
     t_end = t_end.tz_localize("UTC") if t_end.tzinfo is None else t_end.tz_convert("UTC")
     try:
-        day, newest, value, age, grid, ds = _fetch(ts, t_end)
-        held = ts.runs(f"{BASE}/days")
-        prev = _previous(ts)
-        if prev and prev.get("grid") != grid:
-            # A new grid (the box grew, or MUR's changed): the held days are on the old one; start afresh.
-            log.info("shelf sst: MUR's grid differs from the index's; %d held days deleted", len(held))
-            for d in held:
-                ts.delete_run(f"{BASE}/days", d)
-            held, prev = [], None
-        if day in held and prev:
-            if prev.get("extents") is not None:
-                log.info("shelf sst: MUR %s already held", day)
-                return failed
-            _put_latest(ts, {k: v for k, v in prev.items() if k not in ("days", "extents")}, held, {})  # extents added
-            log.info("shelf sst: MUR %s already held; day extents added to the index", day)
-            return failed
-        value = _put_day(ts, day, value, age, grid)
+        revs = revisions(t_end - pd.Timedelta(days=REVISE_DAYS), t_end)
+    except Exception as exc:  # the newest day is still written, as mur.bin; nothing is revised this run
+        outages.record(failed, "shelf sst revisions (CMR)", exc, log)
+        revs = {}
+    try:
+        _newest(ts, t_end, revs)
     except Exception as exc:
         outages.record(failed, "shelf sst mur", exc, log)
         return failed
+    _revise(ts, revs, failed)
+    return failed
+
+
+def revisions(first: pd.Timestamp, last: pd.Timestamp) -> dict[str, int]:
+    """Each MUR granule's revision id in NASA's CMR for the analysis days FIRST to LAST: ``{YYYYMMDD: revision}``.
+    One request, no login."""
+    import requests
+    from forcingkit.fetchers import coastwatch
+
+    p = coastwatch.PRODUCTS[coastwatch.QUANTITIES["sst"][0]]
+    params = {
+        "collection_concept_id": p.collection,
+        "temporal": f"{first:%Y-%m-%dT00:00:00Z},{last:%Y-%m-%dT23:59:59Z}",
+        "page_size": 2 * REVISE_DAYS,
+    }
+    r = requests.get(f"{coastwatch.CMR}/granules.umm_json", params=params, headers={"User-Agent": USER_AGENT}, timeout=60)
+    r.raise_for_status()
+    return {it["umm"]["GranuleUR"][:8]: int(it["meta"]["revision-id"]) for it in r.json().get("items", [])}
+
+
+def _newest(ts: tiles.TileStore, t_end: pd.Timestamp, revs: dict[str, int]) -> None:
+    """The newest MUR day into the store when not held yet, named by its revision in ``revs``. Raises on an outage."""
+    from forcingkit.fetchers import coastwatch
+
+    day, newest, value, age, grid, ds = _fetch(ts, t_end)
+    held = ts.runs(f"{BASE}/days")
+    prev = _previous(ts)
+    if prev and prev.get("grid") != grid:
+        # A new grid (the box grew, or MUR's changed): the held days are on the old one; start afresh.
+        log.info("shelf sst: MUR's grid differs from the index's; %d held days deleted", len(held))
+        for d in held:
+            ts.delete_run(f"{BASE}/days", d)
+        held, prev = [], None
+    if day in held and prev:
+        if prev.get("extents") is not None:
+            log.info("shelf sst: MUR %s already held", day)
+            return
+        _put_latest(ts, {k: v for k, v in prev.items() if k not in ("days", "extents")}, held, {})  # extents added
+        log.info("shelf sst: MUR %s already held; day extents added to the index", day)
+        return
+    revision = revs.get(day)
+    value, file = _put_day(ts, day, value, age, grid, revision)
     products = str(ds.attrs.get("products", "")).split(",")
+    kept = {k: dict((prev or {}).get(k) or {}) for k in ("files", "revisions")}
+    if revision:
+        kept["files"][_dashed(day)] = file
+        kept["revisions"][_dashed(day)] = revision
     base = {
         "schema": SCHEMA,
         "generated_at": iso(t_end),
         "day": _dashed(day),
         "time": iso(newest),
-        "file": f"sst/days/{day}/mur.bin",
+        "file": file,
         "grid": grid,
         "window_days": WINDOW_DAYS,
         "units": ds["value"].attrs.get("units", "degC"),
@@ -299,9 +376,59 @@ def publish(store: Store, end: datetime | None = None, ts: tiles.TileStore | Non
         "source": [coastwatch.PRODUCTS[p].dataset for p in products if p in coastwatch.PRODUCTS],
         "attribution": ds.attrs.get("attribution", ""),
         "water": WATER,
+        **kept,
+        "superseded": list((prev or {}).get("superseded") or []),
     }
     _put_latest(ts, base, sorted(set(held) | {day}), (prev or {}).get("extents") or {}, value)
-    return failed
+
+
+def _revise(ts: tiles.TileStore, revs: dict[str, int], failed: list[str]) -> None:
+    """Read again each held day whose CMR revision is newer than its file's (at most REVISE_PER_RUN, the furthest
+    behind first), and delete the files the last revisions superseded. One index write when anything changed."""
+    prev = _previous(ts)
+    if not prev:
+        return
+    held = {d.replace("-", "") for d in prev.get("days") or []}
+    files = dict(prev.get("files") or {})
+    have = dict(prev.get("revisions") or {})
+    known = dict(prev.get("extents") or {})
+    gone = list(prev.get("superseded") or [])
+    for f in gone:  # replaced on an earlier run, so past the index's 5 minutes
+        try:
+            ts.delete(f"shelf/v1/{f}")
+        except Exception as exc:  # tried again on the next run that writes the index
+            log.warning("shelf sst: superseded %s not deleted: %s", f, exc)
+    superseded: list[str] = []
+    revised = 0
+    behind = sorted(
+        ((d, r) for d, r in revs.items() if d in held and r > have.get(_dashed(d), 0)),
+        key=lambda dr: have.get(_dashed(dr[0]), 0) - dr[1],
+    )
+    for day, revision in behind[:REVISE_PER_RUN]:
+        k = _dashed(day)
+        try:
+            got, _, value, age, grid, _ = _fetch(ts, pd.Timestamp(day, tz="UTC") + pd.Timedelta(hours=9))
+            if got != day:
+                raise ValueError(f"MUR {day} read as {got}")
+            if grid != prev["grid"]:
+                raise ValueError(f"MUR's grid on {day} differs from the index's")
+            old = files.get(k) or _day_file(day)
+            value, file = _put_day(ts, day, value, age, grid, revision)
+        except Exception as exc:
+            outages.record(failed, f"shelf sst revision {k}", exc, log)
+            continue
+        if old != file:
+            superseded.append(old)
+        files[k], have[k], known[k] = file, revision, _extent(value)
+        revised += 1
+    if not revised and not gone:
+        return
+    base = {k: v for k, v in prev.items() if k not in ("days", "extents")}
+    if prev.get("day") in files:
+        base["file"] = files[prev["day"]]
+    base.update(files=files, revisions=have, superseded=superseded)
+    _put_latest(ts, base, sorted(held), known)
+    log.info("shelf sst: %d days revised, %d superseded files deleted", revised, len(gone))
 
 
 def backfill(store: Store, first: str, last: str, ts: tiles.TileStore | None = None) -> list[str]:
@@ -334,7 +461,7 @@ def backfill(store: Store, first: str, last: str, ts: tiles.TileStore | None = N
                 continue
             if grid != prev["grid"]:
                 raise ValueError(f"MUR's grid on {day} differs from the index's")
-            value = _put_day(ts, day, value, age, grid)
+            value, _ = _put_day(ts, day, value, age, grid)
         except Exception as exc:
             outages.record(failed, f"shelf sst backfill {d:%Y-%m-%d}", exc, log)
             continue

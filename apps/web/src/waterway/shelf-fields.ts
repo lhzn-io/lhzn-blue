@@ -212,6 +212,9 @@ interface SstLatest {
   days: string[];
   /** Each held day's lowest and highest temperature, deg C (absent before 2026-12-10). */
   extents?: Record<string, [number, number] | null>;
+  /** Each revised day's file, named by MUR's revision in NASA's CMR; a day not listed is at sst/days/<day>/mur.bin
+   * (absent before 2026-12-15). */
+  files?: Record<string, string>;
 }
 
 let sstIndex: Promise<SstLatest> | null = null;
@@ -269,7 +272,7 @@ export async function shelfSstHistory(): Promise<RasterHistory | null> {
     let p = kept.get(d);
     if (p) kept.delete(d);
     else
-      p = d === l.day ? sstDay(l, l.file, l.generated_at) : sstDay(l, `sst/days/${d.replaceAll("-", "")}/mur.bin`, `${d}T09:00:00Z`, true);
+      p = d === l.day ? sstDay(l, l.file, l.generated_at) : sstDay(l, l.files?.[d] ?? `sst/days/${d.replaceAll("-", "")}/mur.bin`, `${d}T09:00:00Z`, true);
     kept.set(d, p);
     p.catch(() => kept.delete(d));
     while (kept.size > 3) kept.delete(kept.keys().next().value!);

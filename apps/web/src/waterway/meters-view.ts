@@ -558,7 +558,7 @@ function setFull(on: boolean): void {
   HOST?.syncUrl();
   if (PICK) void drawStation(PICK);
   if (FULL) {
-    DOCK?.scrollIntoView({ block: "start" });
+    window.scrollTo({ top: 0 }); // the masthead names the station
     void locate();
   }
 }
@@ -736,7 +736,8 @@ async function open(s: Station, scroll = false, month?: number): Promise<void> {
   if (scroll && DOCK) {
     DOCK.scrollTop = 0;
     const r = DOCK.getBoundingClientRect();
-    if (r.top < 0 || r.top > window.innerHeight * 0.6) DOCK.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (FULL) window.scrollTo({ top: 0, behavior: "smooth" }); // the full view: up to the masthead, which names it
+    else if (r.top < 0 || r.top > window.innerHeight * 0.6) DOCK.scrollIntoView({ behavior: "smooth", block: "start" });
   }
   await done;
 }
@@ -1215,7 +1216,10 @@ export async function show(on: boolean, el: HTMLElement | null, host: Host & { m
   render();
   WIDTH_SEEN = DOCK?.clientWidth ?? 0;
   await syncMap();
-  if (FULL) void locate();
+  if (FULL) {
+    void locate();
+    window.scrollTo({ top: 0 }); // a link to the full view opens at the masthead
+  }
   renderList(); // the map's bounds are known now
   host.redrawStatus();
   if (RANGE || PICK) host.syncUrl(); // a linked range clamped to this month reads back as it stands

@@ -1560,6 +1560,7 @@ nav.crumbs {
 .overview.meters-full > .map-col { grid-column: 2; grid-row: 1; align-self: start; position: sticky; top: 96px; }
 .meters-on body.shelf-obs .overview.meters-full .map { min-height: 0; height: 360px; }
 .overview.meters-full .meters-list { display: none; }
+.overview.meters-full .meters-name { display: none; } /* the masthead names the station */
 @media (max-width: 1180px) {
   .meters-on .meters-dock { position: static; max-height: none; overflow: visible; }
   .overview.meters-full { grid-template-columns: 1fr; }

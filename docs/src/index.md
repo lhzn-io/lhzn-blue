@@ -20,6 +20,8 @@ layers/comfort-index
 :maxdepth: 2
 :caption: Northeast U.S. Shelf
 
+shelf-observations/index
+shelf-observations/current-meters
 ocean-models/index
 ocean-models/3d
 ocean-models/seabed

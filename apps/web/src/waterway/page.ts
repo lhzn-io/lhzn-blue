@@ -1377,7 +1377,7 @@ async function syncFleet(): Promise<void> {
 async function syncMeters(): Promise<void> {
   if (!PARTS.meters || (VK !== "meters" && !METERS)) return;
   METERS ??= await PARTS.meters();
-  await METERS.show(VK === "meters", document.getElementById("meters-view"), { syncUrl: () => syncUrl(true), redrawStatus: () => statusGrid(STATIONS), months: LINK.get("months"), meter: LINK.get("meter"), full: LINK.get("full") });
+  await METERS.show(VK === "meters", document.getElementById("meters-view"), { syncUrl: () => syncUrl(true), redrawStatus: () => statusGrid(STATIONS), station: markMeterStation, months: LINK.get("months"), meter: LINK.get("meter"), full: LINK.get("full") });
 }
 
 /** Tab clicks and arrow keys on the overview table (wired once; the table itself is redrawn often). */
@@ -3563,6 +3563,21 @@ function markStationPage(): void {
   document.title = `${PLOT_PAGE && EMBED ? `${d.meta.name}, ${FIGS[EMBED].title.toLowerCase()}` : d.meta.name} | ${CFG.name} (alpha) | longhorizon.blue`;
   // A plot page's canonical address is its station's page (one page per station for search engines).
   if (canonical && MAST.canonical && !gauge) canonical.href = new URL(`${d.meta.id.toLowerCase()}/`, MAST.canonical).href;
+}
+
+/** The Current meters view's full station view names its station as a station's page does (markStationPage): the
+ * waterway above, the station in the wordmark and the title. null gives the page's own back. The overview only: a
+ * station's page keeps its own. */
+function markMeterStation(name: string | null): void {
+  if (STATION_ID) return;
+  const top = document.querySelector(".wm-top");
+  const bottom = document.querySelector(".wm-bottom");
+  const canonical = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+  MAST ??= { top: top?.textContent ?? "", bottom: bottom?.textContent ?? "", title: document.title, canonical: canonical?.href ?? "" };
+  document.body.classList.toggle("on-station", !!name); // a phone's masthead keeps the waterway's line only
+  if (top) top.textContent = name ? CFG.name.toUpperCase() : MAST.top;
+  if (bottom) bottom.textContent = name ? name.replace(/°/g, "").toUpperCase() : MAST.bottom;
+  document.title = name ? `${name} | ${CFG.name} (alpha) | longhorizon.blue` : MAST.title;
 }
 
 /** The station an address is for (null on the overview). */

@@ -35,6 +35,11 @@ Measured currents (Northeast U.S. Shelf)
   [Ocean Observatories Initiative](https://oceanobservatories.org/), via the
   [OOI ERDDAP server](https://erddap.dataexplorer.oceanobservatories.org/erddap/index.html), on past days.
 
+Shelf observations (Northeast U.S. Shelf)
+: NOAA NDBC buoys and their partners, CFRF's ondeckdata bottom temperatures, and the current meters and profilers of
+  NOAA CO-OPS, NERACOOS, CDIP, NDBC and OOI: [Shelf observations](shelf-observations/index.md) and
+  [Current meters](shelf-observations/current-meters.md).
+
 ## Satellite fields
 
 - [MUR sea surface temperature analysis](https://doi.org/10.5067/GHGMR-4FJ04), NASA JPL

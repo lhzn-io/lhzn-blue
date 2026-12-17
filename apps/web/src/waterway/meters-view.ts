@@ -43,7 +43,10 @@ const SHORT: Record<string, string> = { coops: "CO-OPS", neracoos: "NERACOOS", c
 let DOC: StationsDoc | null = null;
 let LOADING: Promise<void> | null = null;
 let ON = false;
-let HOST: { syncUrl(): void; redrawStatus(): void } | null = null;
+/** The page: its address, its status table, and its masthead and title (`station`: a station's name, or null for the
+ * page's own). */
+type Host = { syncUrl(): void; redrawStatus(): void; station?(name: string | null): void };
+let HOST: Host | null = null;
 /** The page's section area (the month-by-month chart), the dock beside the map, and the list under it. */
 let EL: HTMLElement | null = null;
 let DOCK: HTMLElement | null = null;
@@ -550,7 +553,7 @@ function bar(): string {
  * rewrites the address from the view's state); "Back to the map" leaves it. */
 function setFull(on: boolean): void {
   FULL = on && !!PICK;
-  overview()?.classList.toggle("meters-full", FULL && ON);
+  markFull();
   refit();
   HOST?.syncUrl();
   if (PICK) void drawStation(PICK);
@@ -558,6 +561,14 @@ function setFull(on: boolean): void {
     DOCK?.scrollIntoView({ block: "start" });
     void locate();
   }
+}
+
+/** The page's layout for the full station view, and its masthead and title: there they name the open station, as a
+ * station's own page does (the waterway above, the station below). */
+function markFull(): void {
+  const on = FULL && ON && !!PICK;
+  overview()?.classList.toggle("meters-full", on);
+  HOST?.station?.(on ? PICK!.name : null);
 }
 
 /** The locator: the map centered on the open station, at a zoom that shows its neighbors (about 300 km across). */
@@ -572,7 +583,7 @@ async function locate(): Promise<void> {
 async function drawStation(s: Station): Promise<void> {
   const box = DOCK;
   if (!box) return;
-  overview()?.classList.toggle("meters-full", FULL && ON);
+  markFull();
   fitWidth();
   const depths = s.bins.filter((b) => b.depth_m != null).map((b) => b.depth_m!);
   const span = depths.length > 1 ? `, ${Math.round(Math.min(...depths))} to ${Math.round(Math.max(...depths))} m` : depths.length ? ` at ${Math.round(depths[0])} m` : "";
@@ -1064,7 +1075,7 @@ function renderDock(): void {
     void drawStation(PICK);
     return;
   }
-  overview()?.classList.remove("meters-full");
+  markFull(); // no station open: the overview's layout and masthead
   fitWidth();
   const all = DOC.stations;
   const on = all.filter(live).length;
@@ -1153,7 +1164,7 @@ let LISTENING = false;
 
 /** Show or hide the view: its dock beside the map, its list under it, its chart in `el` (the page's section area) and
  * its map layers. */
-export async function show(on: boolean, el: HTMLElement | null, host: { syncUrl(): void; redrawStatus(): void; months?: string | null; meter?: string | null; full?: string | null }): Promise<void> {
+export async function show(on: boolean, el: HTMLElement | null, host: Host & { months?: string | null; meter?: string | null; full?: string | null }): Promise<void> {
   ON = on;
   HOST = host;
   if (!LINK_READ) {
@@ -1169,10 +1180,9 @@ export async function show(on: boolean, el: HTMLElement | null, host: { syncUrl(
   // The stations' pins hide while the view is on: its own dots include every buoy that carried a current meter.
   document.documentElement.classList.toggle("meters-on", on);
   if (!on) {
-    if (overview()?.classList.contains("meters-full")) {
-      overview()?.classList.remove("meters-full");
-      refit();
-    }
+    const wasFull = !!overview()?.classList.contains("meters-full");
+    markFull(); // off: the page's own layout, masthead and title
+    if (wasFull) refit();
     if (DOC) void syncMap();
     return;
   }
@@ -1199,7 +1209,7 @@ export async function show(on: boolean, el: HTMLElement | null, host: { syncUrl(
     } else FULL = false;
   }
   if (FULL) {
-    overview()?.classList.add("meters-full");
+    markFull();
     refit();
   }
   render();

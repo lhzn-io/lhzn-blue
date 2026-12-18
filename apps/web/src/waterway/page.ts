@@ -1375,6 +1375,7 @@ async function syncFleet(): Promise<void> {
 
 /** The Current meters view on or off, as the Bottom view. */
 async function syncMeters(): Promise<void> {
+  document.body.classList.toggle("view-meters", VK === "meters"); // the time bar hides: the meters' plots have their own window
   if (!PARTS.meters || (VK !== "meters" && !METERS)) return;
   METERS ??= await PARTS.meters();
   await METERS.show(VK === "meters", document.getElementById("meters-view"), { syncUrl: () => syncUrl(true), redrawStatus: () => statusGrid(STATIONS), station: markMeterStation, months: LINK.get("months"), meter: LINK.get("meter"), full: LINK.get("full") });
@@ -2834,7 +2835,7 @@ async function main(): Promise<void> {
     wireTheme(redraw);
     wireOutageIcon();
     wireLocate(CFG.called);
-    wireBoat(() => void syncField());
+    wireBoat(() => void syncField(), published("comfort")); // the boat in the byline only where a comfort layer uses it
     wireUnits(redraw);
     wireMore();
     // Keep "now" and the ages current on a page left open, and refit axis labels on resize.

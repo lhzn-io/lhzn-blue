@@ -61,6 +61,10 @@ let LINE = -1;
 let CMP = -1;
 /** The window's hours as drawn, for the CSV. */
 let SHOWN: Frame | null = null;
+/** The hours of the window drawn, [first, end), after a zoom in the plots (Ctrl + scroll, drag to pan); null: all of
+ * it. Reset when the window or the station changes. */
+let ZOOM: [number, number] | null = null;
+const ZOOM_MIN = 12;
 /** The list: the reporting stations or the stopped ones, and only those in the map's view. */
 let LIST: "live" | "ended" = "live";
 let LIST_IN_VIEW = true;
@@ -316,6 +320,13 @@ async function frame(s: Station): Promise<Frame | null> {
   return { t0: start, n, bins, a, x };
 }
 
+/** The frame's hours inside the zoom (all of them with none). */
+function zoomed(f: Frame): Frame {
+  if (!ZOOM) return f;
+  const [h0, h1] = ZOOM;
+  return { t0: f.t0 + h0 * 3.6e6, n: h1 - h0, bins: f.bins, a: f.a.map((r) => r.slice(h0, h1)), x: f.x.map((r) => r.slice(h0, h1)) };
+}
+
 /** The bin the line follows by default: the newest reading's (the real-time bin for CO-OPS), else the first. */
 const lineBin = (s: Station, f: Frame) => Math.max(0, f.bins.findIndex((b) => b.key === s.last_obs?.bin));
 
@@ -361,12 +372,20 @@ function drawSpeed(canvas: HTMLCanvasElement, f: Frame): void {
   }
 }
 
-/** Ticks on the window's time axis: days across 30 days (every Monday on a narrow plot), months across a year. */
+/** Ticks on the window's time axis: hours across up to 3 days (the date at midnight), days across 30 days (every
+ * Monday on a narrow plot), months across a year. */
 function ticks(f: Frame): { x: number; label: string }[] {
   const out: { x: number; label: string }[] = [];
   const span = f.n * 3.6e6;
   const end = f.t0 + span;
-  if (f.n <= 24 * 40) {
+  if (f.n <= 72) {
+    const step = (f.n <= 30 ? 3 : 6) * 3.6e6;
+    for (let t = Math.ceil(f.t0 / step) * step; t < end; t += step) {
+      const d = new Date(t);
+      const label = d.getUTCHours() ? `${String(d.getUTCHours()).padStart(2, "0")}:00` : `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
+      out.push({ x: ((t - f.t0) / span) * PLOT_W, label });
+    }
+  } else if (f.n <= 24 * 40) {
     const daily = f.n <= 24 * 10 || PLOT_W / (f.n / 24) >= 34;
     for (let t = Math.ceil(f.t0 / 86400e3) * 86400e3; t < end; t += 86400e3) {
       const d = new Date(t);
@@ -441,7 +460,7 @@ function eachDepthHtml(s: Station, f: Frame, st: BinStats[]): string {
   const per = PLOT_W / f.n;
   const line = gold();
   const strips = pick.map((r) =>
-    `<svg class="fleet-strip" viewBox="0 0 ${LABEL_W + PLOT_W + 4} ${h}" width="${LABEL_W + PLOT_W + 4}" role="img" aria-label="Current along the axis at ${escHtml(binShort(f.bins[r]))}">` +
+    `<svg class="fleet-strip" data-r="${r}" viewBox="0 0 ${LABEL_W + PLOT_W + 4} ${h}" width="${LABEL_W + PLOT_W + 4}" role="img" aria-label="Current along the axis at ${escHtml(binShort(f.bins[r]))}">` +
     `<line x1="${LABEL_W}" x2="${LABEL_W + PLOT_W}" y1="${h / 2}" y2="${h / 2}" class="fleet-rule"/>` +
     `<text x="${LABEL_W - 6}" y="${h / 2 + 3}" text-anchor="end" class="fleet-tick">${escHtml(binShort(f.bins[r]))}</text>` +
     `<path d="${pathOf(f.a[r], y, per)}" transform="translate(${LABEL_W},0)" fill="none" stroke="${line}" stroke-width="0.9"/></svg>`).join("");
@@ -612,6 +631,7 @@ async function drawStation(s: Station): Promise<void> {
     const y = Math.floor(m / 12);
     if (x >= 0 && s.years.includes(y) && WINDOW !== y) {
       WINDOW = y;
+      ZOOM = null;
       void drawStation(s);
     }
   });
@@ -619,6 +639,7 @@ async function drawStation(s: Station): Promise<void> {
     b.addEventListener("click", (ev) => {
       ev.stopPropagation();
       WINDOW = b.dataset.win === "recent" ? "recent" : Number(b.dataset.win);
+      ZOOM = null;
       void drawStation(s);
     }),
   );
@@ -626,6 +647,7 @@ async function drawStation(s: Station): Promise<void> {
     const v = (ev.target as HTMLSelectElement).value;
     if (!v) return;
     WINDOW = Number(v);
+    ZOOM = null;
     void drawStation(s);
   });
   const f = await frame(s);
@@ -637,42 +659,176 @@ async function drawStation(s: Station): Promise<void> {
     out.textContent = WINDOW === "recent" ? `No hourly means in the last ${LIVE_DAYS} days of its record.` : `No hourly means in ${WINDOW}.`;
     return;
   }
-  SHOWN = f;
   const csvBtn = box.querySelector<HTMLButtonElement>(".meters-csv");
   if (csvBtn) csvBtn.disabled = false;
   if (LINE < 0 || LINE >= f.bins.length) LINE = lineBin(s, f);
   if (CMP >= f.bins.length) CMP = -1;
+  if (ZOOM && (ZOOM[1] > f.n || ZOOM[1] - ZOOM[0] >= f.n)) ZOOM = null;
   const rows = f.bins.length;
-  const st = binStats(f);
   const word = f.bins.some((b) => b.dist_m != null) ? "distance from the meter" : "depth";
   const opts = (sel: number, none: boolean) =>
     (none ? `<option value="-1"${sel < 0 ? " selected" : ""}>none</option>` : "") +
     f.bins.map((b, i) => `<option value="${i}"${i === sel ? " selected" : ""}>${escHtml(binShort(b))}</option>`).join("");
   const fig = document.createElement("div");
-  fig.innerHTML =
-    `<figure class="fleet-fig"><figcaption>Speed by ${word}, hourly mean (tempo scale, as the map's currents; blank: no reading)</figcaption>` +
-    `<div class="fleet-scroll meters-speed"><svg class="meters-labels" width="${LABEL_W}" height="${rows * rowHeight(rows)}">${binLabels(f)}</svg><canvas></canvas></div></figure>` +
-    `<figure class="fleet-fig"><figcaption>Current ${escHtml(axisText(s))}, knots</figcaption>` +
-    (rows > 1
-      ? `<div class="meters-pickers"><label><span class="meters-key" style="background:${gold()}"></span>at <select class="meters-line">${opts(LINE, false)}</select></label>` +
-        `<label><span class="meters-key meters-key-cmp"></span>beside it <select class="meters-cmp">${opts(CMP, true)}</select></label></div>`
-      : "") +
-    `<div class="fleet-scroll meters-along">${alongSvg(s, f, LINE, CMP)}</div></figure>` +
-    (FULL && rows > 1 ? eachDepthHtml(s, f, st) : "") +
-    (rows > 1 ? statsHtml(f, st) : "");
-  out.replaceWith(fig);
-  drawSpeed(fig.querySelector("canvas")!, f);
-  const redrawLine = () => {
-    const el = fig.querySelector<HTMLElement>(".meters-along");
-    if (el) el.innerHTML = alongSvg(s, f, LINE, CMP);
+  fig.className = "meters-plots";
+  // The plots, the table and the CSV follow the hours drawn: the window, or the part of it zoomed into.
+  const paint = () => {
+    const v = zoomed(f);
+    SHOWN = v;
+    const st = binStats(v);
+    fig.classList.toggle("meters-zoomed", !!ZOOM);
+    fig.innerHTML =
+      `<p class="note meters-hover" aria-live="off">${zoomNote(v)}</p>` +
+      `<figure class="fleet-fig"><figcaption>Speed by ${word}, hourly mean (tempo scale, as the map's currents; blank: no reading)</figcaption>` +
+      `<div class="fleet-scroll meters-speed meters-plot"><svg class="meters-labels" width="${LABEL_W}" height="${rows * rowHeight(rows)}">${binLabels(v)}</svg><canvas></canvas><span class="meters-cursor" hidden></span></div></figure>` +
+      `<figure class="fleet-fig"><figcaption>Current ${escHtml(axisText(s))}, knots</figcaption>` +
+      (rows > 1
+        ? `<div class="meters-pickers"><label><span class="meters-key" style="background:${gold()}"></span>at <select class="meters-line">${opts(LINE, false)}</select></label>` +
+          `<label><span class="meters-key meters-key-cmp"></span>beside it <select class="meters-cmp">${opts(CMP, true)}</select></label></div>`
+        : "") +
+      `<div class="fleet-scroll meters-along meters-plot">${alongSvg(s, v, LINE, CMP)}<span class="meters-cursor" hidden></span></div></figure>` +
+      (FULL && rows > 1 ? eachDepthHtml(s, v, st) : "") +
+      (rows > 1 ? statsHtml(v, st) : "");
+    fig.querySelector(".meters-multiples .fleet-scroll")?.classList.add("meters-plot");
+    fig.querySelector(".meters-multiples .fleet-scroll")?.insertAdjacentHTML("beforeend", `<span class="meters-cursor" hidden></span>`);
+    drawSpeed(fig.querySelector("canvas")!, v);
+    fig.querySelector<HTMLSelectElement>(".meters-line")?.addEventListener("change", (ev) => {
+      LINE = Number((ev.target as HTMLSelectElement).value);
+      paint();
+    });
+    fig.querySelector<HTMLSelectElement>(".meters-cmp")?.addEventListener("change", (ev) => {
+      CMP = Number((ev.target as HTMLSelectElement).value);
+      paint();
+    });
   };
-  fig.querySelector<HTMLSelectElement>(".meters-line")?.addEventListener("change", (ev) => {
-    LINE = Number((ev.target as HTMLSelectElement).value);
-    redrawLine();
+  paint();
+  out.replaceWith(fig);
+  hookZoom(fig, s, f, paint);
+}
+
+const dateHour = (t: number) =>
+  new Date(t).toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "UTC" });
+
+/** The line over the plots: the hours drawn and how to zoom, until the pointer is on a plot. */
+function zoomNote(v: Frame): string {
+  const span = `${dateHour(v.t0)} to ${dateHour(v.t0 + v.n * 3.6e6)} UTC`;
+  return ZOOM
+    ? `${span}. Ctrl + scroll to zoom, drag to pan, double-click for the whole window.`
+    : `${span}. Ctrl + scroll on a plot to zoom in; point at it to read an hour.`;
+}
+
+/** Point, zoom and pan on the plots: the pointer's hour in the line over them, with a rule across each plot; Ctrl +
+ * scroll (or a trackpad's pinch) zooms about the pointer, at least ZOOM_MIN hours; a drag pans a zoomed window (mouse
+ * and pen; a finger scrolls the page); a double-click returns to the whole window. Listeners on the figure's box, which
+ * outlives each repaint. */
+function hookZoom(fig: HTMLElement, s: Station, f: Frame, paint: () => void): void {
+  const W = LABEL_W + PLOT_W + 4;
+  let queued = false;
+  const repaint = () => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => {
+      queued = false;
+      if (PICK === s && fig.isConnected) paint();
+    });
+  };
+  /** The plot under the pointer and the pointer's place along its time axis (0 to 1), or null off the data. */
+  const at = (e: MouseEvent): { el: Element; u: number } | null => {
+    const el = (e.target as Element).closest?.(".meters-speed canvas, .meters-plot svg.fleet-strip");
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    const x0 = el instanceof HTMLCanvasElement ? r.left : r.left + (LABEL_W * r.width) / W;
+    const w = el instanceof HTMLCanvasElement ? r.width : (PLOT_W * r.width) / W;
+    const u = (e.clientX - x0) / w;
+    return u >= 0 && u <= 1 ? { el, u } : null;
+  };
+  const sign = s.axis === "flood" ? ["flood", "ebb"] : ["north", "south"];
+  const kt = (v: number | null | undefined) => (v == null ? "no reading" : `${v >= 0 ? "+" : "\u2212"}${Math.abs(v).toFixed(2)} kt ${v >= 0 ? sign[0] : sign[1]}`);
+  const hover = (e: PointerEvent) => {
+    const p = at(e);
+    const note = fig.querySelector<HTMLElement>(".meters-hover");
+    const v = SHOWN;
+    if (!note || !v) return;
+    fig.querySelectorAll<HTMLElement>(".meters-cursor").forEach((c) => {
+      if (!p) {
+        c.hidden = true;
+        return;
+      }
+      const box = c.parentElement!.getBoundingClientRect();
+      c.style.left = `${e.clientX - box.left + c.parentElement!.scrollLeft}px`;
+      c.hidden = false;
+    });
+    if (!p) {
+      note.textContent = zoomNote(v);
+      return;
+    }
+    const i = Math.min(v.n - 1, Math.floor(p.u * v.n));
+    let bins = [LINE, ...(CMP >= 0 ? [CMP] : [])];
+    if (p.el instanceof HTMLCanvasElement) {
+      const r = p.el.getBoundingClientRect();
+      bins = [Math.min(v.bins.length - 1, Math.max(0, Math.floor(((e.clientY - r.top) / r.height) * v.bins.length)))];
+    } else if ((p.el as HTMLElement).dataset.r) bins = [Number((p.el as HTMLElement).dataset.r)];
+    const each = bins.map((r) => {
+      const a = v.a[r]?.[i], x = v.x[r]?.[i];
+      const speed = a != null && x != null ? `, ${Math.hypot(a, x).toFixed(2)} kt speed` : "";
+      return `${binShort(v.bins[r])} ${kt(a)}${speed}`;
+    });
+    note.textContent = `${dateHour(v.t0 + i * 3.6e6)} UTC: ${each.join("; ")}`;
+  };
+  fig.addEventListener("pointermove", hover);
+  fig.addEventListener("pointerleave", () => {
+    fig.querySelectorAll<HTMLElement>(".meters-cursor").forEach((c) => (c.hidden = true));
+    const note = fig.querySelector<HTMLElement>(".meters-hover");
+    if (note && SHOWN) note.textContent = zoomNote(SHOWN);
   });
-  fig.querySelector<HTMLSelectElement>(".meters-cmp")?.addEventListener("change", (ev) => {
-    CMP = Number((ev.target as HTMLSelectElement).value);
-    redrawLine();
+  fig.addEventListener("wheel", (e) => {
+    if (!e.ctrlKey && !e.metaKey) return; // a plain scroll moves the page
+    const p = at(e);
+    if (!p) return;
+    e.preventDefault(); // not the browser's own zoom
+    const [h0, h1] = ZOOM ?? [0, f.n];
+    const span = h1 - h0;
+    const next = Math.round(Math.max(ZOOM_MIN, Math.min(f.n, span * Math.exp(Math.max(-0.5, Math.min(0.5, e.deltaY * 0.002))))));
+    if (next >= f.n) ZOOM = null;
+    else {
+      const anchor = h0 + p.u * span;
+      const a = Math.round(Math.max(0, Math.min(f.n - next, anchor - p.u * next)));
+      ZOOM = [a, a + next];
+    }
+    repaint();
+  }, { passive: false });
+  let drag: { x: number; z: [number, number]; w: number } | null = null;
+  fig.addEventListener("pointerdown", (e) => {
+    if (!ZOOM || e.button !== 0 || e.pointerType === "touch") return;
+    const p = at(e);
+    if (!p) return;
+    const r = p.el.getBoundingClientRect();
+    drag = { x: e.clientX, z: ZOOM, w: p.el instanceof HTMLCanvasElement ? r.width : (PLOT_W * r.width) / W };
+    fig.setPointerCapture(e.pointerId);
+    fig.classList.add("meters-dragging");
+    e.preventDefault();
+  });
+  fig.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    const span = drag.z[1] - drag.z[0];
+    const a = Math.round(Math.max(0, Math.min(f.n - span, drag.z[0] - ((e.clientX - drag.x) / drag.w) * span)));
+    if (ZOOM && a !== ZOOM[0]) {
+      ZOOM = [a, a + span];
+      repaint();
+    }
+  });
+  const stop = (e: PointerEvent) => {
+    if (!drag) return;
+    drag = null;
+    fig.classList.remove("meters-dragging");
+    if (fig.hasPointerCapture(e.pointerId)) fig.releasePointerCapture(e.pointerId);
+  };
+  fig.addEventListener("pointerup", stop);
+  fig.addEventListener("pointercancel", stop);
+  fig.addEventListener("dblclick", (e) => {
+    if (!ZOOM || !at(e)) return;
+    ZOOM = null;
+    repaint();
   });
 }
 
@@ -710,7 +866,8 @@ function hookDock(box: HTMLElement, s: Station): void {
     const url = URL.createObjectURL(new Blob([csvOf(s, SHOWN)], { type: "text/csv" }));
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${s.id}-${WINDOW === "recent" ? "last-30-days" : WINDOW}.csv`;
+    const stamp = (t: number) => new Date(t).toISOString().slice(0, 13).replace(/[-:]/g, "") + "Z";
+    a.download = ZOOM ? `${s.id}-${stamp(SHOWN.t0)}-${stamp(SHOWN.t0 + SHOWN.n * 3.6e6)}.csv` : `${s.id}-${WINDOW === "recent" ? "last-30-days" : WINDOW}.csv`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
@@ -724,6 +881,7 @@ async function open(s: Station, scroll = false, month?: number): Promise<void> {
     CMP = -1;
   }
   PICK = s;
+  ZOOM = null;
   WINDOW = live(s) || !s.years.length ? "recent" : s.years[s.years.length - 1];
   if (month != null) {
     const held = s.years.find((y) => y >= Math.floor(month / 12)); // years are ascending

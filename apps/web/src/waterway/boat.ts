@@ -17,11 +17,12 @@ export let BOAT: Boat = (() => {
   }
 })();
 /** The boat picker in the menu and in the comfort charts: one listener for every picker on the page. */
-export function wireBoat(onChange: () => void): void {
+export function wireBoat(onChange: () => void, inMast = true): void {
   const slot = document.querySelector("[data-boat-slot]");
   if (slot) slot.insertAdjacentHTML("beforeend", boatPickerHtml(BOAT));
   // Up front, in the byline: the chosen boat's icon (its name and length as the tooltip); a click opens the picker.
-  const mast = document.querySelector<HTMLElement>("[data-boat-mast]");
+  // Left out where the waterway has no comfort layer.
+  const mast = inMast ? document.querySelector<HTMLElement>("[data-boat-mast]") : null;
   const chip = () => `${BOATS[BOAT].name} \u00b7 ${Math.round(BOATS[BOAT].loa * 3.28084)} ft`;
   const spoken = () => `Boat for the comfort index: ${boatLabel(BOAT)}`;
   if (mast) {

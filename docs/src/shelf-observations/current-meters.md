@@ -70,6 +70,12 @@ Window
 : The last 30 days (of the record, for a stopped station), or a year. A station with more than four years offers its
   years in a menu.
 
+Zoom and readout
+: Ctrl + scroll on a plot (or a trackpad pinch) zooms the plots about the pointer, down to 12 hours; a drag pans
+  the zoomed hours and a double-click returns to the whole window. The line over the plots gives the hours drawn, or,
+  with the pointer on a plot, that hour's readings. The table and the CSV follow the hours drawn. The view has no
+  time bar: the window and the zoom set its time.
+
 Speed by depth
 : Hourly mean speed at each depth, on the tempo scale, as the map's currents. Blank where there is no reading.
 
@@ -78,14 +84,14 @@ Current along the axis
   comparison.
 
 Each depth over the window
-: Hours with a reading; median and 99th percentile speed (kt); and turns, the share of consecutive hours whose
+: Over the hours drawn: hours with a reading; median and 99th percentile speed (kt); and turns, the share of consecutive hours whose
   direction changes by more than 90°.
 
 Nearest meters
 : The four nearest stations, with their distance and record.
 
 CSV of the window
-: One row per hour and bin holding a reading: `time_utc,bin,depth_m,along_kt,across_kt`, hourly means in knots, the
+: The hours drawn, one row per hour and bin holding a reading: `time_utc,bin,depth_m,along_kt,across_kt`, hourly means in knots, the
   axis named in the header line.
 
 (meters-shading)=

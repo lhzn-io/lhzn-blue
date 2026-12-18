@@ -83,6 +83,7 @@ const refit = () => void import("../map").then((m) => m.refitMap());
 async function load(): Promise<void> {
   LOADING ??= getJson<StationsDoc>(`${TILES}stations.json`).then((doc) => {
     DOC = doc;
+    doc.stations.forEach((s) => setDigits(s.bins));
   });
   return LOADING;
 }
@@ -97,11 +98,21 @@ function year(id: string, y: number): Promise<YearDoc | null> {
 const live = (s: Station) => s.status === "live";
 const day = (iso: string | null) => (iso ? iso.slice(0, 10) : "?");
 const yearOf = (iso: string | null) => (iso ? iso.slice(0, 4) : "?");
+/** Decimals for each bin's depth (or distance), by station: the fewest, 0 to 2, that keep its bins' labels apart. Most
+ * meters bin every meter or more; CO-OPS surveys and some profilers every 0.1 to 0.5 m. */
+const DIGITS = new WeakMap<Bin, number>();
+function setDigits(bins: Bin[]): void {
+  const v = bins.map((b) => b.depth_m ?? b.dist_m).filter((x): x is number => x != null);
+  let d = 0;
+  while (d < 2 && new Set(v.map((x) => x.toFixed(d))).size < v.length) d++;
+  bins.forEach((b) => DIGITS.set(b, d));
+}
+const meters = (b: Bin, x: number) => `${x.toFixed(DIGITS.get(b) ?? 0)} m`;
 const binText = (b: Bin | undefined) =>
-  !b ? "" : b.label ?? (b.depth_m != null ? `${Math.round(b.depth_m)} m` : b.dist_m != null ? `${Math.round(b.dist_m)} m from the meter` : `bin ${b.key}`);
+  !b ? "" : b.label ?? (b.depth_m != null ? meters(b, b.depth_m) : b.dist_m != null ? `${meters(b, b.dist_m)} from the meter` : `bin ${b.key}`);
 /** A bin's row label: its depth or its distance from the meter in meters, else the last part of its name. */
 const binShort = (b: Bin) =>
-  b.depth_m != null ? `${Math.round(b.depth_m)} m` : b.dist_m != null ? `${Math.round(b.dist_m)} m` : (b.label?.split(",").pop()?.trim() ?? b.key);
+  b.depth_m != null ? meters(b, b.depth_m) : b.dist_m != null ? meters(b, b.dist_m) : (b.label?.split(",").pop()?.trim() ?? b.key);
 const axisText = (s: { axis: string; axis_deg: number }) =>
   s.axis === "flood" ? `toward the flood direction (${Math.round(s.axis_deg)}° true)` : "toward true north";
 const ageText = (iso: string, now: number) => {
@@ -301,6 +312,7 @@ async function frame(s: Station): Promise<Frame | null> {
   // Shallowest first where every bin has a depth (the file keeps CO-OPS's bin numbers, which count from the meter).
   const own = s.bins.length ? s.bins : docs[docs.length - 1].bins;
   const bins = own.every((b) => b.depth_m != null) ? [...own].sort((p, q) => p.depth_m! - q.depth_m!) : own;
+  if (!s.bins.length) setDigits(bins); // the year file's own bins
   const n = Math.round((end - start) / 3.6e6);
   const a = bins.map(() => new Array<number | null>(n).fill(null));
   const x = bins.map(() => new Array<number | null>(n).fill(null));

@@ -102,7 +102,7 @@ const $ = (id: string) => document.getElementById(id)!;
  * Series colors per theme. Dark ("chart room"): brand yellow for this year, past years darkening into the
  * night. Light ("gilded china"): gold for this year, past years in cobalt fading toward the cream. In both,
  * this year is the only line of its hue and weight, and older years recede. Contrast on the light ground
- * was checked on eggshell: gold 2.7:1 (chosen over 3:1 for warmth; never color-alone), cobalt ramp 8.0:1 to 2.5:1, depth, wind and air lines 4.5:1 or more.
+ * was checked on eggshell: gold 3.6:1, cobalt ramp 8.0:1 to 2.5:1, depth, wind and air lines 4.5:1 or more.
  */
 interface Palette {
   now: string; // this year, live readings
@@ -145,7 +145,7 @@ const PALETTES: Record<"dark" | "light", Palette> = {
     ],
   },
   light: {
-    now: "#b89300", // gilded gold, 2.7:1 on eggshell; this year is also the boldest line and named in legend and tooltip
+    now: "#a37b00", // gilded gold, 3.6:1 on eggshell; this year is also the boldest line and named in legend and tooltip
     contrast: "#1c2a48",
     delayed: "#a35a00",
     depth: { SFC: "#133c8b", MID: "#4a7fae", BTM: "#86a8cb" }, // cobalt to pale willow, surface to bottom

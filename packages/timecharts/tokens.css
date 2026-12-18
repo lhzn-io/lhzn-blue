@@ -4,7 +4,7 @@
 
    Two themes, as semantic tokens. Dark ("chart room") is the default; light ("gilded china": bone cream,
    cascading cobalt, a gold line for this year) is set by data-theme="light" on <html>. Text contrast on
-   the eggshell ground was checked: ink 13.3:1, secondary 5.5:1; the this-year gold is a chart mark, 2.7:1. */
+   the eggshell ground was checked: ink 13.3:1, secondary 5.5:1; the this-year gold, 3.6:1. */
 :root {
   --bg: #111111;
   --ink: #ffffff;
@@ -65,8 +65,8 @@
   --accent: #15338a; /* cobalt, 10.5:1 */
   --accent-hi: #0c2366;
   --accent-line: rgba(21, 51, 138, 0.45);
-  --now: #b89300; /* gilded gold, 2.7:1 (Daniel's pick): never color-alone, the boldest line, in the legend and tooltip */
-  --now-glow: rgba(184, 147, 0, 0.35);
+  --now: #a37b00; /* gilded gold, 3.6:1, the lab's measured-series gold: the boldest line, in the legend and tooltip */
+  --now-glow: rgba(163, 123, 0, 0.35);
   --delayed: #a35a00;
   --advisory: #9e2418; /* NWS advisories: deep brick fire-engine red, 7.6:1 on eggshell */
   --button-ink: #fdfbf6;

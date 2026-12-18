@@ -96,6 +96,9 @@ const DIVERGING_DARK = ['#4f8fd0', '#8db8dc', '#f3e49b', '#d6b388', '#a87f58'];
 // DIFF_TOP m/s and clamped above, translucent. The plum end stays warm and reddish, clear of the
 // site's violet (wind). Light: lightness falling with the error; dark: rising.
 const DIFF_TOP = 0.3;
+// The lab's delta ramp for signed differences (DESIGN.md in lhzn-io/lhzn-docs-themes): teal, a pale zero, plum.
+const DELTA_LIGHT = ['#2a8582', '#67b3ae', '#aedfda', '#fbf4c5', '#c9b6e0', '#9a83b8', '#644d82'];
+const DELTA_DARK = ['#6bd6cd', '#1d968e', '#144945', '#1f2433', '#352947', '#7d63a2', '#ba9fe3'];
 const DIFF_ALPHA = 0.55;
 const DIFF_LIGHT = ['#f2c9d2', '#d98ea0', '#b8566f', '#8a2f52', '#5c1a3d'];
 const DIFF_DARK = ['#4a1f34', '#7a2d4f', '#a8476a', '#d2788f', '#f2b8c6'];
@@ -135,7 +138,7 @@ const THEMES = {
     light: {
         bg: '#efebe2', ink: '#1c2a48', inkSoft: '#24345a', dim: '#56657f', faint: '#7b8496',
         rule: 'rgba(28,42,72,0.16)', accent: '#15338a', panel: 'rgba(250,247,240,0.95)',
-        buttonInk: '#fdfbf6', edge: [0.11, 0.16, 0.28], edgeAlpha: 0.2, arrow: '#b89300', label: '#1c2a48',
+        buttonInk: '#fdfbf6', edge: [0.11, 0.16, 0.28], edgeAlpha: 0.2, arrow: '#a37b00', label: '#1c2a48',
         sea: [[196, 206, 212], [214, 221, 224], [230, 233, 230]],
         land: [[236, 226, 198], [222, 207, 168]],
         nbed: [[150, 154, 158], [222, 224, 226]],
@@ -404,6 +407,7 @@ export function mountPane(el, opts = {}) {
     // bedDiff (m): with Seabed 'Both', the model bed colored by its depth minus the survey's under each element,
     // saturating at this many meters either way.
     const BED_DIFF = HAS.dem && place.bedDiff ? Number(place.bedDiff) : 0;
+    const BED_STEP = BED_DIFF / 4; // delta-ramp class width: 50 m for a 200 m bedDiff
     // quads: each cell is two triangles on four nodes of its own (DOPPIO); the mesh lines leave out the diagonal.
     const QUADS = !!place.quads;
     // Profile arrows: horizontal meters per m/s, and a factor on their widths, for a box larger than the Sound's.
@@ -588,8 +592,13 @@ export function mountPane(el, opts = {}) {
         $('[data-bar="measured"]').style.background = `linear-gradient(90deg, ${ms.join(', ')})`;
         $('[data-arrow]').setAttribute('fill', measuredColour(0.5, state.light));
         if (BED_DIFF) {
-            const th2 = THEMES[state.light ? 'light' : 'dark'], [lo, hi] = th2.nbed, bd = [];
-            for (let i = 0; i <= 20; i++) bd.push(`rgb(${bedDiffColor(BED_DIFF * (i / 10 - 1), lo, hi).map(Math.round).join(',')}) ${i * 5}%`);
+            // Hard-edged classes: each class's color from its lower edge to its upper, across -BED_DIFF..+BED_DIFF.
+            const bd = [], pct = (v) => ((v / BED_DIFF + 1) * 50).toFixed(2);
+            for (let k = -3; k <= 3; k++) {
+                const a = k === -3 ? -BED_DIFF : (k - 0.5) * BED_STEP, b = k === 3 ? BED_DIFF : (k + 0.5) * BED_STEP;
+                const c = `rgb(${bedDiffColor(k * BED_STEP).join(',')})`;
+                bd.push(`${c} ${pct(a)}%`, `${c} ${pct(b)}%`);
+            }
             $('[data-bar="beddiff"]').style.background = `linear-gradient(90deg, ${bd.join(', ')})`;
         }
         // Tick positions: log axis for the model ramp, square-root axis for the measured one.
@@ -1332,7 +1341,7 @@ export function mountPane(el, opts = {}) {
     function nbedColours() {
         if (!objs.nbed) return;
         const F = mesh.bedF, nf = F.length / 9;
-        const th = THEMES[state.light ? 'light' : 'dark'], [lo, hi] = th.nbed;
+        const th = THEMES[state.light ? 'light' : 'dark'];
         const col = objs.nbed.geometry.getAttribute('color');
         const diffOn = BED_DIFF && state.bed === 'both';
         const dz = diffOn ? demDepthAt() : null;
@@ -1343,7 +1352,7 @@ export function mountPane(el, opts = {}) {
             let c = [y, y, y];
             if (diffOn) {
                 const s = dz(e);
-                if (Number.isFinite(s)) c = bedDiffColor(d - s, lo, hi).map((x) => srgbToLinear(x / 255));
+                if (Number.isFinite(s)) c = bedDiffColor(d - s).map((x) => srgbToLinear(x / 255));
             }
             for (let j = 0; j < 3; j++) col.array.set(c, (e * 3 + j) * 3);
         }
@@ -1363,14 +1372,13 @@ export function mountPane(el, opts = {}) {
             return -z;
         };
     }
-    // Model bed minus survey (m): gray at zero, to a blue where the model's bed is shallower (rock in the model
-    // only) and an orange where it is deeper (water in the model only), full at +-BED_DIFF.
-    function bedDiffColor(diff, lo, hi) {
-        const mid = [0, 1, 2].map((i) => (lo[i] + hi[i]) / 2);
-        const [pale, full] = diff < 0 ? [[143, 178, 221], [47, 95, 158]] : [[227, 162, 122], [176, 82, 30]];
-        const f = Math.min(1, Math.abs(diff) / BED_DIFF);
-        const mix = (a, b, t) => a.map((x, i) => x + (b[i] - x) * t);
-        return f < 0.5 ? mix(mid, pale, f * 2) : mix(pale, full, f * 2 - 1);
+    // Model bed minus survey (m) on the lab's delta ramp: seven flat classes of BED_STEP m, teal where the model's
+    // bed is shallower (rock in the model only), plum where it is deeper (water in the model only), a pale butter
+    // (navy at night) zero class within +-BED_STEP/2; the end classes hold everything beyond.
+    function bedDiffColor(diff) {
+        const k = Math.max(-3, Math.min(3, Math.round(diff / BED_STEP)));
+        const hex = (state.light ? DELTA_LIGHT : DELTA_DARK)[k + 3];
+        return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
     }
 
     function updateBeds() {

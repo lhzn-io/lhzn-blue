@@ -34,7 +34,8 @@ same corners. The section draws every fourth of its 40 s-levels at rest on reque
 (seabed-difference)=
 ## Model minus survey
 
-Blue where the model's seabed is shallower than the survey, orange where it is deeper.
+Teal where the model's seabed is shallower than the survey, plum where it is deeper. In the 3D view the
+difference is drawn in classes of 50 m, with a pale zero class for differences under 25 m.
 
 - **3D, Seabed: Both:** the model's bed colored by its depth minus the survey's under each element, full color at
   200 m. Seabed: Model draws the model's bed alone, in gray on the survey's depth shading.

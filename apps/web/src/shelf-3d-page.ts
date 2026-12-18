@@ -156,7 +156,7 @@ const DATA = WEEK ? `${TILES}3d/${BOX.key}/weeks/${WEEK.key}/` : `${TILES}3d/${B
 const MOORINGS_ABOUT =
   "OOI Pioneer Array current profilers (ADCPs): one gold arrow per bin, hourly mean, 0 to 0.5 m/s (0.5 m/s draws 10 km long). Bins near the surface or failing quality checks are left out. Model: the model's u and v at the mooring. Difference: measured minus model. Four of the ten profilers have no data that week.";
 const SEABED =
-  "Survey: NOAA NCEI Coastal Relief Model at 150 m. Model: the model's own bed, in gray. Both: model depth minus survey depth, blue where the model is shallower, orange where deeper, full color at 200 m.";
+  "Survey: NOAA NCEI Coastal Relief Model at 150 m. Model: the model's own bed, in gray. Both: model depth minus survey depth in classes of 50 m, teal where the model is shallower, plum where deeper.";
 const LINES =
   "Traced in 3D from u, v and w at the hour shown, seeded at 15, 50 and 85% of depth, evenly spaced in plan view. Colored by w (blue down, brown up) or by speed. Streamlets travel 30 minutes of flow per second. On Levels or Depth, lines follow the plane shown. A snapshot of the flow, not paths over time.";
 const COMMON = {

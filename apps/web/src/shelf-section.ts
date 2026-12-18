@@ -14,7 +14,7 @@
  *   surrounding cells' depths at its corners (ROMS's psi points), linear in the four triangles between them
  *   (quadWeights). Its s-levels on request, from that depth (ROMS's depend on the depth alone; the jobs'
  *   shelf_pane.levels_file, geom/doppio-levels.json).
- * - The fill between a model's bed and the survey: blue where the model's bed is shallower, orange where deeper.
+ * - The fill between a model's bed and the survey: teal where the model's bed is shallower, plum where deeper (the delta ramp's middle classes).
  * - Under the plot, per model: the median and 5 to 95% of model depth minus survey depth over the samples in water.
  *
  * Everything loads the first time a section opens and is kept for the next one. The 3D page draws its own section

@@ -502,7 +502,8 @@ export function mountPane(el, opts = {}) {
             <div class="pqp-ticks" data-ticks="speed"><span>0.02</span><span>0.1</span><span>0.5</span><span>1</span><span>3.1</span></div></div>
           <div data-leg="beddiff" style="display:none"><span class="pqp-k"><b>Model bed minus survey</b>, m</span>
             <div class="pqp-bar" data-bar="beddiff"></div>
-            <div class="pqp-ticks" data-ticks="beddiff"><span>-${BED_DIFF} shallower</span><span>0</span><span>+${BED_DIFF} deeper</span></div></div>
+            <div class="pqp-ticks" data-ticks="beddiff"><span data-ms="-">-${BED_DIFF}</span><span data-ms="-">0</span><span data-ms="-">+${BED_DIFF}</span></div>
+            <div class="pqp-ticks"><span>shallower</span><span>deeper</span></div></div>
           <div data-leg="lines" style="display:none"><span class="pqp-k"><b>Streamlines</b>, vertical velocity, mm/s</span>
             <div class="pqp-bar" data-bar="lines"></div>
             <div class="pqp-ticks" data-ticks="lines"><span data-ms="-">-1 down</span><span data-ms="-">-0.25</span><span data-ms="-">0</span><span data-ms="-">+0.25</span><span data-ms="-">+1 up</span></div></div>

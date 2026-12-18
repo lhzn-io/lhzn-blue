@@ -177,7 +177,7 @@ function features(): Feature[] {
 }
 
 const LAYERS = ["meters-ended", "meters-live", "meters-down"] as const;
-const amber = () => css("--delayed", "#c9822b");
+const problem = () => css("--delayed", "#a02c84");
 let HOOKED = false;
 let MAPREF: { getBounds(): { contains(p: [number, number]): boolean } } | null = null;
 
@@ -185,6 +185,7 @@ async function syncMap(): Promise<void> {
   const mapMod = await import("../map");
   const map = await mapMod.mapReady();
   MAPREF = map;
+  mapKey(map.getContainer()); // drawn at once, not with the dots, which wait for the style
   const add = (m: typeof map) => {
     if (!DOC) return;
     const data = { type: "FeatureCollection" as const, features: features() };
@@ -203,11 +204,11 @@ async function syncMap(): Promise<void> {
         id: "meters-live", type: "circle", source: "meters", filter: ["==", ["get", "st"], 1],
         paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 5, 4.5, 10, 7.5], "circle-color": gold(), "circle-stroke-width": 1, "circle-stroke-color": edge },
       });
-    // Down: listed by its operator, no reading for over DOWN_H hours; the amber of a data problem upstream.
+    // Down: listed by its operator, no reading for over DOWN_H hours; the data-problem color.
     if (!m.getLayer("meters-down"))
       m.addLayer({
         id: "meters-down", type: "circle", source: "meters", filter: ["==", ["get", "st"], 2],
-        paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 5, 4.5, 10, 7.5], "circle-color": amber(), "circle-stroke-width": 1, "circle-stroke-color": edge },
+        paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 5, 4.5, 10, 7.5], "circle-color": problem(), "circle-stroke-width": 1, "circle-stroke-color": edge },
       });
     // The open station: a ring around its dot.
     if (!m.getLayer("meters-pick"))
@@ -218,7 +219,7 @@ async function syncMap(): Promise<void> {
     m.setFilter("meters-ended", ["all", ["==", ["get", "st"], 0], ["==", ["get", "on"], 1]]);
     m.setFilter("meters-live", ["all", ["==", ["get", "st"], 1], ["==", ["get", "on"], 1]]);
     m.setFilter("meters-down", ["all", ["==", ["get", "st"], 2], ["==", ["get", "on"], 1]]);
-    m.setPaintProperty("meters-down", "circle-color", amber());
+    m.setPaintProperty("meters-down", "circle-color", problem());
     m.setPaintProperty("meters-down", "circle-stroke-color", edge);
     m.setFilter("meters-pick", ["==", ["get", "id"], PICK?.id ?? ""]);
     m.setPaintProperty("meters-ended", "circle-stroke-color", dim());
@@ -248,6 +249,25 @@ async function syncMap(): Promise<void> {
   // isStyleLoaded is false while tiles load, and onStyle runs only on a later style load: draw when the map is idle.
   if (map.isStyleLoaded()) add(map);
   else map.once("idle", () => add(map));
+}
+
+/** The map's key, folded until asked for: what the dots and rings mean. Bottom left, clear of the credits' (i). */
+function mapKey(box: HTMLElement): void {
+  let key = box.querySelector<HTMLDetailsElement>(".meters-mapkey");
+  if (!key) {
+    key = document.createElement("details");
+    key.className = "meters-mapkey";
+    key.innerHTML =
+      `<summary>Key</summary><ul>` +
+      `<li><i class="mk-live"></i>Reporting</li>` +
+      `<li><i class="mk-down"></i>Down: no reading in over ${DOWN_H / 24} days</li>` +
+      `<li><i class="mk-ended"></i>Stopped</li>` +
+      `<li><i class="mk-pick"></i>Open station</li></ul>`;
+    // A click inside the key is not a click on the map.
+    for (const ev of ["click", "dblclick", "mousedown", "pointerdown", "wheel"]) key.addEventListener(ev, (e) => e.stopPropagation());
+    box.appendChild(key);
+  }
+  key.hidden = !ON;
 }
 
 /* ---------- The list: one line per station ---------- */
@@ -1348,7 +1368,7 @@ function renderDock(): void {
   DOCK.innerHTML =
     `<h2 class="station-group">${TITLE}</h2>` +
     `<p class="note">${all.length} stations that measured or measure the current on the shelf: ${n.live} reporting now (gold on the map), ` +
-    `${n.down ? `${n.down} down (amber: listed by their operator, no reading for over ${DOWN_H / 24} days), ` : ""}and ${n.ended} stopped (gray rings). ` +
+    `${n.down ? `${n.down} down (magenta: listed by their operator, no reading for over ${DOWN_H / 24} days), ` : ""}and ${n.ended} stopped (gray rings). ` +
     `Hourly means of each station's readings, split along its axis (the flood direction for CO-OPS meters, true north for the others) and across it. A missing hour is left blank. ` +
     `Open a station from the map or the list under it; it opens here.</p>` +
     sourcesTable() +
@@ -1390,6 +1410,13 @@ function render(): void {
  * station's nearest first, then the reporting stations and the down ones, and a way back to all of them; the open
  * station names the menu. Null with the view off. */
 export function menuHtml(): string | null {
+  const m = menuGroups();
+  return m && `<details class="place-menu meters-menu"><summary class="tab${PICK ? " current" : ""}">${escHtml(m.name)}</summary><div class="place-pop">${m.html}</div></details>`;
+}
+
+/** The menu's name (the open station, or "Current meters") and its groups of links: the band's menu on a wide screen,
+ * the top bar's place picker on a phone. Null with the view off. */
+export function menuGroups(): { name: string; html: string } | null {
   if (!ON || !DOC) return null;
   const href = (id: string) => {
     const u = new URL(location.href);
@@ -1401,23 +1428,29 @@ export function menuHtml(): string | null {
   const byName = (a: Station, b: Station) => a.name.localeCompare(b.name);
   const near = PICK ? DOC.stations.filter((x) => x !== PICK).map((x) => [x, km(PICK!, x)] as const).sort((p, q) => p[1] - q[1]).slice(0, 6).map(([x]) => x) : [];
   const group = (title: string, list: Station[]) => (list.length ? `<p class="place-group">${title}</p>${list.map(item).join("")}` : "");
-  return `<details class="place-menu meters-menu"><summary class="tab${PICK ? " current" : ""}">${escHtml(PICK?.name ?? "Current meters")}</summary><div class="place-pop">` +
+  const html =
     group("Nearest", near) +
     group("Reporting", DOC.stations.filter((s) => state(s) === "live").sort(byName)) +
     group("Down", DOC.stations.filter((s) => state(s) === "down").sort(byName)) +
-    `<p class="place-group">All</p><a href="${href("")}" data-meter="">All ${DOC.stations.length} stations, on the map and in the list</a></div></details>`;
+    `<p class="place-group">All</p><a href="${href("")}" data-meter="">All ${DOC.stations.length} stations, on the map and in the list</a>`;
+  return { name: PICK?.name ?? "Current meters", html };
 }
 
-/** The Stations menu's current meters: a click opens the station here (a new tab or window follows the link). */
+/** The Stations menu's current meters (the band's menu, or the top bar's picker on a phone): a click opens the station
+ * here (a new tab or window follows the link). */
 let MENU_HOOKED = false;
 function hookMenu(): void {
   if (MENU_HOOKED) return;
   MENU_HOOKED = true;
   document.addEventListener("click", (e) => {
-    const a = (e.target as Element | null)?.closest?.(".meters-menu a[data-meter]") as HTMLAnchorElement | null;
+    const a = (e.target as Element | null)?.closest?.(".meters-menu a[data-meter], #place-panel a[data-meter]") as HTMLAnchorElement | null;
     if (!a || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
     a.closest("details")?.removeAttribute("open");
+    if (a.closest("#place-panel")) {
+      a.closest("#place-panel")!.classList.remove("open");
+      document.getElementById("place-pick")?.setAttribute("aria-expanded", "false");
+    }
     const s = DOC?.stations.find((x) => x.id === a.dataset.meter);
     if (s) void open(s, true);
     else if (PICK) DOCK?.querySelector<HTMLButtonElement>(".meters-back")?.click();

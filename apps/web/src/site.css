@@ -51,7 +51,7 @@ a { color: inherit; }
 /* The wind strip under surface minus bottom: a third of a chart's height, on the same time axis. */
 .plot.strip { height: 62px; margin-top: 2px; }
 /* Rivers: the flow class reads as a word; color only marks the ends of the range. */
-.status-grid td.river-class.much-below-normal b, .status-grid td.river-class.much-above-normal b { color: var(--delayed); }
+.status-grid td.river-class.much-below-normal b, .status-grid td.river-class.much-above-normal b { color: var(--caution); }
 .status-grid tr.total th, .status-grid tr.total td { border-bottom: 0; font-weight: 600; }
 figure.wide { grid-column: 1 / -1; }
 /* Full-width map: the table moves below and the map takes most of the screen. */
@@ -229,7 +229,7 @@ body.view-meters .timebar, body.view-meters .tl-pin { display: none; }
 .theme-toggle:hover, .theme-toggle:focus-visible { color: var(--accent); border-color: var(--accent-line); outline: none; }
 .unit-switch { display: flex; gap: 2px; align-items: flex-start; }
 .var-switch .tab.loading { opacity: 0.55; cursor: progress; }
-.status-grid td.low b, .status-grid td.low small { color: var(--delayed); }
+.status-grid td.low b, .status-grid td.low small { color: var(--caution); }
 .unit-switch > span { padding-top: 6px; margin-right: 4px; font: 700 8.5px/1 var(--sans); letter-spacing: 0.22em; text-transform: uppercase; color: var(--faint); }
 .wind-arrow { width: 12px; height: 12px; margin-right: 4px; vertical-align: -1px; flex: none; }
 .wind-arrow.faint { opacity: 0.35; }
@@ -262,7 +262,7 @@ main { padding: 0 var(--gutter) 40px; }
 .dot { display: inline-block; width: 8px; height: 8px; margin: 0 7px 1px 0; border-radius: 50%; vertical-align: middle; }
 .status-key .dot { margin-left: 10px; }
 .status-key .dot:first-child { margin-left: 0; }
-.dot.live { background: var(--now); box-shadow: 0 0 6px var(--now-glow); }
+.dot.live { background: var(--now); }
 .dot.delayed { background: var(--delayed); }
 .dot.offline { background: transparent; border: 1px solid var(--faint); }
 /* Partial: half lit (weather reporting), half dark (water sensors offline). */
@@ -273,15 +273,14 @@ main { padding: 0 var(--gutter) 40px; }
 /* Map pins */
 .pin { display: flex; align-items: center; gap: 5px; padding: 0; border: 0; background: none; cursor: pointer; }
 .pin-dot { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--pin-ring); }
-/* Live pins burn the same buoy yellow and glow in both themes (the buoys are painted yellow). On the light
-   map only the ring changes, to navy, so the yellow (1.5:1 on eggshell on its own) keeps a hard edge. */
-.pin-live .pin-dot { background: #fde047; box-shadow: 0 0 0 3px rgba(222, 207, 3, 0.35), 0 0 14px 4px rgba(253, 224, 71, 0.65); }
-:root[data-theme="light"] .pin-live .pin-dot { border-color: #1c2a48; }
-/* Partial: half buoy yellow (weather reporting), half grey (water sensors offline). */
-.pin-partial .pin-dot { background: linear-gradient(90deg, #fde047 50%, var(--pin-offline) 50%); box-shadow: 0 0 0 3px rgba(222, 207, 3, 0.22), 0 0 10px 2px rgba(253, 224, 71, 0.4); }
-:root[data-theme="light"] .pin-partial .pin-dot { border-color: #1c2a48; }
-.pin-delayed .pin-dot { background: var(--delayed); box-shadow: 0 0 0 3px rgba(240, 177, 53, 0.3); }
-.pin-offline .pin-dot { background: var(--pin-offline); border-color: var(--faint); }
+/* The status marks (DESIGN.md, Map markers): flat dots in a thin ring of the page color, no glow. Reporting is the
+   now gold; partial (weather reporting, water sensors not) half gold; down or late the data-problem magenta; offline
+   a hollow gray ring. */
+.pin-dot { border-width: 1.5px; }
+.pin-live .pin-dot { background: var(--now); }
+.pin-partial .pin-dot { background: linear-gradient(90deg, var(--now) 50%, var(--pin-ring) 50%); border-color: var(--now); }
+.pin-delayed .pin-dot { background: var(--delayed); }
+.pin-offline .pin-dot { background: var(--pin-ring); border-color: var(--dim); }
 /* A virtual buoy: a hollow dashed ring in the page's ink, no fill and no glow, so it never reads as a buoy reporting
    (the same mark as the dot by its heading); a thin outline in the pins' ring colour keeps it clear of the layers. */
 .pin-virtual .pin-dot { background: transparent; border: 2px dashed var(--ink); box-shadow: 0 0 0 1px var(--pin-ring), inset 0 0 0 1px var(--pin-ring); }
@@ -292,9 +291,8 @@ main { padding: 0 var(--gutter) 40px; }
 :root[data-theme="light"] .pin-gauge .pin-dot { background: #133c8b; }
 .pin-gauge.pin-offline .pin-dot { background: var(--pin-offline); }
 .pin-gauge .pin-id { font-size: 8.5px; opacity: 0.8; }
-/* Shore stations: square, smaller, and without the glow, so the buoys stay the brightest marks. */
+/* Shore stations: square and smaller, so the buoys stay the larger marks. */
 .pin-shore .pin-dot { width: 11px; height: 11px; border-radius: 1px; }
-.pin-shore.pin-live .pin-dot { box-shadow: 0 0 0 2px rgba(222, 207, 3, 0.3); }
 .pin-shore .pin-id { font-size: 9px; opacity: 0.85; }
 .dot.shore { border-radius: 1px; }
 /* Overview tabs: buoys or shore stations, in the masthead's hanging-tab style. */
@@ -856,7 +854,7 @@ input[type="range"]:not(.tl-range):focus-visible { outline: 1px dotted var(--dim
    is water beyond the prediction, a muted red marks flood levels. */
 :root {
   --wp-gold: var(--now);
-  --wp-amber: var(--delayed);
+  --wp-amber: var(--caution);
   --wp-cobalt: #9cc8e2;
   --wp-willow: #5d8fb8;
   --wp-pale: #3d6688;
@@ -1276,8 +1274,8 @@ body.embed .embed-credit a { color: inherit; text-underline-offset: 2px; }
 .pick-band a.place[aria-current="page"], .pick-band .place-menu > summary.current, .pick-band .tab[aria-pressed="true"] { color: var(--ink); border-bottom-color: var(--accent); }
 .topbar .place-pick { display: none; }
 html.sel-compact .topbar > * { order: 2; }
-html.sel-compact .topbar .place-pick:not([hidden]) { display: inline-flex; order: 0; margin-left: calc(var(--gutter) - 8px); }
-html.sel-compact .topbar .view-menu { display: inline-flex; order: 0; flex: 0 1 auto; min-width: 0; }
+html.sel-compact .topbar .place-pick:not([hidden]) { display: inline-flex; order: 0; flex: 0 1 auto; min-width: 0; margin-left: calc(var(--gutter) - 8px); }
+html.sel-compact .topbar .view-menu { display: inline-flex; order: 0; flex: 0 1 auto; min-width: 5.5em; } /* a long place name shrinks first */
 html.sel-compact .topbar .fresh { order: 1; }
 html.sel-compact .view-menu .vm-label { display: none; }
 .topbar .place-pick .vm-current, .topbar .view-menu .vm-current { padding-bottom: 3px; color: var(--ink); border-bottom: 1px solid var(--accent-line);
@@ -1584,12 +1582,24 @@ nav.crumbs {
 .meters-key { display: inline-block; width: 14px; height: 2px; margin-right: 6px; vertical-align: middle; }
 .meters-key-cmp { background: var(--ink-soft); }
 .meters-stats td { text-align: right; }
-/* Down: listed by the operator, no reading for over 3 days; the amber of a data problem upstream. */
+/* Down: listed by the operator, no reading for over 3 days; the data-problem color. */
 .meters-down-flag { margin: 0 0 6px; padding: 3px 10px; font: 400 12.5px/1.4 var(--sans); color: var(--ink);
   border-left: 3px solid var(--delayed); background: color-mix(in srgb, var(--delayed) 10%, transparent); }
 .meters-down-note { color: var(--delayed); }
 .meters-down-tab[aria-pressed="true"] { border-bottom-color: var(--delayed); }
 /* The Stations menu in this view: the current meters, down ones marked; long, so it scrolls. */
+/* The meters map's key: folded by default, bottom left. */
+.meters-mapkey { position: absolute; z-index: 2; left: 10px; bottom: 10px; max-width: calc(100% - 64px); padding: 3px 8px;
+  background: var(--pop-bg); border: 1px solid var(--rule); font: 400 11.5px/1.45 var(--sans); color: var(--ink); }
+.meters-mapkey[hidden] { display: none; }
+.meters-mapkey summary { cursor: pointer; font-weight: 600; letter-spacing: 0.04em; }
+.meters-mapkey ul { margin: 4px 0 2px; padding: 0; list-style: none; }
+.meters-mapkey li { display: flex; align-items: center; gap: 7px; }
+.meters-mapkey i { flex: none; width: 10px; height: 10px; border-radius: 50%; box-sizing: border-box; }
+.meters-mapkey .mk-live { background: var(--now); }
+.meters-mapkey .mk-down { background: var(--delayed); }
+.meters-mapkey .mk-ended { border: 1.5px solid var(--dim); }
+.meters-mapkey .mk-pick { width: 14px; height: 14px; border: 2px solid var(--ink); margin: 0 -2px; }
 .meters-menu .place-pop { max-height: min(70svh, 560px); overflow-y: auto; }
 .meters-menu .place-pop a.meters-pick-down::after { content: " down"; margin-left: 6px; font-size: 11px; color: var(--delayed); }
 .meters-menu .place-pop a.meters-pick-ended::after { content: " stopped"; margin-left: 6px; font-size: 11px; color: var(--dim); }

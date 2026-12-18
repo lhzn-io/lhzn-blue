@@ -44,7 +44,7 @@ Reporting
 
 Down
 : Listed by its operator as active, with no reading for over 72 hours: a problem upstream, which the operator may yet
-  fix. Amber, the site's color for a data problem. The open station says since when, and its window is the last 30
+  fix. Magenta, the site's color for a data problem. The open station says since when, and its window is the last 30
   days of its record.
 
 Stopped
@@ -57,8 +57,8 @@ reader's clock, so a late list does not mark every station down.
 ## Layout
 
 Map
-: One dot per station: gold where it reports, amber where it is down, a gray ring where it has stopped. An ink ring
-  marks the open station.
+: One dot per station: gold where it reports, magenta where it is down, a gray ring where it has stopped. An ink ring
+  marks the open station. The map's Key, folded at its lower left, repeats these.
 
 List, under the map
 : One line per station, with tabs for the reporting, down and stopped stations. By default only the stations in the

@@ -107,7 +107,8 @@ const $ = (id: string) => document.getElementById(id)!;
 interface Palette {
   now: string; // this year, live readings
   contrast: string; // neutral lines (gusts, hourly differences): white on dark, navy on light
-  delayed: string;
+  delayed: string; // down and data problems
+  caution: string; // a condition near a threshold: minor flood, water well above the prediction
   depth: Record<string, string>;
   line: string; // a plot's one series (wind, pressure, waves, a river's turbidity)
   second: string; // a second kind of series on the same axis (air against water)
@@ -126,7 +127,8 @@ const PALETTES: Record<"dark" | "light", Palette> = {
   dark: {
     now: YELLOW,
     contrast: "#ffffff",
-    delayed: "#f0b135",
+    delayed: "#ea6cb4",
+    caution: "#f0b135",
     depth: { SFC: YELLOW, MID: "#ffffff", BTM: "#7fb8d8" },
     line: "#7fb8d8", // pale willow blue
     second: "#ffffff",
@@ -147,7 +149,8 @@ const PALETTES: Record<"dark" | "light", Palette> = {
   light: {
     now: "#a37b00", // gilded gold, 3.6:1 on eggshell; this year is also the boldest line and named in legend and tooltip
     contrast: "#1c2a48",
-    delayed: "#a35a00",
+    delayed: "#a02c84",
+    caution: "#a35a00",
     depth: { SFC: "#133c8b", MID: "#4a7fae", BTM: "#86a8cb" }, // cobalt to pale willow, surface to bottom
     line: "#133c8b", // cobalt
     second: "#86a8cb", // pale willow
@@ -3439,10 +3442,11 @@ function drawPlaces(): void {
   const panel = document.getElementById("place-panel");
   if (!pick || !panel) return;
   pick.hidden = false;
-  pick.querySelector(".vm-current")!.textContent = STATION_ID ? ([...STATIONS, ...riverSecs()].find((d) => d.meta.id === STATION_ID)?.meta.name ?? VIRTUAL?.meta.name ?? STATION_ID) : CFG.name;
+  const mg = meters ? METERS?.menuGroups() ?? null : null; // the Current meters view: its meters, as in the band's menu
+  pick.querySelector(".vm-current")!.textContent = mg ? (mg.name === "Current meters" ? CFG.name : mg.name) : STATION_ID ? ([...STATIONS, ...riverSecs()].find((d) => d.meta.id === STATION_ID)?.meta.name ?? VIRTUAL?.meta.name ?? STATION_ID) : CFG.name;
   const item = (id: string | null, label: string) => `<a href="${placeUrl(id)}" data-place="${id ?? ""}"${here(id)}>${escHtml(label)}</a>`;
   const chips = withPage.filter((d) => sp.chips.includes(d.kind));
-  panel.innerHTML =
+  panel.innerHTML = mg ? item(null, CFG.name) + mg.html :
     item(null, CFG.name) +
     (chips.length ? `<p class="place-group">Buoys</p>${chips.map((d) => item(d.meta.id, d.meta.name)).join("")}` : "") +
     groups.map((g) => `<p class="place-group">${escHtml(g.title)}</p>${g.list.map((d) => item(d.meta.id, d.meta.name)).join("")}`).join("");

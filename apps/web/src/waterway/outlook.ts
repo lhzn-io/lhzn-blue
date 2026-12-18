@@ -101,7 +101,7 @@ function olTides(g: StationData | undefined, t0: number): string {
     .filter((e) => e.type === "H" && Date.parse(e.t) / 1000 > t0 && Date.parse(e.t) / 1000 <= t0 + 48 * HOUR)
     .map((e) => {
       const x = olX(Date.parse(e.t) / 1000, t0).toFixed(1);
-      const c = minor != null && minor - e.ft < 1 ? M.palette().delayed : M.palette().line;
+      const c = minor != null && minor - e.ft < 1 ? M.palette().caution : M.palette().line;
       return `<line x1="${x}" x2="${x}" y1="${(y(e.ft) - 5).toFixed(1)}" y2="${(y(e.ft) + 5).toFixed(1)}" stroke="${c}" stroke-width="1.2" vector-effect="non-scaling-stroke"><title>High ${e.ft.toFixed(1)} ft, ${shortWhen(Date.parse(e.t), true)}</title></line>`;
     })
     .join("");

@@ -61,14 +61,14 @@ export function hiloBuilt(d: StationData, x0: number, x1: number): Built {
   const mhhw = tide?.datums_ft?.MHHW ?? null;
   const flat = (v: number | null) => xs.map(() => (v == null ? NaN : v));
   const lines: Line[] = [
-    { ys: flat(minor), color: M.palette().delayed, width: 1, opacity: 0.7, label: "NWS minor flood", tip: false },
+    { ys: flat(minor), color: M.palette().caution, width: 1, opacity: 0.7, label: "NWS minor flood", tip: false },
     { ys: flat(mhhw), color: M.palette().contrast, width: 0.8, opacity: 0.35, dash: "4 3", label: "Mean higher high water", tip: false },
     { ys: pred, color: M.palette().contrast, opacity: 0.45, label: "Predicted", dots: true, fmt: ft },
     { ys: obs, color: M.palette().now, label: "Observed", dots: true, fmt: ft },
   ];
   return {
     opts: { xs, lines, unit: " ft", marker: { x: Date.now() / 1000, label: "now" }, empty: "No tides in this window." },
-    legend: [["Observed", M.palette().now, 1], ["Predicted", M.palette().contrast, 0.45], ["NWS minor flood", M.palette().delayed, 0.7, "Minor flood"], ["Mean higher high water", M.palette().contrast, 0.35, "MHHW"]],
+    legend: [["Observed", M.palette().now, 1], ["Predicted", M.palette().contrast, 0.45], ["NWS minor flood", M.palette().caution, 0.7, "Minor flood"], ["Mean higher high water", M.palette().contrast, 0.35, "MHHW"]],
   };
 }
 
@@ -102,7 +102,7 @@ export function departureRowsSvg(stations: StationData[]): string {
     };
     return `<text x="${left - 10}" y="${y0 + 3}" text-anchor="end" class="sr-name">${d.meta.name}</text>` +
       `<line x1="${left}" x2="${W - 8}" y1="${y0}" y2="${y0}" stroke="currentColor" opacity="0.18"/>` +
-      `<path d="${area(1)}" fill="${M.palette().delayed}" opacity="0.55"/><path d="${area(-1)}" fill="${M.palette().line}" opacity="0.5"/>`;
+      `<path d="${area(1)}" fill="${M.palette().caution}" opacity="0.55"/><path d="${area(-1)}" fill="${M.palette().line}" opacity="0.5"/>`;
   }).join("");
   let ticks = "";
   for (let k = 0; k <= 30; k += 7) {

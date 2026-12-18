@@ -1584,6 +1584,15 @@ nav.crumbs {
 .meters-key { display: inline-block; width: 14px; height: 2px; margin-right: 6px; vertical-align: middle; }
 .meters-key-cmp { background: var(--ink-soft); }
 .meters-stats td { text-align: right; }
+/* Down: listed by the operator, no reading for over 3 days; the amber of a data problem upstream. */
+.meters-down-flag { margin: 0 0 6px; padding: 3px 10px; font: 400 12.5px/1.4 var(--sans); color: var(--ink);
+  border-left: 3px solid var(--delayed); background: color-mix(in srgb, var(--delayed) 10%, transparent); }
+.meters-down-note { color: var(--delayed); }
+.meters-down-tab[aria-pressed="true"] { border-bottom-color: var(--delayed); }
+/* The Stations menu in this view: the current meters, down ones marked; long, so it scrolls. */
+.meters-menu .place-pop { max-height: min(70svh, 560px); overflow-y: auto; }
+.meters-menu .place-pop a.meters-pick-down::after { content: " down"; margin-left: 6px; font-size: 11px; color: var(--delayed); }
+.meters-menu .place-pop a.meters-pick-ended::after { content: " stopped"; margin-left: 6px; font-size: 11px; color: var(--dim); }
 .meters-stats tr.meters-odd th, .meters-stats tr.meters-odd td { background: color-mix(in srgb, var(--delayed) 14%, transparent); color: var(--delayed); }
 .meters-multiples .fleet-strip { display: block; }
 /* The full station view: the station across the page, the map a locator beside it, the list folded away. */

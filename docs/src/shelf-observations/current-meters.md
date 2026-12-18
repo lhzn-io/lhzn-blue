@@ -36,24 +36,46 @@ The station list is built from each operator's own metadata.
 - **Requests:** one at a time per server, at least 1 s apart, at most one month per request (CO-OPS: one bin per
   request).
 
+(meters-states)=
+## Reporting, down and stopped
+
+Reporting
+: Listed by its operator as active, with a reading within 72 hours of the station list's time. Gold.
+
+Down
+: Listed by its operator as active, with no reading for over 72 hours: a problem upstream, which the operator may yet
+  fix. Amber, the site's color for a data problem. The open station says since when, and its window is the last 30
+  days of its record.
+
+Stopped
+: No longer listed by its operator. A gray ring.
+
+The 72 hours allow for buoys that send their data a few times a day. They count from the station list's time, not the
+reader's clock, so a late list does not mark every station down.
+
 (meters-layout)=
 ## Layout
 
 Map
-: One dot per station: gold where it reports now, a gray ring where it has stopped. An ink ring marks the open station.
+: One dot per station: gold where it reports, amber where it is down, a gray ring where it has stopped. An ink ring
+  marks the open station.
 
 List, under the map
-: One line per station, with tabs for the reporting and the stopped stations. By default only the stations in the
+: One line per station, with tabs for the reporting, down and stopped stations. By default only the stations in the
   map's view are listed; panning or zooming the map updates the list. Columns: station, source, depths, record, and
-  the newest hourly mean (reporting) or the project (stopped). A row or a dot opens its station beside the map.
+  the newest hourly mean (reporting), the time since the last reading (down) or the project (stopped). A row or a dot
+  opens its station beside the map.
+
+Stations menu
+: In this view the page's Stations menu lists current meters, not buoys: the open station's six nearest, then the
+  reporting and the down stations. The open station names the menu.
 
 Beside the map, no station open
 : The stations per source, and the coverage strip: stations holding readings per month, by source. A drag across
   months (or a click on one) keeps only the stations with readings in them, on the map and in the list.
 
 Beside the map, a station open
-: Its operator, position, depths and record dates; links to the operator's record, a CSV of the window and the view's
-  address. Its figures follow.
+: Its bar, its record and its figures (below).
 
 Below
 : A fold-out with one row per station, month by month; a click opens that station at that month's year.

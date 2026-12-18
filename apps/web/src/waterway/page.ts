@@ -1378,7 +1378,7 @@ async function syncMeters(): Promise<void> {
   document.body.classList.toggle("view-meters", VK === "meters"); // the time bar hides: the meters' plots have their own window
   if (!PARTS.meters || (VK !== "meters" && !METERS)) return;
   METERS ??= await PARTS.meters();
-  await METERS.show(VK === "meters", document.getElementById("meters-view"), { syncUrl: () => syncUrl(true), redrawStatus: () => statusGrid(STATIONS), station: markMeterStation, months: LINK.get("months"), meter: LINK.get("meter"), full: LINK.get("full") });
+  await METERS.show(VK === "meters", document.getElementById("meters-view"), { syncUrl: () => syncUrl(true), redrawStatus: () => statusGrid(STATIONS), station: markMeterStation, places: drawPlaces, months: LINK.get("months"), meter: LINK.get("meter"), full: LINK.get("full") });
 }
 
 /** Tab clicks and arrow keys on the overview table (wired once; the table itself is redrawn often). */
@@ -3425,12 +3425,15 @@ function drawPlaces(): void {
     .map((g) => ({ title: g.title, list: withPage.filter((d) => g.kinds.includes(d.kind)) }))
     .filter((g) => g.list.length);
   const current = groups.flatMap((g) => g.list).find((d) => d.meta.id === STATION_ID);
-  const menu = groups.length
+  // The Current meters view: the menu lists the current meters, not the buoys, so the stations offered are the open
+  // one's peers.
+  const meters = VK === "meters" ? METERS?.menuHtml() ?? null : null;
+  const menu = meters ?? (groups.length
     ? `<details class="place-menu"><summary class="tab${current ? " current" : ""}">${escHtml(current?.meta.name ?? "Stations")}</summary><div class="place-pop">${groups
         .map((g) => `<p class="place-group">${escHtml(g.title)}</p>${g.list.map((d) => `<a href="${placeUrl(d.meta.id)}" data-place="${d.meta.id}"${here(d.meta.id)}>${escHtml(d.meta.name)}</a>`).join("")}`)
         .join("")}</div></details>`
-    : "";
-  box.innerHTML = link(null, CFG.name) + withPage.filter((d) => sp.chips.includes(d.kind)).map((d) => link(d.meta.id, d.meta.name)).join("") + menu;
+    : "");
+  box.innerHTML = link(null, CFG.name) + (meters ? "" : withPage.filter((d) => sp.chips.includes(d.kind)).map((d) => link(d.meta.id, d.meta.name)).join("")) + menu;
   // The top bar's picker: the place in words, and the same places as one list under it.
   const pick = document.getElementById("place-pick");
   const panel = document.getElementById("place-panel");

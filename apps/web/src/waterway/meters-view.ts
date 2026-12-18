@@ -46,7 +46,7 @@ let LOADING: Promise<void> | null = null;
 let ON = false;
 /** The page: its address, its status table, and its masthead and title (`station`: a station's name, or null for the
  * page's own). */
-type Host = { syncUrl(): void; redrawStatus(): void; station?(name: string | null): void };
+type Host = { syncUrl(): void; redrawStatus(): void; station?(name: string | null): void; places?(): void };
 let HOST: Host | null = null;
 /** The page's section area (the month-by-month chart), the dock beside the map, and the list under it. */
 let EL: HTMLElement | null = null;
@@ -67,7 +67,7 @@ let SHOWN: Frame | null = null;
 let ZOOM: [number, number] | null = null;
 const ZOOM_MIN = 12;
 /** The list: the reporting stations or the stopped ones, and only those in the map's view. */
-let LIST: "live" | "ended" = "live";
+let LIST: State = "live";
 let LIST_IN_VIEW = true;
 const YEARS = new Map<string, Promise<YearDoc | null>>();
 const LIVE_DAYS = 30;
@@ -95,7 +95,28 @@ function year(id: string, y: number): Promise<YearDoc | null> {
   return YEARS.get(k)!;
 }
 
+/** Listed by its operator as an active station. */
 const live = (s: Station) => s.status === "live";
+/** Hours without a reading before a listed station counts as down: enough for a buoy that sends its data a few times
+ * a day. */
+const DOWN_H = 72;
+/** A station's state: reporting (a reading within DOWN_H of the list's time), down (listed by its operator, no reading
+ * for longer), or stopped (no longer listed). Timed from the list, not the reader's clock, so a late list does not
+ * mark every station down. */
+type State = "live" | "down" | "ended";
+function state(s: Station): State {
+  if (!live(s)) return "ended";
+  const at = DOC ? Date.parse(DOC.generated_at) : Date.now();
+  return s.last && at - Date.parse(s.last) <= DOWN_H * 3.6e6 ? "live" : "down";
+}
+const reporting = (s: Station) => state(s) === "live";
+/** "No readings since Jun 7, 2026 (194 days)". */
+function downText(s: Station): string {
+  if (!s.last) return "No readings yet";
+  const days = Math.floor((Date.now() - Date.parse(s.last)) / 86400e3);
+  const date = new Date(s.last).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+  return `No readings since ${date} (${days} days)`;
+}
 const day = (iso: string | null) => (iso ? iso.slice(0, 10) : "?");
 const yearOf = (iso: string | null) => (iso ? iso.slice(0, 4) : "?");
 /** Decimals for each bin's depth (or distance), by station: the fewest, 0 to 2, that keep its bins' labels apart. Most
@@ -150,11 +171,13 @@ function features(): Feature[] {
     type: "Feature",
     geometry: { type: "Point", coordinates: [s.lon, s.lat] },
     // `on`: drawn; with months chosen on the coverage strip, only the stations holding readings in them
-    properties: { id: s.id, live: live(s) ? 1 : 0, on: !RANGE || hoursIn(s, RANGE[0], RANGE[1]) ? 1 : 0 },
+    // `st`: 0 stopped, 1 reporting, 2 down
+    properties: { id: s.id, st: { ended: 0, live: 1, down: 2 }[state(s)], on: !RANGE || hoursIn(s, RANGE[0], RANGE[1]) ? 1 : 0 },
   }));
 }
 
-const LAYERS = ["meters-ended", "meters-live"] as const;
+const LAYERS = ["meters-ended", "meters-live", "meters-down"] as const;
+const amber = () => css("--delayed", "#c9822b");
 let HOOKED = false;
 let MAPREF: { getBounds(): { contains(p: [number, number]): boolean } } | null = null;
 
@@ -172,13 +195,19 @@ async function syncMap(): Promise<void> {
     const ink = css("--ink", "#1d2b4c");
     if (!m.getLayer("meters-ended"))
       m.addLayer({
-        id: "meters-ended", type: "circle", source: "meters", filter: ["==", ["get", "live"], 0],
+        id: "meters-ended", type: "circle", source: "meters", filter: ["==", ["get", "st"], 0],
         paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 5, 2.5, 10, 5], "circle-color": "rgba(0,0,0,0)", "circle-stroke-width": 1.2, "circle-stroke-color": dim(), "circle-stroke-opacity": 0.8 },
       });
     if (!m.getLayer("meters-live"))
       m.addLayer({
-        id: "meters-live", type: "circle", source: "meters", filter: ["==", ["get", "live"], 1],
+        id: "meters-live", type: "circle", source: "meters", filter: ["==", ["get", "st"], 1],
         paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 5, 4.5, 10, 7.5], "circle-color": gold(), "circle-stroke-width": 1, "circle-stroke-color": edge },
+      });
+    // Down: listed by its operator, no reading for over DOWN_H hours; the amber of a data problem upstream.
+    if (!m.getLayer("meters-down"))
+      m.addLayer({
+        id: "meters-down", type: "circle", source: "meters", filter: ["==", ["get", "st"], 2],
+        paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 5, 4.5, 10, 7.5], "circle-color": amber(), "circle-stroke-width": 1, "circle-stroke-color": edge },
       });
     // The open station: a ring around its dot.
     if (!m.getLayer("meters-pick"))
@@ -186,8 +215,11 @@ async function syncMap(): Promise<void> {
         id: "meters-pick", type: "circle", source: "meters", filter: ["==", ["get", "id"], ""],
         paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 5, 8, 10, 12], "circle-color": "rgba(0,0,0,0)", "circle-stroke-width": 2, "circle-stroke-color": ink },
       });
-    m.setFilter("meters-ended", ["all", ["==", ["get", "live"], 0], ["==", ["get", "on"], 1]]);
-    m.setFilter("meters-live", ["all", ["==", ["get", "live"], 1], ["==", ["get", "on"], 1]]);
+    m.setFilter("meters-ended", ["all", ["==", ["get", "st"], 0], ["==", ["get", "on"], 1]]);
+    m.setFilter("meters-live", ["all", ["==", ["get", "st"], 1], ["==", ["get", "on"], 1]]);
+    m.setFilter("meters-down", ["all", ["==", ["get", "st"], 2], ["==", ["get", "on"], 1]]);
+    m.setPaintProperty("meters-down", "circle-color", amber());
+    m.setPaintProperty("meters-down", "circle-stroke-color", edge);
     m.setFilter("meters-pick", ["==", ["get", "id"], PICK?.id ?? ""]);
     m.setPaintProperty("meters-ended", "circle-stroke-color", dim());
     m.setPaintProperty("meters-live", "circle-color", gold());
@@ -227,9 +259,9 @@ function readingHtml(s: Station): string {
   return `${r.spd_kt.toFixed(2)} kt toward ${r.dir_deg}° <small>${escHtml(binText(b))}, ${ageText(r.time, Date.now())}</small>`;
 }
 
-/** The stations the list shows: reporting or stopped, within the chosen months, and in the map's view if asked. */
+/** The stations the list shows: reporting, down or stopped, within the chosen months, and in the map's view if asked. */
 function listed(): Station[] {
-  let all = (DOC?.stations ?? []).filter((s) => (LIST === "live") === live(s));
+  let all = (DOC?.stations ?? []).filter((s) => state(s) === LIST);
   if (RANGE) all = all.filter((s) => hoursIn(s, RANGE![0], RANGE![1]));
   if (LIST_IN_VIEW && MAPREF) {
     const b = MAPREF.getBounds();
@@ -245,26 +277,30 @@ function renderList(): void {
   if (!box || !DOC) return;
   const list = listed();
   const all = DOC.stations;
-  const nLive = all.filter(live).length;
+  const n = { live: 0, down: 0, ended: 0 };
+  all.forEach((s) => n[state(s)]++);
+  const last = (s: Station) =>
+    LIST === "live" ? readingHtml(s) : LIST === "down" ? `<small class="meters-down-note">${escHtml(downText(s))}</small>` : `<small>${escHtml(s.project ?? "")}</small>`;
   const rows = list.map((s) =>
     `<tr${PICK === s ? ` class="meters-row-on"` : ""}><th scope="row"><button type="button" class="meters-open" data-id="${s.id}">${escHtml(s.name)}</button></th>` +
     `<td>${SHORT[s.src] ?? s.src}</td><td>${s.bins.length || 1}</td>` +
-    `<td>${yearOf(s.first)} to ${live(s) ? "now" : yearOf(s.last)}</td><td>${live(s) ? readingHtml(s) : `<small>${escHtml(s.project ?? "")}</small>`}</td></tr>`).join("");
+    `<td>${yearOf(s.first)} to ${reporting(s) ? "now" : yearOf(s.last)}</td><td>${last(s)}</td></tr>`).join("");
   const span = RANGE ? (RANGE[0] === RANGE[1] ? mText(RANGE[0]) : `${mText(RANGE[0])} to ${mText(RANGE[1])}`) : "";
   const where = [RANGE ? `with readings in ${span}` : "", LIST_IN_VIEW ? "in the map's view" : ""].filter(Boolean).join(", ");
   box.innerHTML =
     `<div class="tabs meters-modes" role="group" aria-label="Stations">` +
-    `<button class="tab" type="button" data-list="live" aria-pressed="${LIST === "live"}">Reporting (${nLive})</button>` +
-    `<button class="tab" type="button" data-list="ended" aria-pressed="${LIST === "ended"}">Stopped (${all.length - nLive})</button>` +
+    `<button class="tab" type="button" data-list="live" aria-pressed="${LIST === "live"}">Reporting (${n.live})</button>` +
+    (n.down || LIST === "down" ? `<button class="tab meters-down-tab" type="button" data-list="down" aria-pressed="${LIST === "down"}">Down (${n.down})</button>` : "") +
+    `<button class="tab" type="button" data-list="ended" aria-pressed="${LIST === "ended"}">Stopped (${n.ended})</button>` +
     `<label class="meters-inview-list"><input type="checkbox"${LIST_IN_VIEW ? " checked" : ""}> In the map's view</label></div>` +
     (list.length
       ? `<div class="fleet-scroll meters-list-scroll"><table class="fleet-table meters-table"><caption>${list.length} station${list.length === 1 ? "" : "s"}${where ? `, ${where}` : ""}</caption>` +
-        `<thead><tr><th>Station</th><th>Source</th><th>Depths</th><th>Record</th><th>${LIST === "live" ? "Newest hourly mean" : "Project"}</th></tr></thead><tbody>${rows}</tbody></table></div>`
-      : `<p class="note">No ${LIST === "live" ? "reporting" : "stopped"} station${where ? ` ${where}` : ""}. Zoom out, or clear the box to list them all.</p>`);
+        `<thead><tr><th>Station</th><th>Source</th><th>Depths</th><th>Record</th><th>${{ live: "Newest hourly mean", down: "Down", ended: "Project" }[LIST]}</th></tr></thead><tbody>${rows}</tbody></table></div>`
+      : `<p class="note">No ${{ live: "reporting", down: "down", ended: "stopped" }[LIST]} station${where ? ` ${where}` : ""}. Zoom out, or clear the box to list them all.</p>`);
   box.querySelectorAll<HTMLButtonElement>("[data-list]").forEach((b) =>
     b.addEventListener("click", (ev) => {
       ev.stopPropagation();
-      LIST = b.dataset.list === "ended" ? "ended" : "live";
+      LIST = b.dataset.list === "ended" ? "ended" : b.dataset.list === "down" ? "down" : "live";
       renderList();
     }),
   );
@@ -541,7 +577,7 @@ function statsHtml(f: Frame, st: BinStats[]): string {
 function nearestHtml(s: Station): string {
   const near = (DOC?.stations ?? []).filter((x) => x !== s).map((x) => [x, km(s, x)] as const).sort((p, q) => p[1] - q[1]).slice(0, 4);
   if (!near.length) return "";
-  const rows = near.map(([x, d]) => `<tr><th scope="row"><button type="button" class="meters-open" data-id="${x.id}">${escHtml(x.name)}</button></th><td>${d < 10 ? d.toFixed(1) : Math.round(d)} km</td><td>${yearOf(x.first)} to ${live(x) ? "now" : yearOf(x.last)}</td></tr>`).join("");
+  const rows = near.map(([x, d]) => `<tr><th scope="row"><button type="button" class="meters-open" data-id="${x.id}">${escHtml(x.name)}</button></th><td>${d < 10 ? d.toFixed(1) : Math.round(d)} km</td><td>${yearOf(x.first)} to ${reporting(x) ? "now" : yearOf(x.last)}</td></tr>`).join("");
   return `<div class="fleet-scroll"><table class="fleet-table"><caption>Nearest meters</caption><thead><tr><th>Station</th><th>Distance</th><th>Record</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
@@ -591,7 +627,7 @@ function aboutHtml(s: Station): string {
   const span = depths.length > 1 ? `, ${Math.round(Math.min(...depths))} to ${Math.round(Math.max(...depths))} m` : depths.length ? ` at ${Math.round(depths[0])} m` : "";
   return `<div class="note meters-about" id="meters-about"${ABOUT_OPEN ? "" : " hidden"}>` +
     `<p>${escHtml(s.operator)}${s.project ? `, ${escHtml(s.project)}` : ""}. ${latLon(s)}. ` +
-    `${s.bins.length > 1 ? `${s.bins.length} depths` : "1 depth"}${span}. ${live(s) ? "Reporting" : "Stopped"}; records ${day(s.first)} to ${day(s.last)}.</p>` +
+    `${s.bins.length > 1 ? `${s.bins.length} depths` : "1 depth"}${span}. ${{ live: "Reporting", down: `Down: ${SHORT[s.src] ?? s.src} still lists it`, ended: "Stopped" }[state(s)]}; records ${day(s.first)} to ${day(s.last)}.</p>` +
     `<p>A click on a month in the record opens its year. On a plot, Ctrl + scroll (or a trackpad pinch) zooms, a drag pans, ` +
     `a double-click shows the whole window, and the pointer reads an hour. The speed colors are the tempo scale; blank: no reading. ` +
     `Turns: the share of consecutive hours whose direction changes by more than 90°. A shaded depth is far from the others in ` +
@@ -620,6 +656,7 @@ function markFull(): void {
   const on = FULL && ON && !!PICK;
   overview()?.classList.toggle("meters-full", on);
   HOST?.station?.(on ? PICK!.name : null);
+  HOST?.places?.(); // the Stations menu names the open station
 }
 
 /** The locator: the map centered on the open station, at a zoom that shows its neighbors (about 300 km across). */
@@ -637,7 +674,7 @@ async function drawStation(s: Station): Promise<void> {
   markFull();
   fitWidth();
   // The last 30 days, and the years: a tab each where there are few, else a menu.
-  const recent = `<button class="tab" type="button" data-win="recent" aria-pressed="${WINDOW === "recent"}">Last ${LIVE_DAYS} days${live(s) ? "" : " of record"}</button>`;
+  const recent = `<button class="tab" type="button" data-win="recent" aria-pressed="${WINDOW === "recent"}">Last ${LIVE_DAYS} days${reporting(s) ? "" : " of record"}</button>`;
   const yrs = [...s.years].reverse();
   const yearsBtns = yrs.length <= 4
     ? recent + yrs.map((y) => `<button class="tab" type="button" data-win="${y}" aria-pressed="${WINDOW === y}">${y}</button>`).join("")
@@ -649,6 +686,7 @@ async function drawStation(s: Station): Promise<void> {
   box.innerHTML =
     bar() +
     `<h2 class="station-group meters-name">${escHtml(s.name)}</h2>` +
+    (state(s) === "down" ? `<p class="meters-down-flag">${escHtml(downText(s))}; ${escHtml(SHORT[s.src] ?? s.src)} still lists the station.</p>` : "") +
     aboutHtml(s) +
     stationCovSvg(s, tabs) +
     `<p class="note meters-wait">Loading.</p>` +
@@ -1284,12 +1322,13 @@ function sourcesTable(): string {
   const rows = SOURCES.map(([src, name]) => {
     const mine = DOC!.stations.filter((s) => s.src === src);
     if (!mine.length) return "";
-    const on = mine.filter(live).length;
+    const n = { live: 0, down: 0, ended: 0 };
+    mine.forEach((s) => n[state(s)]++);
     const first = mine.map((s) => s.first).filter((d): d is string => !!d).sort()[0];
-    return `<tr><th scope="row">${escHtml(name)}</th><td>${on}</td><td>${mine.length - on}</td><td>${first ? first.slice(0, 4) : ""}</td></tr>`;
+    return `<tr><th scope="row">${escHtml(name)}</th><td>${n.live}</td><td>${n.down || ""}</td><td>${n.ended}</td><td>${first ? first.slice(0, 4) : ""}</td></tr>`;
   }).join("");
   return `<div class="fleet-scroll"><table class="fleet-table"><caption>Stations by source</caption>` +
-    `<thead><tr><th>Source</th><th>Reporting</th><th>Stopped</th><th>Since</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+    `<thead><tr><th>Source</th><th>Reporting</th><th>Down</th><th>Stopped</th><th>Since</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
 /** The dock: the open station, or with none open, what the view holds, the sources and the coverage strip. */
@@ -1302,12 +1341,14 @@ function renderDock(): void {
   markFull(); // no station open: the overview's layout and masthead
   fitWidth();
   const all = DOC.stations;
-  const on = all.filter(live).length;
+  const n = { live: 0, down: 0, ended: 0 };
+  all.forEach((s) => n[state(s)]++);
   const span = RANGE ? (RANGE[0] === RANGE[1] ? mText(RANGE[0]) : `${mText(RANGE[0])} to ${mText(RANGE[1])}`) : "";
   const hit = RANGE ? all.filter((s) => hoursIn(s, RANGE![0], RANGE![1])).length : 0;
   DOCK.innerHTML =
     `<h2 class="station-group">${TITLE}</h2>` +
-    `<p class="note">${all.length} stations that measured or measure the current on the shelf: ${on} reporting now (gold on the map) and ${all.length - on} stopped (gray rings). ` +
+    `<p class="note">${all.length} stations that measured or measure the current on the shelf: ${n.live} reporting now (gold on the map), ` +
+    `${n.down ? `${n.down} down (amber: listed by their operator, no reading for over ${DOWN_H / 24} days), ` : ""}and ${n.ended} stopped (gray rings). ` +
     `Hourly means of each station's readings, split along its axis (the flood direction for CO-OPS meters, true north for the others) and across it. A missing hour is left blank. ` +
     `Open a station from the map or the list under it; it opens here.</p>` +
     sourcesTable() +
@@ -1345,6 +1386,44 @@ function render(): void {
 }
 
 /** The status column is the dock's place in this view (the dock holds the sources): nothing to draw there. */
+/** The page's Stations menu in this view: the current meters in place of the buoys and shore stations. The open
+ * station's nearest first, then the reporting stations and the down ones, and a way back to all of them; the open
+ * station names the menu. Null with the view off. */
+export function menuHtml(): string | null {
+  if (!ON || !DOC) return null;
+  const href = (id: string) => {
+    const u = new URL(location.href);
+    u.searchParams.set("meter", id);
+    return escHtml(`${u.pathname}${u.search}`);
+  };
+  const item = (s: Station) =>
+    `<a href="${href(s.id)}" data-meter="${s.id}" class="meters-pick-${state(s)}"${PICK === s ? ' aria-current="page"' : ""}>${escHtml(s.name)}</a>`;
+  const byName = (a: Station, b: Station) => a.name.localeCompare(b.name);
+  const near = PICK ? DOC.stations.filter((x) => x !== PICK).map((x) => [x, km(PICK!, x)] as const).sort((p, q) => p[1] - q[1]).slice(0, 6).map(([x]) => x) : [];
+  const group = (title: string, list: Station[]) => (list.length ? `<p class="place-group">${title}</p>${list.map(item).join("")}` : "");
+  return `<details class="place-menu meters-menu"><summary class="tab${PICK ? " current" : ""}">${escHtml(PICK?.name ?? "Current meters")}</summary><div class="place-pop">` +
+    group("Nearest", near) +
+    group("Reporting", DOC.stations.filter((s) => state(s) === "live").sort(byName)) +
+    group("Down", DOC.stations.filter((s) => state(s) === "down").sort(byName)) +
+    `<p class="place-group">All</p><a href="${href("")}" data-meter="">All ${DOC.stations.length} stations, on the map and in the list</a></div></details>`;
+}
+
+/** The Stations menu's current meters: a click opens the station here (a new tab or window follows the link). */
+let MENU_HOOKED = false;
+function hookMenu(): void {
+  if (MENU_HOOKED) return;
+  MENU_HOOKED = true;
+  document.addEventListener("click", (e) => {
+    const a = (e.target as Element | null)?.closest?.(".meters-menu a[data-meter]") as HTMLAnchorElement | null;
+    if (!a || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    a.closest("details")?.removeAttribute("open");
+    const s = DOC?.stations.find((x) => x.id === a.dataset.meter);
+    if (s) void open(s, true);
+    else if (PICK) DOCK?.querySelector<HTMLButtonElement>(".meters-back")?.click();
+  });
+}
+
 export function statusHtml(): string {
   return "";
 }
@@ -1411,6 +1490,7 @@ export async function show(on: boolean, el: HTMLElement | null, host: Host & { m
     return;
   }
   EL = el;
+  hookMenu();
   dock();
   if (DOCK && !DOC) DOCK.innerHTML = `<h2 class="station-group">${TITLE}</h2><p class="note">Loading.</p>`;
   try {

@@ -14,6 +14,7 @@
  * no gap is filled, and no reading is removed. Loaded on demand by the pages that offer the view (PageParts.meters). */
 import { CURRENTS_FLOOR, CURRENTS_RAMP, CURRENTS_RAMP_DARK, CURRENTS_TOP } from "@lhzn-io/timecharts/currents-ramp";
 import { getJson } from "@lhzn-io/timecharts/series";
+import { CHAIN_ICON, DOWNLOAD_ICON, OUT_ICON } from "../links";
 import { escHtml } from "./format";
 
 const TILES = import.meta.env.DEV ? "/tiles/shelf/v1/currents/" : "https://tiles.lhzn.blue/shelf/v1/currents/";
@@ -420,7 +421,7 @@ function pathOf(vals: (number | null)[], y: (v: number) => number, per: number):
 /** The current along the station's axis at bin r, gold, with bin c (if any) beside it in the ink color; zero marked;
  * hours missing leave a break. One scale for both. */
 function alongSvg(s: Station, f: Frame, r: number, c: number): string {
-  const h = 120;
+  const h = 96;
   const finite = [...f.a[r], ...(c >= 0 ? f.a[c] : [])].filter((v): v is number => v != null);
   const top = Math.max(0.2, ...finite.map(Math.abs));
   const y = (v: number) => h / 2 - (v / top) * (h / 2 - 6);
@@ -443,7 +444,7 @@ function binLabels(f: Frame): string {
 
 /** The full station view's small multiples: the current along the axis at each depth (at most 12, evenly spaced from
  * the shallowest to the deepest), one scale for all, so the depths can be compared at a glance. */
-function eachDepthHtml(s: Station, f: Frame, st: BinStats[]): string {
+function eachDepthHtml(f: Frame, st: BinStats[]): string {
   const rows = f.bins.length;
   const pick = rows <= 12 ? f.bins.map((_, i) => i) : [...new Set(Array.from({ length: 12 }, (_, k) => Math.round((k * (rows - 1)) / 11)))];
   // The scale: the largest 99th percentile of |along| among the depths not shaded in the table; a shaded depth's
@@ -455,7 +456,7 @@ function eachDepthHtml(s: Station, f: Frame, st: BinStats[]): string {
   const sound = pick.filter((r) => !st[r]?.odd);
   const top = Math.max(0.2, ...(sound.length ? sound : pick).map(p99));
   const clipped = pick.some((r) => f.a[r].some((v) => v != null && Math.abs(v) > top));
-  const h = 40;
+  const h = 30;
   const y = (v: number) => h / 2 - (Math.max(-top, Math.min(top, v)) / top) * (h / 2 - 2);
   const per = PLOT_W / f.n;
   const line = gold();
@@ -465,8 +466,8 @@ function eachDepthHtml(s: Station, f: Frame, st: BinStats[]): string {
     `<text x="${LABEL_W - 6}" y="${h / 2 + 3}" text-anchor="end" class="fleet-tick">${escHtml(binShort(f.bins[r]))}</text>` +
     `<path d="${pathOf(f.a[r], y, per)}" transform="translate(${LABEL_W},0)" fill="none" stroke="${line}" stroke-width="0.9"/></svg>`).join("");
   const tk = ticks(f).map((t) => `<text x="${LABEL_W + t.x}" y="10" text-anchor="middle" class="fleet-tick">${t.label}</text>`).join("");
-  return `<figure class="fleet-fig meters-multiples"><figcaption>Current ${escHtml(axisText(s))} at ${pick.length === rows ? "each depth" : `${pick.length} of ${rows} depths`}, one scale: ±${top.toFixed(1)} kt` +
-    `${clipped ? "; readings beyond it drawn at the edge" : ""}</figcaption>` +
+  return `<figure class="fleet-fig meters-multiples"><figcaption>${pick.length === rows ? "At each depth" : `At ${pick.length} of ${rows} depths`}, one scale: ±${top.toFixed(1)} kt` +
+    `${clipped ? "; beyond it at the edge" : ""}</figcaption>` +
     `<div class="fleet-scroll">${strips}<svg class="fleet-strip" viewBox="0 0 ${LABEL_W + PLOT_W + 4} 12" width="${LABEL_W + PLOT_W + 4}" aria-hidden="true">${tk}</svg></div></figure>`;
 }
 
@@ -517,13 +518,11 @@ function statsHtml(f: Frame, st: BinStats[]): string {
   const word = f.bins.some((b) => b.dist_m != null) ? "Bin" : "Depth";
   const rows = f.bins.map((b, i) => {
     const s = st[i];
-    return `<tr${s.odd ? ` class="meters-odd"` : ""}><th scope="row">${escHtml(binShort(b))}</th><td>${s.hours.toLocaleString("en-US")}</td><td>${kt(s.med)}</td><td>${kt(s.p99)}</td><td>${pct(s.turns)}</td></tr>`;
+    return `<tr${s.odd ? ` class="meters-odd" title="Far from the other depths in both speed and turns; readings as published"` : ""}><th scope="row">${escHtml(binShort(b))}</th><td>${s.hours.toLocaleString("en-US")}</td><td>${kt(s.med)}</td><td>${kt(s.p99)}</td><td>${pct(s.turns)}</td></tr>`;
   }).join("");
-  const odd = st.some((s) => s.odd);
-  return `<div class="fleet-scroll"><table class="fleet-table meters-stats"><caption>Each ${word.toLowerCase()} over the window</caption>` +
-    `<thead><tr><th>${word}</th><th>Hours</th><th>Median kt</th><th>99th pct kt</th><th>Turns &gt; 90°</th></tr></thead><tbody>${rows}</tbody></table></div>` +
-    `<p class="note">Turns: the share of consecutive hours whose direction changes by more than 90°.` +
-    `${odd ? " Shaded: far from the other depths in both speed and turns. Its readings are shown as the operator published them." : ""}</p>`;
+  // What turns and shading mean is in the station's (i).
+  return `<div class="fleet-scroll"><table class="fleet-table meters-stats"><caption>Each ${word.toLowerCase()} over the hours drawn</caption>` +
+    `<thead><tr><th>${word}</th><th>Hours</th><th>Median kt</th><th>99th pct kt</th><th>Turns &gt; 90°</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
 /** The nearest stations to s, with their distance. */
@@ -557,14 +556,35 @@ function fullHref(full: boolean): string {
   return `${u.pathname}${u.search}${u.hash}`;
 }
 
+/** The station's (i), open across redraws once opened. */
+let ABOUT_OPEN = false;
+
+/** The bar over the open station: back to all stations, the full station view or back to the map, then icons: copy
+ * this view's link, the operator's record, the hours drawn as CSV, and the (i) with the station's credits and how to
+ * read and move the plots. */
 function bar(): string {
   return `<div class="meters-bar"><button type="button" class="meters-back">All stations</button>` +
     (FULL
       ? `<a class="meters-full-link" href="${escHtml(fullHref(false))}" data-full="0">Back to the map</a>`
       : `<a class="meters-full-link" href="${escHtml(fullHref(true))}" data-full="1">Full station view</a>`) +
-    `<button type="button" class="meters-copy">Copy link</button>` +
-    `${PICK?.url ? `<a href="${PICK.url}">The operator's record</a>` : ""}` +
-    `<button type="button" class="meters-csv" disabled>CSV of the window</button></div>`;
+    `<span class="meters-tools"><button type="button" class="fig-link meters-copy" aria-label="Copy a link to this view" title="Copy a link to this view">${CHAIN_ICON}</button>` +
+    `${PICK?.url ? `<a class="fig-guide meters-rec" href="${PICK.url}" aria-label="The operator's record" title="The operator's record">${OUT_ICON}</a>` : ""}` +
+    `<button type="button" class="fig-link meters-csv" disabled aria-label="CSV of the hours drawn" title="CSV of the hours drawn">${DOWNLOAD_ICON}</button>` +
+    `<button type="button" class="fig-info meters-info" aria-expanded="${ABOUT_OPEN}" aria-controls="meters-about" title="About this station and its plots">i</button></span></div>`;
+}
+
+/** The (i)'s text: the station's credits and record, then how to read and move the plots. */
+function aboutHtml(s: Station): string {
+  const depths = s.bins.filter((b) => b.depth_m != null).map((b) => b.depth_m!);
+  const span = depths.length > 1 ? `, ${Math.round(Math.min(...depths))} to ${Math.round(Math.max(...depths))} m` : depths.length ? ` at ${Math.round(depths[0])} m` : "";
+  return `<div class="note meters-about" id="meters-about"${ABOUT_OPEN ? "" : " hidden"}>` +
+    `<p>${escHtml(s.operator)}${s.project ? `, ${escHtml(s.project)}` : ""}. ${latLon(s)}. ` +
+    `${s.bins.length > 1 ? `${s.bins.length} depths` : "1 depth"}${span}. ${live(s) ? "Reporting" : "Stopped"}; records ${day(s.first)} to ${day(s.last)}.</p>` +
+    `<p>A click on a month in the record opens its year. On a plot, Ctrl + scroll (or a trackpad pinch) zooms, a drag pans, ` +
+    `a double-click shows the whole window, and the pointer reads an hour. The speed colors are the tempo scale; blank: no reading. ` +
+    `Turns: the share of consecutive hours whose direction changes by more than 90°. A shaded depth is far from the others in ` +
+    `both speed and turns; its readings are as the operator published them. ` +
+    `<a href="/docs/shelf-observations/current-meters/">Method</a></p></div>`;
 }
 
 /** Into or out of the full station view: the page's layout, the map's size, the address, the dock redrawn. As the
@@ -604,8 +624,6 @@ async function drawStation(s: Station): Promise<void> {
   if (!box) return;
   markFull();
   fitWidth();
-  const depths = s.bins.filter((b) => b.depth_m != null).map((b) => b.depth_m!);
-  const span = depths.length > 1 ? `, ${Math.round(Math.min(...depths))} to ${Math.round(Math.max(...depths))} m` : depths.length ? ` at ${Math.round(depths[0])} m` : "";
   // The last 30 days, and the years: a tab each where there are few, else a menu.
   const recent = `<button class="tab" type="button" data-win="recent" aria-pressed="${WINDOW === "recent"}">Last ${LIVE_DAYS} days${live(s) ? "" : " of record"}</button>`;
   const yrs = [...s.years].reverse();
@@ -613,13 +631,15 @@ async function drawStation(s: Station): Promise<void> {
     ? recent + yrs.map((y) => `<button class="tab" type="button" data-win="${y}" aria-pressed="${WINDOW === y}">${y}</button>`).join("")
     : recent + `<label class="meters-year">Year <select class="meters-year-pick"><option value=""${WINDOW === "recent" ? " selected" : ""}>choose</option>` +
       yrs.map((y) => `<option value="${y}"${WINDOW === y ? " selected" : ""}>${y}</option>`).join("") + `</select></label>`;
+  // After a zoom in the plots: the hours drawn, a click returning to the whole window.
+  const unzoom = `<button class="tab meters-unzoom" type="button" aria-pressed="true" hidden title="Show the whole window"></button>`;
+  const tabs = `<div class="tabs meters-years" role="group" aria-label="Window">${yearsBtns}${unzoom}</div>`;
   box.innerHTML =
     bar() +
     `<h2 class="station-group meters-name">${escHtml(s.name)}</h2>` +
-    `<p class="note">${escHtml(s.operator)}${s.project ? `, ${escHtml(s.project)}` : ""}. ${latLon(s)}. ` +
-    `${s.bins.length > 1 ? `${s.bins.length} depths` : "1 depth"}${span}. ${live(s) ? "Reporting" : "Stopped"}; records ${day(s.first)} to ${day(s.last)}.</p>` +
-    stationCovSvg(s) +
-    `<div class="tabs meters-years" role="group" aria-label="Window">${yearsBtns}</div><p class="note meters-wait">Loading.</p>` +
+    aboutHtml(s) +
+    stationCovSvg(s, tabs) +
+    `<p class="note meters-wait">Loading.</p>` +
     nearestHtml(s);
   hookDock(box, s);
   const own = box.querySelector<SVGSVGElement>(".meters-own");
@@ -677,17 +697,22 @@ async function drawStation(s: Station): Promise<void> {
     SHOWN = v;
     const st = binStats(v);
     fig.classList.toggle("meters-zoomed", !!ZOOM);
+    const chip = box.querySelector<HTMLButtonElement>(".meters-unzoom");
+    if (chip) {
+      chip.hidden = !ZOOM;
+      chip.textContent = `${dateHour(v.t0)} to ${dateHour(v.t0 + v.n * 3.6e6)} UTC \u00d7`;
+    }
     fig.innerHTML =
-      `<p class="note meters-hover" aria-live="off">${zoomNote(v)}</p>` +
-      `<figure class="fleet-fig"><figcaption>Speed by ${word}, hourly mean (tempo scale, as the map's currents; blank: no reading)</figcaption>` +
+      `<figure class="fleet-fig"><figcaption>Speed by ${word}, hourly mean</figcaption>` +
       `<div class="fleet-scroll meters-speed meters-plot"><svg class="meters-labels" width="${LABEL_W}" height="${rows * rowHeight(rows)}">${binLabels(v)}</svg><canvas></canvas><span class="meters-cursor" hidden></span></div></figure>` +
-      `<figure class="fleet-fig"><figcaption>Current ${escHtml(axisText(s))}, knots</figcaption>` +
+      `<figure class="fleet-fig"><figcaption><span>Current ${escHtml(axisText(s))}, knots</span>` +
       (rows > 1
-        ? `<div class="meters-pickers"><label><span class="meters-key" style="background:${gold()}"></span>at <select class="meters-line">${opts(LINE, false)}</select></label>` +
-          `<label><span class="meters-key meters-key-cmp"></span>beside it <select class="meters-cmp">${opts(CMP, true)}</select></label></div>`
+        ? `<span class="meters-pickers"><label><span class="meters-key" style="background:${gold()}"></span>at <select class="meters-line">${opts(LINE, false)}</select></label>` +
+          `<label><span class="meters-key meters-key-cmp"></span>beside it <select class="meters-cmp">${opts(CMP, true)}</select></label></span>`
         : "") +
+      `</figcaption>` +
       `<div class="fleet-scroll meters-along meters-plot">${alongSvg(s, v, LINE, CMP)}<span class="meters-cursor" hidden></span></div></figure>` +
-      (FULL && rows > 1 ? eachDepthHtml(s, v, st) : "") +
+      (FULL && rows > 1 ? eachDepthHtml(v, st) : "") +
       (rows > 1 ? statsHtml(v, st) : "");
     fig.querySelector(".meters-multiples .fleet-scroll")?.classList.add("meters-plot");
     fig.querySelector(".meters-multiples .fleet-scroll")?.insertAdjacentHTML("beforeend", `<span class="meters-cursor" hidden></span>`);
@@ -704,20 +729,31 @@ async function drawStation(s: Station): Promise<void> {
   paint();
   out.replaceWith(fig);
   hookZoom(fig, s, f, paint);
+  box.querySelector(".meters-unzoom")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    ZOOM = null;
+    if (PICK === s && fig.isConnected) paint();
+  });
 }
 
 const dateHour = (t: number) =>
   new Date(t).toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "UTC" });
 
-/** The line over the plots: the hours drawn and how to zoom, until the pointer is on a plot. */
-function zoomNote(v: Frame): string {
-  const span = `${dateHour(v.t0)} to ${dateHour(v.t0 + v.n * 3.6e6)} UTC`;
-  return ZOOM
-    ? `${span}. Ctrl + scroll to zoom, drag to pan, double-click for the whole window.`
-    : `${span}. Ctrl + scroll on a plot to zoom in; point at it to read an hour.`;
+let TIP_HOOKED = false;
+/** The pointer's readings over the plots: one box on the page, placed beside the pointer. */
+function tipEl(): HTMLElement {
+  let tip = document.querySelector<HTMLElement>(".meters-tip");
+  if (!tip) {
+    tip = document.createElement("div");
+    tip.className = "meters-tip";
+    tip.setAttribute("role", "tooltip");
+    tip.hidden = true;
+    document.body.append(tip);
+  }
+  return tip;
 }
 
-/** Point, zoom and pan on the plots: the pointer's hour in the line over them, with a rule across each plot; Ctrl +
+/** Point, zoom and pan on the plots: the pointer's hour in a tooltip, with a rule across each plot; Ctrl +
  * scroll (or a trackpad's pinch) zooms about the pointer, at least ZOOM_MIN hours; a drag pans a zoomed window (mouse
  * and pen; a finger scrolls the page); a double-click returns to the whole window. Listeners on the figure's box, which
  * outlives each repaint. */
@@ -744,11 +780,11 @@ function hookZoom(fig: HTMLElement, s: Station, f: Frame, paint: () => void): vo
   };
   const sign = s.axis === "flood" ? ["flood", "ebb"] : ["north", "south"];
   const kt = (v: number | null | undefined) => (v == null ? "no reading" : `${v >= 0 ? "+" : "\u2212"}${Math.abs(v).toFixed(2)} kt ${v >= 0 ? sign[0] : sign[1]}`);
+  const tip = tipEl();
   const hover = (e: PointerEvent) => {
-    const p = at(e);
-    const note = fig.querySelector<HTMLElement>(".meters-hover");
+    const p = drag ? null : at(e);
     const v = SHOWN;
-    if (!note || !v) return;
+    if (!v) return;
     fig.querySelectorAll<HTMLElement>(".meters-cursor").forEach((c) => {
       if (!p) {
         c.hidden = true;
@@ -759,7 +795,7 @@ function hookZoom(fig: HTMLElement, s: Station, f: Frame, paint: () => void): vo
       c.hidden = false;
     });
     if (!p) {
-      note.textContent = zoomNote(v);
+      tip.hidden = true;
       return;
     }
     const i = Math.min(v.n - 1, Math.floor(p.u * v.n));
@@ -771,16 +807,26 @@ function hookZoom(fig: HTMLElement, s: Station, f: Frame, paint: () => void): vo
     const each = bins.map((r) => {
       const a = v.a[r]?.[i], x = v.x[r]?.[i];
       const speed = a != null && x != null ? `, ${Math.hypot(a, x).toFixed(2)} kt speed` : "";
-      return `${binShort(v.bins[r])} ${kt(a)}${speed}`;
+      return `${escHtml(binShort(v.bins[r]))} ${kt(a)}${speed}`;
     });
-    note.textContent = `${dateHour(v.t0 + i * 3.6e6)} UTC: ${each.join("; ")}`;
+    tip.innerHTML = `<b>${dateHour(v.t0 + i * 3.6e6)} UTC</b>${each.map((x) => `<br>${x}`).join("")}`;
+    tip.hidden = false;
+    // Beside the pointer, flipped to its left or above it near the window's edges.
+    const tw = tip.offsetWidth, th = tip.offsetHeight;
+    const left = e.clientX + 14 + tw > window.innerWidth - 4 ? e.clientX - 14 - tw : e.clientX + 14;
+    const top = e.clientY + 16 + th > window.innerHeight - 4 ? e.clientY - 12 - th : e.clientY + 16;
+    tip.style.left = `${Math.max(4, left)}px`;
+    tip.style.top = `${Math.max(4, top)}px`;
   };
   fig.addEventListener("pointermove", hover);
   fig.addEventListener("pointerleave", () => {
     fig.querySelectorAll<HTMLElement>(".meters-cursor").forEach((c) => (c.hidden = true));
-    const note = fig.querySelector<HTMLElement>(".meters-hover");
-    if (note && SHOWN) note.textContent = zoomNote(SHOWN);
+    tip.hidden = true;
   });
+  if (!TIP_HOOKED) {
+    TIP_HOOKED = true;
+    window.addEventListener("scroll", () => (tipEl().hidden = true), { passive: true });
+  }
   fig.addEventListener("wheel", (e) => {
     if (!e.ctrlKey && !e.metaKey) return; // a plain scroll moves the page
     const p = at(e);
@@ -835,6 +881,13 @@ function hookZoom(fig: HTMLElement, s: Station, f: Frame, paint: () => void): vo
 /** The dock's bar: back to all stations, the full station view, copy this view's link, the window as CSV. */
 function hookDock(box: HTMLElement, s: Station): void {
   hookOpen(box);
+  box.querySelector<HTMLButtonElement>(".meters-info")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    ABOUT_OPEN = !ABOUT_OPEN;
+    (ev.currentTarget as HTMLElement).setAttribute("aria-expanded", String(ABOUT_OPEN));
+    const about = box.querySelector<HTMLElement>(".meters-about");
+    if (about) about.hidden = !ABOUT_OPEN;
+  });
   box.querySelector<HTMLAnchorElement>(".meters-full-link")?.addEventListener("click", (ev) => {
     if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button !== 0) return; // a new tab or window follows the link
     ev.preventDefault();
@@ -856,8 +909,8 @@ function hookDock(box: HTMLElement, s: Station): void {
     ev.stopPropagation();
     HOST?.syncUrl();
     void navigator.clipboard?.writeText(location.href).then(() => {
-      copy.textContent = "Link copied";
-      setTimeout(() => (copy.textContent = "Copy link"), 2000);
+      copy.dataset.copied = "";
+      setTimeout(() => delete copy.dataset.copied, 2000);
     });
   });
   box.querySelector(".meters-csv")?.addEventListener("click", (ev) => {
@@ -1185,8 +1238,8 @@ function drawEach(): void {
 }
 
 /** The open station's own months, a cell per month on its record's span; a click opens that month's year. */
-function stationCovSvg(s: Station): string {
-  if (!s.months) return "";
+function stationCovSvg(s: Station, tabs: string): string {
+  if (!s.months) return tabs;
   const f = mIdx(s.months.from);
   const n = Math.max(12, s.months.h.length);
   const w = PLOT_W / n;
@@ -1204,7 +1257,7 @@ function stationCovSvg(s: Station): string {
     if (m % 12 === 0 && yr % yEvery === 0) tk += `<line x1="${LABEL_W + (m - f) * w}" x2="${LABEL_W + (m - f) * w}" y1="0" y2="${h}" class="fleet-rule"/><text x="${LABEL_W + (m - f) * w}" y="${h + 11}" text-anchor="middle" class="fleet-tick">${yr}</text>`;
   }
   if (!tk || n <= 24) tk += `<text x="${LABEL_W}" y="${h + 11}" class="fleet-tick">${mText(f)}</text>`;
-  return `<figure class="fleet-fig"><figcaption>Hours with a reading per month (click a month for its year)</figcaption><div class="fleet-scroll">` +
+  return `<figure class="fleet-fig meters-record"><figcaption><span>Hours with a reading per month</span>${tabs}</figcaption><div class="fleet-scroll">` +
     `<svg class="fleet-strip meters-own" data-from="${f}" data-n="${n}" viewBox="0 0 ${LABEL_W + PLOT_W + 4} ${h + 14}" width="${LABEL_W + PLOT_W + 4}" role="img" aria-label="Hours with a reading per month">` +
     `${tk}${cells}</svg></div></figure>`;
 }

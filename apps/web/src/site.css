@@ -1555,14 +1555,30 @@ nav.crumbs {
 .meters-bar button { font: inherit; color: var(--link, inherit); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .meters-bar button:disabled { color: var(--faint); cursor: default; text-decoration: none; }
 .meters-bar .meters-full-link { font-weight: 600; }
-.meters-pickers { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 2px 0 4px; font: 400 12px/1.4 var(--sans); color: var(--ink-soft); }
+/* The bar's icons (copy link, the operator's record, CSV, the (i)): the plots' chain and book boxes, at the bar's end. */
+.meters-tools { display: inline-flex; align-items: center; margin-left: auto; align-self: center; }
+.meters-bar .fig-link, .meters-bar .fig-guide, .meters-bar .fig-info { color: var(--dim); border: 1px solid var(--rule); padding: 0; text-decoration: none; }
+.meters-bar .fig-info { margin: 0; font: italic 700 9.5px/13px Georgia, serif; }
+.meters-bar .fig-link:hover, .meters-bar .fig-guide:hover, .meters-bar .fig-info:hover, .meters-bar .fig-info[aria-expanded="true"] { color: var(--accent); border-color: var(--accent-line); }
+.meters-bar .fig-link:disabled { opacity: 0.4; cursor: default; }
+.meters-about { max-width: 72em; margin: 0 0 8px; padding: 6px 10px; border-left: 2px solid var(--rule); }
+.meters-about p { margin: 0 0 4px; }
+.meters-about[hidden] { display: none; }
+/* The station's record: its caption, the window's tabs on the same line. */
+.meters-record figcaption { align-items: center; margin-bottom: 2px; }
+.meters-record .meters-years { margin: 0; }
+.meters-unzoom { font-variant-numeric: tabular-nums; }
+.meters-plots .fleet-fig { margin: 8px 0 2px; }
+.meters-pickers { display: inline-flex; flex-wrap: wrap; gap: 4px 16px; font: 400 12px/1.4 var(--sans); letter-spacing: 0; text-transform: none; color: var(--ink-soft); }
 .meters-pickers select { font: inherit; margin-left: 4px; }
-/* Point, zoom and pan on the open station's plots: a rule at the pointer's hour across each plot, its readings in the
-   line over them; a zoomed window drags sideways. */
+/* Point, zoom and pan on the open station's plots: a rule at the pointer's hour across each plot, its readings in a
+   tooltip beside the pointer; a zoomed window drags sideways. */
 .meters-plot { position: relative; }
 .meters-cursor { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px solid var(--ink-mute); pointer-events: none; }
 .meters-cursor[hidden] { display: none; }
-.meters-plots .meters-hover { min-height: 1.4em; margin: 4px 0 2px; font-variant-numeric: tabular-nums; }
+.meters-tip { position: fixed; z-index: 50; padding: 4px 8px; pointer-events: none; white-space: nowrap; font: 11px/1.45 var(--mono);
+  color: var(--ink); background: var(--pop-bg); border-left: 2px solid var(--accent); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2); }
+.meters-tip[hidden] { display: none; }
 .meters-plots.meters-zoomed .meters-plot canvas, .meters-plots.meters-zoomed .meters-plot svg.fleet-strip { cursor: grab; }
 .meters-plots.meters-dragging, .meters-plots.meters-dragging * { cursor: grabbing !important; user-select: none; }
 .meters-key { display: inline-block; width: 14px; height: 2px; margin-right: 6px; vertical-align: middle; }

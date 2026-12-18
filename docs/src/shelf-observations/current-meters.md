@@ -63,36 +63,41 @@ On a narrow screen the map, the list and the open station stack.
 (meters-station)=
 ## An open station
 
+The bar over the station holds All stations, the full station view (or Back to the map), and four icons: a chain that
+copies the view's link, an arrow out to the operator's record, a download arrow for the CSV, and an (i) with the
+station's operator, project, position, depths and record, and a short guide to the plots.
+
 Record by month
 : Hours holding a reading in each month of the station's record. A click on a month opens its year.
 
 Window
-: The last 30 days (of the record, for a stopped station), or a year. A station with more than four years offers its
-  years in a menu.
+: The last 30 days (of the record, for a stopped station), or a year, on the record's line. A station with more than
+  four years offers its years in a menu.
 
 Zoom and readout
 : Ctrl + scroll on a plot (or a trackpad pinch) zooms the plots about the pointer, down to 12 hours; a drag pans
-  the zoomed hours and a double-click returns to the whole window. The line over the plots gives the hours drawn, or,
-  with the pointer on a plot, that hour's readings. The table and the CSV follow the hours drawn. The view has no
-  time bar: the window and the zoom set its time.
+  the zoomed hours and a double-click returns to the whole window. Zoomed, the window's line names the hours drawn;
+  a click there also returns to the whole window. With the pointer on a plot, a tooltip gives that hour's readings,
+  and a rule marks the hour on each plot. The table and the CSV follow the hours drawn. The view has no time bar: the
+  window and the zoom set its time.
 
 Speed by depth
-: Hourly mean speed at each depth, on the tempo scale, as the map's currents. Blank where there is no reading.
+: Hourly mean speed at each depth, on the tempo scale. Blank where there is no reading.
 
 Current along the axis
 : The hourly mean along the station's axis at one depth, gold. A second depth can be drawn beside it, gray, for
   comparison.
 
-Each depth over the window
-: Over the hours drawn: hours with a reading; median and 99th percentile speed (kt); and turns, the share of consecutive hours whose
+Each depth over the hours drawn
+: Hours with a reading; median and 99th percentile speed (kt); and turns, the share of consecutive hours whose
   direction changes by more than 90°.
 
 Nearest meters
 : The four nearest stations, with their distance and record.
 
-CSV of the window
-: The hours drawn, one row per hour and bin holding a reading: `time_utc,bin,depth_m,along_kt,across_kt`, hourly means in knots, the
-  axis named in the header line.
+CSV
+: The hours drawn, one row per hour and bin holding a reading: `time_utc,bin,depth_m,along_kt,across_kt`, hourly
+  means in knots, the axis named in the header line.
 
 (meters-shading)=
 ### Shaded depths

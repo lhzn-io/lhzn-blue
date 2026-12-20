@@ -46,7 +46,7 @@ let LOADING: Promise<void> | null = null;
 let ON = false;
 /** The page: its address, its status table, and its masthead and title (`station`: a station's name, or null for the
  * page's own). */
-type Host = { syncUrl(): void; redrawStatus(): void; station?(name: string | null): void; places?(): void };
+type Host = { syncUrl(): void; redrawStatus(): void; station?(name: string | null): void; places?(): void; meterBase?: string };
 let HOST: Host | null = null;
 /** The page's section area (the month-by-month chart), the dock beside the map, and the list under it. */
 let EL: HTMLElement | null = null;
@@ -615,14 +615,32 @@ function csvOf(s: Station, f: Frame): string {
   return lines.join("\n") + "\n";
 }
 
-/** This page's address with the open station, in the full station view or beside the map. */
+/** This page's address with the open station, in the full station view (the meter's own path, <base>meters/<id>/,
+ * where the page has one) or beside the map. */
 function fullHref(full: boolean): string {
   const u = new URL(location.href);
-  if (PICK) u.searchParams.set("meter", PICK.id);
-  if (full) u.searchParams.set("full", "1");
-  else u.searchParams.delete("full");
-  return `${u.pathname}${u.search}${u.hash}`;
+  const base = HOST?.meterBase;
+  if (PICK && base) {
+    u.searchParams.delete("meter");
+    u.searchParams.delete("full");
+    if (full) {
+      u.pathname = meterPath(base, PICK.id);
+      u.searchParams.delete("view"); // the path names the view
+    } else {
+      u.pathname = base;
+      u.searchParams.set("view", "meters");
+      u.searchParams.set("meter", PICK.id);
+    }
+  } else {
+    if (PICK) u.searchParams.set("meter", PICK.id);
+    if (full) u.searchParams.set("full", "1");
+    else u.searchParams.delete("full");
+  }
+  return `${u.pathname}${u.search.replace(/%2C/g, ",")}${u.hash}`;
 }
+
+/** A meter's full station view at its own address: <base>meters/<id>/ (read by the page, waterway/page.ts). */
+const meterPath = (base: string, id: string) => `${base}meters/${id.toLowerCase()}/`;
 
 /** The station's (i), open across redraws once opened. */
 let ABOUT_OPEN = false;
@@ -753,6 +771,13 @@ async function drawStation(s: Station): Promise<void> {
   if (csvBtn) csvBtn.disabled = false;
   if (LINE < 0 || LINE >= f.bins.length) LINE = lineBin(s, f);
   if (CMP >= f.bins.length) CMP = -1;
+  if (PENDING_SPAN) {
+    // A link's zoom, in the window's hours; none where it falls outside the window.
+    const h0 = Math.max(0, Math.round((PENDING_SPAN[0] - f.t0) / 3.6e6));
+    const h1 = Math.min(f.n, Math.round((PENDING_SPAN[1] - f.t0) / 3.6e6));
+    ZOOM = h1 - h0 >= ZOOM_MIN ? [h0, h1] : null;
+    PENDING_SPAN = null;
+  }
   if (ZOOM && (ZOOM[1] > f.n || ZOOM[1] - ZOOM[0] >= f.n)) ZOOM = null;
   const rows = f.bins.length;
   const word = f.bins.some((b) => b.dist_m != null) ? "distance from the meter" : "depth";
@@ -765,6 +790,7 @@ async function drawStation(s: Station): Promise<void> {
   const paint = () => {
     const v = zoomed(f);
     SHOWN = v;
+    syncSoon(); // the link's window and zoom
     const st = binStats(v);
     fig.classList.toggle("meters-zoomed", !!ZOOM);
     const chip = box.querySelector<HTMLButtonElement>(".meters-unzoom");
@@ -1005,7 +1031,8 @@ async function open(s: Station, scroll = false, month?: number): Promise<void> {
   }
   PICK = s;
   ZOOM = null;
-  WINDOW = live(s) || !s.years.length ? "recent" : s.years[s.years.length - 1];
+  PENDING_SPAN = null;
+  WINDOW = defaultWindow(s);
   if (month != null) {
     const held = s.years.find((y) => y >= Math.floor(month / 12)); // years are ascending
     if (held != null) WINDOW = held;
@@ -1063,16 +1090,49 @@ let RANGE: [number, number] | null = null;
 let LINK_READ = false;
 /** The station a link names (`meter=`), opened once the station list has loaded. */
 let LINK_METER: string | null = null;
+/** A link's window (`window=2019` or `window=recent`) and zoom (`span=20190301T00Z-20190315T00Z`, absolute UTC hours),
+ * applied to the station it opens. */
+let LINK_WINDOW: string | null = null;
+let LINK_SPAN: [number, number] | null = null;
+/** The span still to apply once the station's window has loaded. */
+let PENDING_SPAN: [number, number] | null = null;
 
-/** The view's part of the page's address: the chosen months ("months=201401-201506"), the open station, and the full
- * station view. */
+const hourCode = (t: number) => new Date(t).toISOString().slice(0, 13).replace(/[-:]/g, "") + "Z";
+
+/** A link's span: two UTC hours, "20190301T00Z-20190315T00Z", in order and at least ZOOM_MIN hours apart. */
+function parseSpan(v: string | null): [number, number] | null {
+  const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})Z-(\d{4})(\d{2})(\d{2})T(\d{2})Z$/i.exec(v ?? "");
+  if (!m) return null;
+  const a = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4]), b = Date.UTC(+m[5], +m[6] - 1, +m[7], +m[8]);
+  return Number.isFinite(a) && Number.isFinite(b) && b - a >= ZOOM_MIN * 3.6e6 ? [a, b] : null;
+}
+
+/** The window a station opens on: the last 30 days where it reports, else its last year. */
+const defaultWindow = (s: Station): "recent" | number => (live(s) || !s.years.length ? "recent" : s.years[s.years.length - 1]);
+
+/** The view's part of the page's address: the chosen months ("months=201401-201506"), the open station, the full
+ * station view, and the station's window and zoom where they are not where it opens. */
 export function linkParams(): [string, string][] {
   const out: [string, string][] = [];
   if (RANGE) out.push(["months", RANGE[0] === RANGE[1] ? monthCode(RANGE[0]) : `${monthCode(RANGE[0])}-${monthCode(RANGE[1])}`]);
   const id = PICK?.id ?? LINK_METER;
   if (id) out.push(["meter", id]);
   if (id && FULL) out.push(["full", "1"]);
+  if (PICK) {
+    if (WINDOW !== defaultWindow(PICK)) out.push(["window", String(WINDOW)]);
+    if (ZOOM && SHOWN) out.push(["span", `${hourCode(SHOWN.t0)}-${hourCode(SHOWN.t0 + SHOWN.n * 3.6e6)}`]);
+  } else if (LINK_METER) {
+    if (LINK_WINDOW) out.push(["window", LINK_WINDOW]);
+    if (LINK_SPAN) out.push(["span", `${hourCode(LINK_SPAN[0])}-${hourCode(LINK_SPAN[1])}`]);
+  }
   return out;
+}
+
+/** The address follows a zoom or a pan a moment after it stops, not at every step. */
+let SYNC_SOON: ReturnType<typeof setTimeout> | undefined;
+function syncSoon(): void {
+  clearTimeout(SYNC_SOON);
+  SYNC_SOON = setTimeout(() => HOST?.syncUrl(), 300);
 }
 /** The per-station chart lists only the stations inside the map's view. */
 let IN_VIEW = false;
@@ -1418,10 +1478,25 @@ export function menuHtml(): string | null {
  * the top bar's place picker on a phone. Null with the view off. */
 export function menuGroups(): { name: string; html: string } | null {
   if (!ON || !DOC) return null;
+  // Each link's address: the station in the full view at its own path, or beside the map; "" for all of them. The open
+  // station's window and zoom stay with it.
   const href = (id: string) => {
     const u = new URL(location.href);
-    u.searchParams.set("meter", id);
-    return escHtml(`${u.pathname}${u.search}`);
+    const base = HOST?.meterBase;
+    if (!base) {
+      u.searchParams.set("meter", id);
+      return escHtml(`${u.pathname}${u.search}`);
+    }
+    for (const k of ["meter", "full", "window", "span"]) u.searchParams.delete(k);
+    if (id && FULL) {
+      u.pathname = meterPath(base, id);
+      u.searchParams.delete("view");
+    } else {
+      u.pathname = base;
+      u.searchParams.set("view", "meters");
+      if (id) u.searchParams.set("meter", id);
+    }
+    return escHtml(`${u.pathname}${u.search.replace(/%2C/g, ",")}`);
   };
   const item = (s: Station) =>
     `<a href="${href(s.id)}" data-meter="${s.id}" class="meters-pick-${state(s)}"${PICK === s ? ' aria-current="page"' : ""}>${escHtml(s.name)}</a>`;
@@ -1500,7 +1575,7 @@ let LISTENING = false;
 
 /** Show or hide the view: its dock beside the map, its list under it, its chart in `el` (the page's section area) and
  * its map layers. */
-export async function show(on: boolean, el: HTMLElement | null, host: Host & { months?: string | null; meter?: string | null; full?: string | null }): Promise<void> {
+export async function show(on: boolean, el: HTMLElement | null, host: Host & { months?: string | null; meter?: string | null; full?: string | null; window?: string | null; span?: string | null }): Promise<void> {
   ON = on;
   HOST = host;
   if (!LINK_READ) {
@@ -1508,6 +1583,8 @@ export async function show(on: boolean, el: HTMLElement | null, host: Host & { m
     RANGE = parseMonths(host.months ?? null); // the page's link, once
     LINK_METER = host.meter ?? null;
     FULL = !!LINK_METER && host.full === "1";
+    LINK_WINDOW = host.window === "recent" || /^\d{4}$/.test(host.window ?? "") ? host.window! : null;
+    LINK_SPAN = parseSpan(host.span ?? null);
   }
   if (!LISTENING) {
     LISTENING = true;
@@ -1534,16 +1611,28 @@ export async function show(on: boolean, el: HTMLElement | null, host: Host & { m
     return;
   }
   if (!ON) return;
+  let missed = false; // a linked station the list does not hold: the address drops it
   if (LINK_METER) {
     const s = DOC?.stations.find((x) => x.id === LINK_METER);
     LINK_METER = null;
+    missed = !s;
     if (s) {
       PICK = s;
-      WINDOW = live(s) || !s.years.length ? "recent" : s.years[s.years.length - 1];
+      WINDOW = defaultWindow(s);
       // With months chosen, the year of the last one, unless a reporting station's months reach last month.
       const y = RANGE ? Math.floor(RANGE[1] / 12) : null;
       if (RANGE && y != null && s.years.includes(y) && !(live(s) && RANGE[1] >= thisMonth() - 1)) WINDOW = y;
+      // The link's own window wins; a zoom without one opens the year it starts in, where the last 30 days no longer
+      // reach back to it.
+      const recentStart = (s.last ? Date.parse(s.last) + 3.6e6 : Date.now()) - LIVE_DAYS * 86400e3;
+      const spanYear = LINK_SPAN ? new Date(LINK_SPAN[0]).getUTCFullYear() : null;
+      if (LINK_WINDOW === "recent") WINDOW = "recent";
+      else if (LINK_WINDOW && s.years.includes(Number(LINK_WINDOW))) WINDOW = Number(LINK_WINDOW);
+      else if (LINK_SPAN && spanYear != null && (WINDOW !== "recent" || LINK_SPAN[0] < recentStart) && s.years.includes(spanYear)) WINDOW = spanYear;
+      PENDING_SPAN = LINK_SPAN;
     } else FULL = false;
+    LINK_WINDOW = null;
+    LINK_SPAN = null;
   }
   if (FULL) {
     markFull();
@@ -1558,5 +1647,5 @@ export async function show(on: boolean, el: HTMLElement | null, host: Host & { m
   }
   renderList(); // the map's bounds are known now
   host.redrawStatus();
-  if (RANGE || PICK) host.syncUrl(); // a linked range clamped to this month reads back as it stands
+  if (RANGE || PICK || missed) host.syncUrl(); // a linked range clamped to this month reads back as it stands
 }

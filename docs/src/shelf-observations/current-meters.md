@@ -154,7 +154,13 @@ The view's address holds its state, so a link reopens it:
 
 - `view=meters`: the Current meters view.
 - `months=YYYYMM-YYYYMM`: the months chosen on the coverage strip.
-- `meter=<id>`: the open station, for example `meter=neracoos-b01`.
+- `meter=<id>`: the open station, for example `meter=neracoos-a01`.
 - `full=1`: the full station view.
+- `window=YYYY` or `window=recent`: the window, where it is not the one the station opens on.
+- `span=YYYYMMDDTHHZ-YYYYMMDDTHHZ`: the hours zoomed into, in UTC. A link with a span and no window opens the year
+  the span starts in, unless the last 30 days still reach back to it.
+
+A station's full view has its own address, `/northeast-shelf/observations/meters/<id>/`, for example
+`/northeast-shelf/observations/meters/coops-n03020/`; the path stands in for `view`, `meter` and `full`.
 
 These choices replace the address rather than adding history entries, as the page's other choices do.

@@ -76,6 +76,9 @@ const wavesText = (id: string, short?: boolean): string => A.wavesText?.(id, sho
  * overview). */
 let PAGES: { base: string } | null = null;
 let STATION_ID: string | null = null;
+/** A current meter's address (<base>meters/<id>/): its id, opened in the Current meters view's full station view; ""
+ * for <base>meters/ alone (the view); null on any other address. */
+let METER_PATH: string | null = null;
 /** A virtual buoy's page (<base>at/<lat>,<lon>/): the point read from the models only (waterway/virtual.ts); its
  * station id is VIRTUAL_ID. */
 let VIRTUAL: StationData | null = null;
@@ -1381,7 +1384,7 @@ async function syncMeters(): Promise<void> {
   document.body.classList.toggle("view-meters", VK === "meters"); // the time bar hides: the meters' plots have their own window
   if (!PARTS.meters || (VK !== "meters" && !METERS)) return;
   METERS ??= await PARTS.meters();
-  await METERS.show(VK === "meters", document.getElementById("meters-view"), { syncUrl: () => syncUrl(true), redrawStatus: () => statusGrid(STATIONS), station: markMeterStation, places: drawPlaces, months: LINK.get("months"), meter: LINK.get("meter"), full: LINK.get("full") });
+  await METERS.show(VK === "meters", document.getElementById("meters-view"), { syncUrl: () => syncUrl(true), redrawStatus: () => statusGrid(STATIONS), station: markMeterStation, places: drawPlaces, meterBase: PAGES?.base, months: LINK.get("months"), meter: METER_PATH || LINK.get("meter"), full: METER_PATH ? "1" : LINK.get("full"), window: LINK.get("window"), span: LINK.get("span") });
 }
 
 /** Tab clicks and arrow keys on the overview table (wired once; the table itself is redrawn often). */
@@ -2055,6 +2058,14 @@ function requestMail(day: string, what: string): string {
 }
 setRunRequest(requestMail);
 
+/** The Current meters view's part of the link before its module has loaded: the link's own, and the meter its path
+ * names. */
+function linkedMeters(): [string, string][] {
+  const out = ["months", "meter", "full", "window", "span"].flatMap((k): [string, string][] => (LINK.get(k) ? [[k, LINK.get(k)!]] : []));
+  if (!METER_PATH) return out;
+  return [...out.filter(([k]) => k !== "meter" && k !== "full"), ["meter", METER_PATH], ["full", "1"]];
+}
+
 /** The page's address for what is on screen: view, map layer, time, and optionally a plot ("WLIS-col"). */
 function linkUrl(plot?: string): string {
   const p = new URLSearchParams();
@@ -2071,7 +2082,14 @@ function linkUrl(plot?: string): string {
   if (VK === "bottom") for (const [k, v] of FLEET?.linkParams() ?? []) p.set(k, v); // the Bottom view's mode and window
   // The coverage strip's months and the open station; the link's own until the view's module has read them.
   if (VK === "meters")
-    for (const [k, v] of METERS ? METERS.linkParams() : ["months", "meter", "full"].flatMap((k): [string, string][] => (LINK.get(k) ? [[k, LINK.get(k)!]] : []))) p.set(k, v);
+    for (const [k, v] of METERS ? METERS.linkParams() : linkedMeters()) p.set(k, v);
+  // A meter in the full station view has its own address (<base>meters/<id>/), which names the view; any other state
+  // of the page is at the page's own.
+  let path = location.pathname;
+  if (PAGES && VK === "meters" && p.get("full") === "1" && p.get("meter")) {
+    path = `${PAGES.base}meters/${p.get("meter")!.toLowerCase()}/`;
+    for (const k of ["view", "meter", "full"]) p.delete(k);
+  } else if (PAGES && METER_PATH !== null) path = PAGES.base;
   // A link to one plot ("WLIS-yoy") keeps the depth its tabs show, where that is not the first.
   const [, pid, pkey] = /^([A-Z0-9]+)-([a-z0-9]+)$/.exec(plot ?? "") ?? [];
   const pd = !PLOT_PAGE && pid && FIGS[pkey as Kind]?.depthTabs ? STATIONS.find((s) => s.meta.id === pid) : undefined;
@@ -2081,7 +2099,7 @@ function linkUrl(plot?: string): string {
   if (run != null) p.set("run", new Date(run * 1000).toISOString().slice(0, 13).replace(/\D/g, ""));
   if (EMBED && LINK.get("embed")) p.set("embed", LINK.get("embed")!);
   const q = p.toString().replace(/%2C/g, ","); // commas read better in a link
-  return `${location.origin}${location.pathname}${q ? `?${q}` : ""}${plot ? `#${plot}` : ""}`;
+  return `${location.origin}${path}${q ? `?${q}` : ""}${plot ? `#${plot}` : ""}`;
 }
 
 /** Keep the address bar current (no history entries), so it can be shared as it stands. A plot anchor is dropped
@@ -3590,7 +3608,16 @@ function markMeterStation(name: string | null): void {
 
 /** The station an address is for (null on the overview). */
 function placeFromPath(): string | null {
-  return PAGES && location.pathname.startsWith(PAGES.base) ? location.pathname.slice(PAGES.base.length).split("/")[0].toUpperCase() || null : null;
+  const seg = PAGES && location.pathname.startsWith(PAGES.base) ? location.pathname.slice(PAGES.base.length).split("/")[0] : "";
+  return seg && seg.toLowerCase() !== "meters" ? seg.toUpperCase() : null; // <base>meters/<id>/: a current meter, not a station
+}
+
+/** The current meter an address names (<base>meters/<id>/, as waterway/meters-view.ts writes it), "" for <base>meters/
+ * alone, or null for any other address. */
+function meterFromPath(): string | null {
+  if (!PAGES || !location.pathname.startsWith(`${PAGES.base}meters/`)) return null;
+  const m = /^([a-z0-9-]{2,24})\/?$/i.exec(location.pathname.slice(PAGES.base.length + "meters/".length));
+  return m ? m[1].toLowerCase() : "";
 }
 
 /** The view buttons a page offers: the waterway's, and of those a station's own (null: all of them); the one on
@@ -3647,6 +3674,7 @@ export function mountWaterwayPage(config: StationDataWaterway, parts: PageParts,
   A = parts.adapter;
   PAGES = opts.stationPages ?? null;
   STATION_ID = placeFromPath();
+  METER_PATH = PARTS.meters && CFG.views.includes("meters") ? meterFromPath() : null;
   // A point's address (<base>at/<lat>,<lon>/): its virtual buoy, at the rounded address; outside the waterway's box,
   // the overview.
   if (PAGES && CFG.virtual && location.pathname.startsWith(`${PAGES.base}at/`)) {
@@ -3692,6 +3720,7 @@ export function mountWaterwayPage(config: StationDataWaterway, parts: PageParts,
   else if (EMBED) VK = EMBED === "next48" ? "wind" : "temp";
   // The Waves view's map is now Wind & waves' default: its links and a remembered Waves view open Wind & waves.
   if (VK === "waves" && !CFG.views.includes("waves") && CFG.views.includes("wind")) VK = "wind";
+  if (METER_PATH !== null) VK = "meters"; // a meter's address, or <base>meters/: the Current meters view
   // The waterway's views only: a link or a remembered view outside them opens the first, and the other buttons hide.
   if (!CFG.views.includes(VK)) VK = CFG.views[0];
   showViews(null);

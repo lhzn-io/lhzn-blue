@@ -161,6 +161,11 @@ const STATION_PATH = new RegExp(
 const POINT_PATH = /^\/([a-z0-9-]+)\/at\/(-?\d{1,2}(?:\.\d+)?),(-?\d{1,3}(?:\.\d+)?)(?:\/(?:wind|next-48h))?\/?$/i;
 const POINT_PAGES = new Set(["long-island-sound", "piscataqua-region"]);
 
+/** A current meter's full station view (/northeast-shelf/observations/meters/coops-n03020/): the observations page,
+ * which opens the meter from its path (waterway/page.ts). The page sends an id it does not hold to the Current meters
+ * view. */
+const METER_PATH = /^\/(northeast-shelf\/observations)\/meters\/([a-z0-9-]{2,24})\/?$/i;
+
 /** Waterways kept out of search results: what the Worker serves under them carries the noindex that _headers gives
  * their static files. */
 const UNLISTED = ["/piscataqua-region/", "/northeast-shelf/observations/"];
@@ -216,6 +221,18 @@ async function page(req: Request, env: Env, url: URL): Promise<Response> {
     const out = new Response(res.body, res);
     out.headers.set("X-Robots-Tag", "noindex, nofollow");
     return out;
+  }
+  const meter = METER_PATH.exec(url.pathname);
+  if (meter) {
+    // One address per meter: lower case, with the trailing slash.
+    const path = `/${meter[1]}/meters/${meter[2].toLowerCase()}/`;
+    if (url.pathname !== path) return Response.redirect(`${url.origin}${path}${url.search}`, 301);
+    const home = new URL(url);
+    home.pathname = `/${meter[1]}/`;
+    const res = await env.ASSETS.fetch(new Request(home, req));
+    return new HTMLRewriter()
+      .on('link[rel="canonical"]', { element: (el) => el.setAttribute("href", `https://longhorizon.blue${path}`) })
+      .transform(res);
   }
   const m = STATION_PATH.exec(url.pathname);
   const stations = m && Object.hasOwn(WATERWAYS, m[1]) ? WATERWAYS[m[1]] : undefined;

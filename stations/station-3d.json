@@ -1,0 +1,52 @@
+{
+  "comment": "Stations with a 3D tab on their page: the NECOFS model (FVCOM GOM7) in a box about the station, a measured seabed, and the station's own measurements. The jobs (station_pane.py) write each station's model window and the relief script (scripts/build-station-relief.py) its seabed, under stations/v1/3d/<id>/ in the tile store; the web (src/waterway/station-3d.ts) mounts the 3D pane from the same entry. measured.source 'shelf-currents' reads the station's hourly bins from the tile store's shelf/v1/currents/<id>/<year>.json (shelf_currents.py). Bins, depths and orientations from NOAA CO-OPS's metadata API (mdapi bins.json and deployments.json, checked 2026-12-20); datum offsets from CO-OPS's datums for the 1983 to 2001 epoch.",
+  "stations": [
+    {
+      "id": "GANG",
+      "waterway": "piscataqua-region",
+      "name": "Gangway Rocks",
+      "kind": "meter",
+      "lat": 43.0784,
+      "lon": -70.7467,
+      "half_m": 2000,
+      "measured": {
+        "source": "shelf-currents",
+        "id": "coops-pm0101",
+        "label": "NOAA PORTS",
+        "orientation": "down",
+        "sensor_depth_m": 2.0,
+        "note": "Downward-looking current profiler on the LB13 buoy (Nortek, 1 MHz), 2 m below the surface in about 11 m of water; eight 1 m bins centered 3.4 to 10.4 m deep."
+      },
+      "dem": {
+        "navd88_above_msl_m": 0.077,
+        "datum_station": "NOAA CO-OPS 8419870 Seavey Island",
+        "step_m": 5
+      },
+      "view": {"exag": 10, "exagMax": 40, "focus": {"bearing": 190, "dist": 800, "el": 34}}
+    },
+    {
+      "id": "GRTN",
+      "waterway": "long-island-sound",
+      "name": "Groton",
+      "kind": "meter",
+      "lat": 41.3918,
+      "lon": -72.0923,
+      "half_m": 2000,
+      "measured": {
+        "source": "shelf-currents",
+        "id": "coops-nl0101",
+        "label": "NOAA PORTS",
+        "orientation": "side",
+        "sensor_depth_m": 5.23,
+        "beam_deg": 219,
+        "note": "Side-looking current meter on the end of Pier 6, 5.2 m below the surface; ten 4 m bins 6 to 42 m out across the Thames. The beams' bearing is inferred (stations/shore.json)."
+      },
+      "dem": {
+        "navd88_above_msl_m": 0.092,
+        "datum_station": "NOAA CO-OPS 8461490 New London",
+        "step_m": 5
+      },
+      "view": {"exag": 10, "exagMax": 40, "focus": {"bearing": 175, "dist": 700, "el": 18}}
+    }
+  ]
+}

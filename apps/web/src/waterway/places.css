@@ -71,3 +71,38 @@
   .meter-hero .plot[data-fig="mfan"] { height: 300px; }
   .overview.meter-page .map { position: relative; right: auto; bottom: auto; width: 100%; height: 150px; margin-top: 10px; } /* too small to overlay: below the plan */
 }
+/* A station's 3D tab (station-3d.ts): Plan / 3D in the caption; the pane where the plan was, its table beside it (below
+   it on narrow screens); the locator map under the table (below everything on narrow screens). */
+.s3d-tabs { display: inline-flex; align-self: center; border: 1px solid var(--rule); }
+.s3d-tab { font: inherit; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; padding: 4px 12px; border: 0; background: none; color: var(--dim); cursor: pointer; }
+.s3d-tab[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+.s3d-tab:focus-visible { outline: 2px solid var(--link); outline-offset: 1px; }
+.overview.meter-3d .meter-hero { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 0 14px; }
+.overview.meter-3d .meter-hero-cap { grid-column: 1 / -1; }
+.overview.meter-3d .map { right: 0; bottom: 0; width: 330px; height: 200px; }
+.overview.meter-3d .s3d-tablebox { padding-bottom: 212px; } /* room for the map, so a long table never runs under it */
+.s3d-box { position: relative; height: 560px; border: 1px solid var(--rule); background: var(--bg); overflow: hidden; }
+.s3d-box .s3d-wait { padding: 12px; }
+.s3d-tablebox { font-size: 12px; }
+.s3d-table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 11px; }
+.s3d-table caption { text-align: left; font-family: inherit; color: var(--dim); padding: 0 0 6px; caption-side: top; }
+.s3d-table th { font-weight: 400; color: var(--dim); text-align: left; padding: 2px 4px; border-bottom: 1px solid var(--rule); }
+.s3d-table td { padding: 2px 4px; border-bottom: 1px solid var(--rule); white-space: nowrap; }
+.s3d-table td.num { text-align: right; }
+.s3d-table td.s3d-none { color: var(--dim); }
+.s3d-table td.s3d-span { vertical-align: middle; border-left: 1px solid var(--rule); } /* one model value across a run of bins */
+.s3d-table th.s3d-meas { color: var(--now); }
+.s3d-arrow { display: block; }
+.s3d-arrow.s3d-meas { fill: var(--now); }
+.s3d-arrow.s3d-model { fill: var(--s3d-model); }
+.s3d-note { margin-top: 6px; }
+:root { --s3d-model: #5fb3a8; }
+[data-theme="light"] { --s3d-model: #2f7f78; }
+@media (max-width: 900px) {
+  .overview.meter-3d .meter-hero { grid-template-columns: minmax(0, 1fr); }
+  .overview.meter-3d .map { position: relative; right: auto; bottom: auto; width: 100%; height: 150px; margin-top: 10px; }
+  .s3d-tablebox, .overview.meter-3d .s3d-tablebox { margin-top: 10px; padding-bottom: 0; }
+}
+@media (max-width: 560px) {
+  .s3d-box { height: 420px; }
+}

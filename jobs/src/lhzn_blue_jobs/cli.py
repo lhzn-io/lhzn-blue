@@ -19,7 +19,7 @@ from . import build, ledger, merlin, outages, rivers, shore, tides, turbidity, u
 
 def _main() -> None:
     parser = argparse.ArgumentParser(prog="lhzn-blue-jobs")
-    parser.add_argument("command", choices=["history", "live", "latest", "fields", "shelf", "shelf-wind", "shelf-waves", "shelf-mur", "waves-days", "held-days", "forecast-days", "shelf-days", "shelf-prov", "shelf-sst", "shelf-obs", "shelf-pane", "shelf-week", "snapshot", "forecast", "forecast-backfill", "gfs-backfill", "hrdps-backfill", "hrrr-history-seed", "hrrr-wind-backfill", "panels", "region-live", "region-daily", "region-wind", "region-fleet", "region-ndbc-backfill", "import-verification", "import-archive", "import-waves", "import-weather", "hfradar", "reliability", "shelf-currents-registry", "shelf-currents-history", "shelf-currents-publish", "shelf-currents-upstream"])
+    parser.add_argument("command", choices=["history", "live", "latest", "fields", "shelf", "shelf-wind", "shelf-waves", "shelf-mur", "waves-days", "held-days", "forecast-days", "shelf-days", "shelf-prov", "shelf-sst", "shelf-obs", "shelf-pane", "shelf-week", "station-panes", "snapshot", "forecast", "forecast-backfill", "gfs-backfill", "hrdps-backfill", "hrrr-history-seed", "hrrr-wind-backfill", "panels", "region-live", "region-daily", "region-wind", "region-fleet", "region-ndbc-backfill", "import-verification", "import-archive", "import-waves", "import-weather", "hfradar", "reliability", "shelf-currents-registry", "shelf-currents-history", "shelf-currents-publish", "shelf-currents-upstream"])
     parser.add_argument(
         "--out",
         default=os.environ.get("LHZN_BLUE_OUT", "out"),
@@ -143,6 +143,19 @@ def _main() -> None:
         from . import shelf  # the Northeast U.S. Shelf, to the tile store (tiles.py)
 
         _failed.extend(shelf.publish(store))
+        # The stations' 3D windows (station_pane.py): NECOFS about each station in stations/station-3d.json, same store.
+        from . import station_pane, tiles
+
+        ts = tiles.store_for(store.root)
+        if ts is not None:
+            _shore(lambda: _failed.extend(station_pane.publish(ts)), "station panes")
+    elif args.command == "station-panes":
+        from . import station_pane, tiles  # the stations' 3D windows alone, by hand (the shelf job runs them daily)
+
+        ts = tiles.store_for(store.root)
+        if ts is None:
+            parser.error("station-panes needs a tile store (LHZN_BLUE_TILES or a local --out)")
+        _failed.extend(station_pane.publish(ts))
     elif args.command == "shelf-waves":
         from . import shelf_waves  # GFS-Wave over the shelf alone, by hand (the shelf-wind job runs it after the wind)
 

@@ -16,5 +16,6 @@ ENV LHZN_BLUE_STATIONS=/app/stations/stations.json \
     LHZN_BLUE_REGION=/app/stations/piscataqua-region.json \
     LHZN_BLUE_SHELF_OBS=/app/stations/shelf-obs.json \
     LHZN_BLUE_SHELF_CURRENTS=/app/stations/shelf-currents.json \
+    LHZN_BLUE_STATION_3D=/app/stations/station-3d.json \
     PYTHONUNBUFFERED=1
 ENTRYPOINT ["lhzn-blue-jobs"]

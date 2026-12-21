@@ -55,6 +55,7 @@ import { embedMode, PLOT_PAGES, plotSlug, type PlotPage } from "./embed";
 import { wireCollect } from "./prompt";
 import { currentSpeed, metricTemp, setUnit, tempOpts, waveUnit, WIND_UNITS, windFmt, windVal, WU } from "./units";
 import { CURRENT_PAIR } from "./current-pair";
+import { station3dTabs, station3dView, syncStation3d, wireStation3dTabs } from "./station-3d";
 import { configureVirtual, loadVirtual, makeVirtual, virtualFromPath, VIRTUAL_ID, virtualIntro, virtualPath, VIRTUAL_PLOTS, virtualReadouts, virtualSources, VCURRENT, VSST, VWAVES } from "./virtual";
 
 /** The waterway this page is mounted for (mountWaterwayPage), and its parts. */
@@ -1244,14 +1245,29 @@ function syncMeterHero(): void {
     hero = document.createElement("div");
     hero.id = "meter-hero";
     hero.className = "meter-hero";
+    // A station with a 3D tab (station-3d.ts) gets a Plan / 3D switch; the 3D pane brings its own legend and (i).
     hero.innerHTML =
-      `<div class="meter-hero-cap"><span class="cap-label">Seen from above</span><span class="cap-sub">north up, every bin at the page's time</span>` +
+      `<div class="meter-hero-cap">${station3dTabs(STATION_ID)}<span class="cap-label" id="meter-hero-label">Seen from above</span>` +
+      `<span class="cap-sub" id="meter-hero-sub">north up, every bin at the page's time</span>` +
       `<button class="fig-info" type="button" data-about="mfan" aria-label="About this plan" title="About this plan">i</button></div>` +
-      `<div class="plot" id="meter-hero-plot" data-fig="mfan"></div><div class="legend" id="meter-hero-legend"></div>`;
+      `<div class="plot" id="meter-hero-plot" data-fig="mfan"></div><div class="legend" id="meter-hero-legend"></div>` +
+      `<div class="s3d-box" id="meter-hero-3d" hidden></div><div class="s3d-tablebox" id="meter-hero-3d-table" hidden></div>`;
     col.insertBefore(hero, col.firstChild);
+    wireStation3dTabs(hero, syncMeterHero);
   }
+  const three = station3dView(STATION_ID) === "3d";
+  const was3d = overview.classList.contains("meter-3d");
+  overview.classList.toggle("meter-3d", three);
+  const byId = (id: string) => document.getElementById(id);
+  byId("meter-hero-label")!.textContent = three ? "Currents in 3D" : "Seen from above";
+  byId("meter-hero-sub")!.textContent = three ? "the NECOFS model and the meter's bins at the page's time" : "north up, every bin at the page's time";
+  hero.querySelector<HTMLElement>(".fig-info")!.style.display = three ? "none" : "";
+  for (const id of ["meter-hero-plot", "meter-hero-legend"]) byId(id)!.hidden = three;
+  for (const id of ["meter-hero-3d", "meter-hero-3d-table"]) byId(id)!.hidden = !three;
+  if (was3d !== three) void import("../map").then((m) => m.refitMap()); // the locator map moves and resizes with the tab
+  syncStation3d(STATION_ID, three ? byId("meter-hero-3d") : null, byId("meter-hero-3d-table"), AT);
   const d = STATIONS.find((s) => s.meta.id === STATION_ID && s.kind === "meter");
-  if (d) drawMeterFan(d);
+  if (d && !three) drawMeterFan(d);
 }
 
 /** The table row whose station the outlook shows, marked. */

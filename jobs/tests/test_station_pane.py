@@ -1,0 +1,65 @@
+"""The stations' 3D windows: a box about each station, framed on it, in the tile store; one station failing leaves
+the others."""
+
+import json
+import math
+
+import pandas as pd
+
+from lhzn_blue_jobs import lis_pane as lp
+from lhzn_blue_jobs import station_pane as sp
+from lhzn_blue_jobs.tiles import TileStore
+
+from test_lis_pane import END, LAT0, LON0, L, Reader
+
+D = 0.001
+# A station half a node spacing east of the Groton meter, where the synthetic strip's elements are.
+STATION = {"id": "TEST", "name": "Test", "lat": LAT0 + 0.2 * D, "lon": LON0 + 0.5 * D, "half_m": 2000}
+
+
+def test_the_registry_lists_gangway_rocks_and_groton():
+    ids = {s["id"]: s for s in sp.load()}
+    assert {"GANG", "GRTN"} <= set(ids)
+    assert ids["GANG"]["measured"]["orientation"] == "down" and ids["GRTN"]["measured"]["orientation"] == "side"
+
+
+def test_the_box_is_half_m_either_way():
+    w, s, e, n = sp.bbox(STATION)
+    assert math.isclose((n - STATION["lat"]) * math.pi / 180 * lp.EARTH_M, 2000, rel_tol=1e-3)
+    assert math.isclose((STATION["lon"] - w) * math.pi / 180 * lp.EARTH_M * math.cos(math.radians(STATION["lat"])), 2000, rel_tol=1e-3)
+
+
+def test_a_station_window_is_framed_on_the_station(tmp_path):
+    ts = TileStore(str(tmp_path))
+    reader = Reader()
+    assert sp.publish(ts, END, stations=[STATION], reader=reader) == []
+    base = tmp_path / "stations/v1/3d/TEST"
+    mesh = json.loads((base / "mesh.json").read_text())
+    head, hours = lp.decode((base / "window.bin").read_bytes())
+    assert head["layers"] == L and mesh["origin"]["id"] == "TEST" and mesh["origin"]["lat"] == STATION["lat"]
+    assert all("layers" not in c for c in reader.calls)  # every layer
+    # The window follows now, not a meter's record.
+    assert pd.Timestamp(mesh["times"][-1], unit="s") == lp.window_hours(pd.Timestamp("2026-11-02T14:30"))[-1]
+    # The frame: east and north meters from the station, so its own element holds (0, 0).
+    held = mesh["buoy_element"]
+    assert held >= 0
+    import numpy as np
+
+    nodes = np.frombuffer((base / "nodes.f32").read_bytes(), dtype="<f4").reshape(-1, 3)
+    assert nodes[:, 0].min() < 0 < nodes[:, 0].max() and nodes[:, 1].min() < 0 < nodes[:, 1].max()
+
+
+def test_a_failing_station_leaves_the_others(tmp_path):
+    ts = TileStore(str(tmp_path))
+    far = {**STATION, "id": "FAR"}
+
+    class Picky(Reader):
+        def __call__(self, bbox, start, hours, dap_url=None, **sel):
+            if bbox and bbox[1] > LAT0 + 1:
+                raise RuntimeError("boom")
+            return super().__call__(bbox, start, hours, dap_url, **sel)
+
+    bad = {**STATION, "id": "BAD", "lat": LAT0 + 2}
+    failed = sp.publish(ts, END, stations=[bad, far], reader=Picky())
+    assert len(failed) == 1 and failed[0].startswith("station 3D BAD")
+    assert (tmp_path / "stations/v1/3d/FAR/mesh.json").exists()

@@ -16,13 +16,19 @@
 // `bedDiff` and their own notes: see mountPane. Without them the pane is the Sound's, as before. `volume` adds Model cells
 // "Volume" (translucent prisms, the default there); data with w.bin and siglay.f32 add Streamlines traced in 3D.
 // `view` may name the opening view's center (cx, cy: east and north meters), look-at height (ty, scene units) and
-// fitAspect (see resetView), so two panes on different grids open on the same view; resetView() returns to it, and setTrack([[east, north], ...])
+// fitAspect (see resetView), so two panes on different grids open on the same view, or openOnMeter (with place.meter.focus:
+// open on the meter, as the focus button does); resetView() returns to it, and setTrack([[east, north], ...])
 // draws a line over the survey seabed and on the surface (a section's line; null removes it).
 // `moorings` (an archived week's moorings.json, the shelf job's shelf_pane.moorings_doc): measured profiles at several
 // moorings in the box, each at its own position and on its own bins, with the model's profile at the element holding
 // it and their difference (the panel's Moorings menu); `place.arrowMPerMs` and `place.arrowWidth` size the profile
 // arrows for a box larger than the Sound's. Streamlines' data (w.bin, siglay.f32) load when Streamlines is first on;
 // `place.lines: false` opens with them off.
+// `place.meter` (a station page's 3D tab): the station's own current meter at the frame's origin, its bins from the
+// page's `buoy` records: `orientation` 'down' (a profiler: `depths`, each bin's depth below the surface) or 'side'
+// (a side-looking meter: `dists`, each bin's distance out along `beam`, degrees true, at `depth`), with `label`,
+// `modelLabel`, `bed` (m below MSL at the meter, the mast's foot), `focus` ({ bearing, dist, el }: Focus meter's view),
+// `maxAge` (s a record holds; past it the hour shows no measurement) and the About paragraph `about`.
 //
 // Frame: east and north metres from the Groton meter (41.39180 N, 72.09230 W); scene x = east,
 // scene -z = north, scene y = elevation in metres times the vertical exaggeration.
@@ -413,6 +419,13 @@ export function mountPane(el, opts = {}) {
     // Profile arrows: horizontal meters per m/s, and a factor on their widths, for a box larger than the Sound's.
     const ARROW_M = place.arrowMPerMs || ARROW_M_PER_MS, ARROW_W = place.arrowWidth || 1;
     const PROFILES = HAS.meas || HAS.moor; // a measured profile to compare the model with
+    // meter: a station's own current meter at the origin (see the header). Its bins replace the buoy's placeholders.
+    const METER = place.meter && (place.meter.orientation === 'down' || place.meter.orientation === 'side') ? place.meter : null;
+    const SIDE = !!METER && METER.orientation === 'side';
+    const METER_BINS = METER ? (SIDE ? (METER.dists || []).length : (METER.depths || []).length) : 0;
+    const N_CELLS = METER ? Math.min(20, METER_BINS) : 20;
+    const GOOD_CELLS = METER ? N_CELLS : BUOY_GOOD_CELLS;
+    const MEAS_WORD = METER ? 'meter' : 'buoy';
     // panelLayers: false: the page draws the layer choices itself (setState); the panel keeps the vertical
     // exaggeration, the Adjust sliders and Reset. levelNote: an element the Levels band's note is written into.
     const PANEL_LAYERS = place.panelLayers !== false;
@@ -519,10 +532,11 @@ export function mountPane(el, opts = {}) {
             <div class="pqp-bar" data-bar="diff"></div>
             <div class="pqp-ticks" data-ticks="diff"><span>0</span><span>0.1</span><span>0.2</span><span>0.3+</span></div>
             <span class="pqp-k">${HAS.moor ? "Each bin drawn less the model's band holding its depth, at the element holding the mooring; the mooring's hourly mean at the model's hour."
+                : METER ? "Each bin less the model layer holding its depth at the meter's element; the meter's hourly mean labeled at the model's hour."
                 : 'Nearest model layer, buoy record within 5 min of the model hour.'}</span>
-            <details class="pqp-more"${HAS.moor ? ' hidden' : ''}><summary>Difference by cell</summary>
-              <table class="pqp-table"><thead><tr><th>Cell</th><th>Layer</th><th>|diff| <span data-u>m/s</span></th><th>Angle deg</th></tr></thead><tbody></tbody></table>
-              <p>Angle: model direction minus measured, positive clockwise. Directions true. Flagged buoy records are excluded.</p></details></div>
+            <details class="pqp-more"${HAS.moor ? ' hidden' : ''}><summary>Difference by ${METER ? 'bin' : 'cell'}</summary>
+              <table class="pqp-table"><thead><tr><th>${METER ? 'Bin' : 'Cell'}</th><th>Layer</th><th>|diff| <span data-u>m/s</span></th><th>Angle deg</th></tr></thead><tbody></tbody></table>
+              <p>Angle: model direction minus measured, positive clockwise. Directions true.${METER ? '' : ' Flagged buoy records are excluded.'}</p></details></div>
         </div>
       </div>
       <div class="pqp-hud pqp-about" role="dialog" aria-modal="false" aria-label="About the 3D view" hidden>
@@ -534,8 +548,10 @@ export function mountPane(el, opts = {}) {
         <h5 data-sl hidden>Streamlines</h5>
         <p data-sl hidden>${place.aboutLines || ''}${docsLink('lines')}</p>
         ${MAST ? `<h5>Model profile</h5>
-        <p>NECOFS u, v at the Groton current meter (NOAA CO-OPS nl0101), every third of its 45 layers, on the teal
-        scale.${docsLink('profile')}</p>` : ''}
+        <p>${place.aboutProfile || `NECOFS u, v at the Groton current meter (NOAA CO-OPS nl0101), every third of its 45 layers, on the teal
+        scale.`}${docsLink('profile')}</p>` : ''}
+        ${METER && METER.about ? `<h5>Measured</h5>
+        <p>${METER.about}</p>` : ''}
         ${HAS.moor && place.aboutMoorings ? `<h5>Moorings</h5>
         <p>${place.aboutMoorings}${docsLink('moorings')}</p>` : ''}
         ${HAS_CURTAINS ? `<h5>Curtains</h5>
@@ -1195,6 +1211,8 @@ export function mountPane(el, opts = {}) {
         // across the Race's line, so its curtain faces the camera; for the whole Sound, steeply from the south-south-east.
         // The distance: the place's, times VIEW.narrow on a narrow pane; or, with VIEW.fitAspect (the pane's width over
         // height at which the place's distance fits), farther on a narrower pane, up to VIEW.narrow times.
+        // A station's meter with view.openOnMeter: the opening view is the meter's own (focusBuoy).
+        if (VIEW.openOnMeter && METER && METER.focus) { focusBuoy(); return; }
         const b = mesh.box;
         const d = VIEW.fitAspect ? Math.min(VIEW.narrow, Math.max(1, VIEW.fitAspect / (camera.aspect || 1))) : narrow() ? VIEW.narrow : 1.0;
         const cx = VIEW.cx ?? (b.x0 + b.x1) / 2, cn = VIEW.cy ?? (b.y0 + b.y1) / 2, ty = VIEW.ty ?? -200;
@@ -2272,8 +2290,8 @@ export function mountPane(el, opts = {}) {
     }
     // Sprite text, size and anchor (true: the text ends at the point, extending left).
     const LABELS = {
-        buoyLabel: ['Measured', 13, true],
-        modelLabel: ['Model at Groton meter (NECOFS, 45 layers)', 13, false],
+        buoyLabel: [METER && METER.label ? METER.label : 'Measured', 13, true],
+        modelLabel: [METER && METER.modelLabel ? METER.modelLabel : 'Model at Groton meter (NECOFS, 45 layers)', 13, false],
         diffLabel: ['Model minus measured', 13, false],
         northLabel: ['N', 15, false],
     };
@@ -2325,6 +2343,13 @@ export function mountPane(el, opts = {}) {
         g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
         objs.mast = new THREE.Line(g, track(new THREE.LineBasicMaterial({ transparent: true })));
         objs.buoyGroup.add(objs.mast);
+        if (SIDE) {
+            // A side-looking meter's beam: from the mast at the meter's depth out to its last bin.
+            const gb = track(new THREE.BufferGeometry());
+            gb.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
+            objs.beam = new THREE.Line(gb, track(new THREE.LineBasicMaterial({ transparent: true, opacity: 0.8 })));
+            objs.buoyGroup.add(objs.beam);
+        }
         for (const k of Object.keys(LABELS)) { objs[k] = textSprite(...LABELS[k]); scene.add(objs[k]); }
         const el = profile.element;
         profile.nodes = [mesh.tri[3 * el], mesh.tri[3 * el + 1], mesh.tri[3 * el + 2]];
@@ -2345,9 +2370,19 @@ export function mountPane(el, opts = {}) {
         const h = n.reduce((a, i) => a + mesh.h[i], 0) / 3;
         return { zeta, h };
     }
-    const cellDepth = (c) => BUOY_CELL_TOP + (c + 0.5) * BUOY_CELL_SIZE; // m below the surface
+    // A cell's depth below the surface (m) and its place (east, north m from the origin): the buoy's placeholder
+    // stack, or the station meter's bins (a profiler's depths, or a side-looking meter's distances along its beam).
+    const cellDepth = (c) => (!METER ? BUOY_CELL_TOP + (c + 0.5) * BUOY_CELL_SIZE : SIDE ? METER.depth : METER.depths[c]);
+    const beamRad = SIDE ? (METER.beam * Math.PI) / 180 : 0;
+    const cellAt = (c) => (SIDE ? [METER.dists[c] * Math.sin(beamRad), METER.dists[c] * Math.cos(beamRad)] : [0, 0]);
+    // A cell's vertical thickness: the buoy's cell size, a profiler's spacing between bins, or 1 m for a beam's bins.
+    const CELL_TV = !METER || SIDE ? (METER ? 1 : BUOY_CELL_SIZE)
+        : METER.depths.length > 1 ? Math.abs(METER.depths[1] - METER.depths[0]) : 1;
+    // u, v (m/s) of record r at cell c, or null where the cell holds no value.
     const buoyVec = (r, c) => {
-        const spd = buoy.spd_cm_s[r][c] / 100, dir = (buoy.dir_deg_toward_true[r][c] * Math.PI) / 180;
+        const s = buoy.spd_cm_s[r] ? buoy.spd_cm_s[r][c] : null, d = buoy.dir_deg_toward_true[r] ? buoy.dir_deg_toward_true[r][c] : null;
+        if (s == null || d == null || !Number.isFinite(s) || !Number.isFinite(d)) return null;
+        const spd = s / 100, dir = (d * Math.PI) / 180;
         return [spd * Math.sin(dir), spd * Math.cos(dir)];
     };
     const wrap180 = (a) => ((((a + 180) % 360) + 360) % 360) - 180;
@@ -2361,12 +2396,14 @@ export function mountPane(el, opts = {}) {
         const D = h + zeta;
         const lev = (k) => -mesh.siglev(k, profile.nodes[0]) * D; // interface depth below the surface
         const rows = [];
-        for (let c = 0; c < 20; c++) {
+        for (let c = 0; c < N_CELLS; c++) {
             const dc = cellDepth(c);
             let k = -1;
             for (let q = 0; q < mesh.L; q++) if (dc >= lev(q) && dc < lev(q + 1)) { k = q; break; }
             if (k < 0) { rows.push({ c, k: -1 }); continue; }
-            const [ub, vb] = buoyVec(rB, c);
+            const bv = buoyVec(rB, c);
+            if (!bv) { rows.push({ c, k: -2 }); continue; } // the meter holds no value in this bin this hour
+            const [ub, vb] = bv;
             const um = profile.u_mm_s[rN][k] / 1000, vm = profile.v_mm_s[rN][k] / 1000;
             const du = um - ub, dv = vm - vb;
             const angM = (Math.atan2(um, vm) * 180) / Math.PI, angB = (Math.atan2(ub, vb) * 180) / Math.PI;
@@ -2398,11 +2435,22 @@ export function mountPane(el, opts = {}) {
         const tlut = th.tlut;
         // Mast at the meter from above the surface to the model bed there (a measured bed with a measured profile).
         const mp = objs.mast.geometry.getAttribute('position');
-        mp.array.set([0, (surf.zeta + 14) * s, 0, 0, (HAS.meas ? BUOY_BED : -surf.h) * s, 0]);
+        const foot = METER && Number.isFinite(METER.bed) ? -METER.bed : HAS.meas && !METER ? BUOY_BED : -surf.h;
+        mp.array.set([0, (surf.zeta + 14) * s, 0, 0, foot * s, 0]);
         mp.needsUpdate = true;
         objs.mast.geometry.computeBoundingSphere();
         objs.mast.material.color.set(measuredColour(0.5, state.light));
         objs.mast.visible = on;
+        if (objs.beam) {
+            const [be, bn] = cellAt(N_CELLS - 1);
+            const bp = objs.beam.geometry.getAttribute('position');
+            const by = (surf.zeta - METER.depth) * s;
+            bp.array.set([0, by, 0, be, by, -bn]);
+            bp.needsUpdate = true;
+            objs.beam.geometry.computeBoundingSphere();
+            objs.beam.material.color.set(measuredColour(0.5, state.light));
+            objs.beam.visible = on && showMeas;
+        }
         // Labels on either side of the mast top: measured to the left, model (or difference) to the right.
         const ly = (surf.zeta + 15) * s;
         objs.buoyLabel.position.set(-12, ly, 0);
@@ -2412,18 +2460,21 @@ export function mountPane(el, opts = {}) {
         objs.diffLabel.position.set(12, ly, 0);
         objs.diffLabel.visible = showDiff;
         objs.northLabel.position.set(HAS.dem ? -8 : (mesh.box.x0 + mesh.box.x1) / 2, 0, -((HAS.dem ? dem.meta.y1 : mesh.box.y1) + 400));
-        const tvB = Math.min(12, Math.max(1, 0.45 * BUOY_CELL_SIZE * s));
-        // Measured: one arrow per cell, hanging from the model surface at the buoy; true north.
+        const tvB = Math.min(12, Math.max(1, 0.45 * CELL_TV * s));
+        // Measured: one arrow per cell, hanging from the model surface at the buoy (or at each bin of a side-looking
+        // meter's beam); true north. A bin without a value this hour draws nothing.
         const r = buoy.rec;
         const flag = r >= 0 ? buoy.flag[r] : 0;
         for (let c = 0; c < 20; c++) {
             const a = objs.arrows[c];
-            const deep = c >= BUOY_GOOD_CELLS;
-            a.visible = showMeas && r >= 0 && (!deep || state.buoyDeep);
+            const deep = c >= GOOD_CELLS;
+            const bv = c < N_CELLS && r >= 0 ? buoyVec(r, c) : null;
+            a.visible = showMeas && !!bv && (!deep || state.buoyDeep);
             if (!a.visible) continue;
-            const [ub, vb] = buoyVec(r, c);
+            const [ub, vb] = bv;
             const spd = Math.hypot(ub, vb);
-            a.position.set(0, (surf.zeta - cellDepth(c)) * s, 0);
+            const [ce, cn] = cellAt(c);
+            a.position.set(ce, (surf.zeta - cellDepth(c)) * s, -cn);
             setArrow(a, spd, Math.atan2(ub, vb), tvB);
             a.userData.mat.color.set(measuredColour(spd, state.light));
             a.userData.mat.opacity = deep || flag !== 1 ? 0.3 : ARROW_ALPHA;
@@ -2450,18 +2501,19 @@ export function mountPane(el, opts = {}) {
         if (showDiff) {
             diff = differences(rN);
             profStatus = diff.rows
-                ? `<b>Difference</b> at ${fmtUtc(mesh.times[rN]).replace(/^\w+ \d+ /, '').replace(' UTC', '')}, buoy ${fmtUtc(buoy.t[diff.rB]).replace(/^\w+ \d+ /, '')}`
-                : `<b>Difference</b> none at ${fmtUtc(mesh.times[rN]).replace(/^\w+ \d+ /, '')} (no unflagged buoy record within 5 min)`;
+                ? `<b>Difference</b> at ${fmtUtc(mesh.times[rN]).replace(/^\w+ \d+ /, '').replace(' UTC', '')}, ${MEAS_WORD} ${fmtUtc(buoy.t[diff.rB]).replace(/^\w+ \d+ /, '')}`
+                : `<b>Difference</b> none at ${fmtUtc(mesh.times[rN]).replace(/^\w+ \d+ /, '')} (${METER ? "no meter record at the model's hour" : 'no unflagged buoy record within 5 min'})`;
         }
         for (let c = 0; c < 20; c++) {
             const a = objs.darrows[c];
             const row = diff && diff.rows ? diff.rows[c] : null;
-            a.visible = !!(row && row.k >= 0 && (c < BUOY_GOOD_CELLS || state.buoyDeep));
+            a.visible = !!(row && row.k >= 0 && (c < GOOD_CELLS || state.buoyDeep));
             if (!a.visible) continue;
-            a.position.set(0, (surf.zeta - cellDepth(c)) * s, 0);
+            const [ce, cn] = cellAt(c);
+            a.position.set(ce, (surf.zeta - cellDepth(c)) * s, -cn);
             setArrow(a, row.mag, Math.atan2(row.du, row.dv), tvB);
             a.userData.mat.color.set(diffColour(row.mag, state.light));
-            a.userData.mat.opacity = c >= BUOY_GOOD_CELLS ? 0.25 : DIFF_ALPHA;
+            a.userData.mat.opacity = c >= GOOD_CELLS ? 0.25 : DIFF_ALPHA;
         }
         renderDiffTable(diff);
         needsRender = true;
@@ -2473,19 +2525,24 @@ export function mountPane(el, opts = {}) {
         const tb = box.querySelector('tbody');
         if (!diff || !diff.rows) { tb.innerHTML = '<tr><td colspan="4">No pair at this hour</td></tr>'; return; }
         tb.innerHTML = diff.rows
-            .filter((w) => w.c < BUOY_GOOD_CELLS || state.buoyDeep)
+            .filter((w) => w.c < GOOD_CELLS || state.buoyDeep)
             .map((w) => (w.k < 0
-                ? `<tr><td>${w.c + 1}</td><td>below model bed</td><td></td><td></td></tr>`
+                ? `<tr><td>${w.c + 1}</td><td>${w.k === -2 ? 'no value' : 'below model bed'}</td><td></td><td></td></tr>`
                 : `<tr><td>${w.c + 1}</td><td>${w.k + 1}</td><td>${(w.mag * unitOf().f).toFixed(2)}</td><td>${w.dAng >= 0 ? '+' : ''}${w.dAng.toFixed(0)}</td></tr>`))
             .join('');
     }
     function focusBuoy() {
         // From across the Thames (bearing 250 deg, looking 70 deg) and 18 deg up, framing the model's stack at
         // the meter: arrows along the river read at full length.
+        // A station's meter: its own bearing, distance and elevation (place.meter.focus), on the middle of its bins.
         if (!camera) return;
         const s = state.exag;
-        const tgt = new THREE.Vector3(0, -5 * s, 0);
-        const b = (250 * Math.PI) / 180, dist = narrow() ? 5200 : 3200, el = (18 * Math.PI) / 180;
+        const f = METER && METER.focus ? METER.focus : null;
+        const mid = METER ? cellDepth(Math.floor((N_CELLS - 1) / 2)) : 5;
+        const [me, mn] = SIDE ? cellAt(Math.floor((N_CELLS - 1) / 2)) : [0, 0];
+        const tgt = new THREE.Vector3(me, -mid * s, -mn);
+        const b = ((f ? f.bearing : 250) * Math.PI) / 180;
+        const dist = f ? f.dist * (narrow() ? 1.6 : 1) : narrow() ? 5200 : 3200, el = ((f ? f.el : 18) * Math.PI) / 180;
         nav.setLookAt([tgt.x + Math.sin(b) * dist * Math.cos(el), tgt.y + dist * Math.sin(el), tgt.z - Math.cos(b) * dist * Math.cos(el)], tgt);
         needsRender = true;
     }
@@ -2693,14 +2750,17 @@ export function mountPane(el, opts = {}) {
         }
         parts.push(`<b>${MODEL}</b> ${rN >= 0 ? fmtUtc(mesh.times[rN]) : 'no record yet'}`);
         // Measured profile: its own records, when the page has one.
-        const rB = t == null ? -1 : latestAtOrBefore(buoy.t, t);
+        let rB = t == null ? -1 : latestAtOrBefore(buoy.t, t);
+        // A station meter's record holds only `maxAge` seconds: past it the hour has no measurement (a gap shows).
+        if (METER && METER.maxAge && rB >= 0 && t - buoy.t[rB] >= METER.maxAge) rB = -1;
         buoy.rec = rB;
         const fl = rB >= 0 ? buoy.flag[rB] : 0;
         const flagTxt = fl === 1 ? '' : fl === 3 ? ', flag 3 suspect' : fl === 4 ? ', flag 4 fail' : '';
         // The record's clock time, and its day too when that is not the hour shown (past the buoy's last record).
         const dayOf = (x) => fmtUtc(x).replace(/ \d\d:\d\d UTC$/, '');
         const bAt = rB >= 0 ? (dayOf(buoy.t[rB]) === dayOf(t) ? fmtUtc(buoy.t[rB]).replace(/^\w+ \d+ /, '') : fmtUtc(buoy.t[rB])) : '';
-        if (HAS.meas) parts.push(`<b>Measured</b> ${rB >= 0 ? bAt + flagTxt : 'no record yet'}`);
+        const noRec = METER && buoy.t.length && t != null && t >= buoy.t[0] ? 'no record this hour' : 'no record yet';
+        if (HAS.meas) parts.push(`<b>Measured</b> ${rB >= 0 ? bAt + flagTxt : noRec}`);
         const rM = moorRecord(t);
         if (moor) parts.push(`<b>Moorings</b> ${rM >= 0 ? fmtUtc(moor.t0 + rM * moor.dt).replace(/^\w+ \d+ /, '') : 'no record yet'}`);
         updateBuoy();
@@ -2737,6 +2797,32 @@ export function mountPane(el, opts = {}) {
             unit = u;
             applyUnits();
             if (state.ready) applyTime(); // the difference table
+        },
+        /** At the time shown, per measured cell: its depth (m below the surface), the measured u, v (m/s; null where
+         * the hour holds no value) and the model's u, v in the layer holding that depth at the element holding the
+         * origin (null below the model's bed or with no model hour), that layer's number (1 at the surface, 0 for none)
+         * and its top and bottom depths (m, null for none); with the model's and the measurement's times.
+         * Null before the data load or without a mast. */
+        cellsNow() {
+            if (!state.ready || !MAST || !profile) return null;
+            const rN = nec.rec, rB = buoy.rec;
+            let lev = null;
+            if (rN >= 0) {
+                const { zeta, h } = elementSurface(rN);
+                lev = (k) => -mesh.siglev(k, profile.nodes[0]) * (h + zeta);
+            }
+            const rows = [];
+            for (let c = 0; c < N_CELLS; c++) {
+                const depth = cellDepth(c);
+                let model = null, layer = -1;
+                if (lev) for (let q = 0; q < mesh.L; q++) if (depth >= lev(q) && depth < lev(q + 1)) { layer = q; break; }
+                if (layer >= 0) model = [profile.u_mm_s[rN][layer] / 1000, profile.v_mm_s[rN][layer] / 1000];
+                rows.push({
+                    cell: c + 1, depth, meas: rB >= 0 ? buoyVec(rB, c) : null, model, layer: layer + 1,
+                    layerTop: layer >= 0 ? lev(layer) : null, layerBot: layer >= 0 ? lev(layer + 1) : null,
+                });
+            }
+            return { tModel: rN >= 0 ? mesh.times[rN] : null, tMeas: rB >= 0 ? buoy.t[rB] : null, rows };
         },
         /** The panel's choices and the camera ([x, y, z] of the eye and of its target, scene metres), for a link. */
         getState() {

@@ -91,6 +91,29 @@ or the depth plane, ending where the model's bed rises above it) from u and v al
 re-traced 150 ms after the slider rests. Colored by w on a signed square-root scale to 1 mm/s, or by speed; marks move with the flow (still under
 prefers-reduced-motion). Without the files the pane draws none.
 
+## Station meters
+
+A station's page (`src/waterway/station-3d.ts`, registry `stations/station-3d.json`) mounts the pane on the tile
+store's `stations/v1/3d/<id>/` (the jobs' `station_pane.py` writes the NECOFS window, `scripts/build-station-relief.py`
+the seabed), with its meter at the frame's origin, given as `place.meter`:
+
+| Field | Effect |
+| :--- | :--- |
+| `orientation` | `down` (a profiler on a buoy: bins stacked below it) or `side` (a pier meter: bins along a horizontal beam at the sensor's depth) |
+| `depths` / `dists` | each bin's depth below the surface (m), or its distance along the beam (m) |
+| `depth`, `beam` | for `side`: the sensor's depth (m) and the beam's bearing (degrees true) |
+| `bed` | optional: the depth (m) the mast's foot reaches; default the model's bed at the meter |
+| `label`, `modelLabel` | the measured and model profiles' names in the legend and the labels |
+| `focus` | `{ bearing, dist, el }`: the Focus button's view of the middle bin; with `view.openOnMeter` also the opening view |
+| `maxAge` | seconds a record holds after its hour; past it the status line says "no record this hour" |
+| `about` | the About section's "Measured" paragraph |
+
+Measured records come in `buoy` as before. A bin with no value that hour has no arrow, and its difference row reads
+"no value"; nothing is filled in. `cellsNow()` returns the hour's rows for a page table: `{ tModel, tMeas, rows:
+[{ cell, depth, meas, model, layer, layerTop, layerBot }] }`, with `meas` and `model` as `[u, v]` (east and north,
+m/s) or null, `layer` numbered from 1 at the surface (0 for none), and `layerTop` and `layerBot` the layer's depths
+(m) or null. A page table can draw one model value across neighboring bins that share a layer.
+
 ## Curtains
 
 - Eastern Sound: named lines through a point, coloured by the current toward a flood bearing (`CURTAINS` in

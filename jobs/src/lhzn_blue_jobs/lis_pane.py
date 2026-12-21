@@ -78,6 +78,12 @@ class Place:
     bbox: tuple[float, float, float, float]
     layers: tuple[int, ...] | None  # None: every layer
     axis: tuple[tuple[float, float], ...] | None = None  # a section along this line, every layer
+    # The frame's origin (lon, lat) and what stands there; `anchor` names the meter in v1/shore.json whose latest
+    # record anchors the window (None: the window follows now). station_pane.py's places stand at other stations.
+    origin: tuple[float, float] = ORIGIN
+    origin_id: str = METER
+    origin_name: str = "Groton current meter"
+    anchor: str | None = METER
 
     def rel(self, name: str) -> str:
         return self.prefix + name
@@ -92,8 +98,8 @@ BBOX = list(EAST.bbox)
 WINDOW_REL, MESH_REL, NODES_REL, TRI_REL = (EAST.rel(f) for f in ("window.bin", "mesh.json", "nodes.f32", "tri.u16"))
 
 
-def east_north(lon: np.ndarray, lat: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    lon0, lat0 = ORIGIN
+def east_north(lon: np.ndarray, lat: np.ndarray, origin: tuple[float, float] = ORIGIN) -> tuple[np.ndarray, np.ndarray]:
+    lon0, lat0 = origin
     return (np.radians(np.asarray(lon) - lon0) * EARTH_M * math.cos(math.radians(lat0)),
             np.radians(np.asarray(lat) - lat0) * EARTH_M)
 
@@ -179,12 +185,12 @@ def _barycentric(e: np.ndarray, n: np.ndarray, tri: np.ndarray, k: int, x: float
     return [float(w1), float(w2), float(1 - w1 - w2)]
 
 
-def subset_files(ds) -> tuple[dict, bytes, bytes]:
-    """The subset's description for mesh.json, nodes.f32 and tri.u16."""
-    e, n = east_north(ds["node_lon"].values, ds["node_lat"].values)
+def subset_files(ds, origin: tuple[float, float] = ORIGIN) -> tuple[dict, bytes, bytes]:
+    """The subset's description for mesh.json, nodes.f32 and tri.u16, in east and north meters from `origin`."""
+    e, n = east_north(ds["node_lon"].values, ds["node_lat"].values, origin)
     nodes = np.stack([e, n, ds["h"].values], axis=1).astype("<f4")
     tri = ds["triangles"].values.astype("<u2")
-    ec, nc = east_north(ds["lonc"].values, ds["latc"].values)
+    ec, nc = east_north(ds["lonc"].values, ds["latc"].values, origin)
     siglay = np.asarray(ds["siglay"].values)  # (layer, node), surface first: the layers read
     siglev = np.asarray(ds["siglev"].values)  # every interface
     uniform = bool(np.allclose(siglay, siglay[:, :1]) and np.allclose(siglev, siglev[:, :1]))
@@ -219,16 +225,16 @@ def subset_files(ds) -> tuple[dict, bytes, bytes]:
     return info, nodes.tobytes(), tri.tobytes()
 
 
-def section_geometry(ds, axis) -> dict:
+def section_geometry(ds, axis, origin: tuple[float, float] = ORIGIN) -> dict:
     """The elements of a subset that a line (lon, lat vertices) crosses, in order along it, and where: one run per
     stretch of the line inside an element, with the stretch's two ends (east, north metres) and each end's three
     nodes (indices into the subset) and barycentric weights. `element_ids` (full-mesh indices, sorted, as
     read_volume returns them) are the elements to read; each run names its element by its place in that list."""
     from matplotlib.tri import Triangulation
 
-    e, n = east_north(ds["node_lon"].values, ds["node_lat"].values)
+    e, n = east_north(ds["node_lon"].values, ds["node_lat"].values, origin)
     tri = np.asarray(ds["triangles"].values, dtype=np.int64)
-    ae, an = east_north(np.array([p[0] for p in axis]), np.array([p[1] for p in axis]))
+    ae, an = east_north(np.array([p[0] for p in axis]), np.array([p[1] for p in axis]), origin)
     xs, ys = [], []
     for i in range(len(ae) - 1):
         steps = max(1, int(math.hypot(ae[i + 1] - ae[i], an[i + 1] - an[i]) // SECTION_STEP_M))
@@ -274,12 +280,14 @@ def stats(hours: dict[pd.Timestamp, dict]) -> dict:
 
 # ---- the run ----
 
-def anchor_time(store: Store, now: datetime) -> pd.Timestamp:
-    """The meter's latest record (from v1/shore.json's meters), or now when there is none or it is more than
-    METER_STALE_HOURS old; never later than now."""
-    doc = store.read_json("v1/shore.json") or {}
-    last = (((doc.get("meters") or {}).get(METER) or {}).get("last_obs") or {}).get("time")
+def anchor_time(store: Store, now: datetime, meter: str | None = METER) -> pd.Timestamp:
+    """The meter's latest record (from v1/shore.json's meters), or now when there is none, it is more than
+    METER_STALE_HOURS old or no meter anchors the place; never later than now."""
     t = _naive(now)
+    if meter is None:
+        return t
+    doc = store.read_json("v1/shore.json") or {}
+    last = (((doc.get("meters") or {}).get(meter) or {}).get("last_obs") or {}).get("time")
     if not last or t - _naive(last) > pd.Timedelta(hours=METER_STALE_HOURS):
         return t
     return min(_naive(last), t)
@@ -308,7 +316,7 @@ def update_place(store: Store, place: Place, end: datetime | None = None, max_ne
         sel["layers"] = list(place.layers)
     end = end or now_utc()
     now = _naive(end)
-    want = window_hours(anchor_time(store, end))
+    want = window_hours(anchor_time(store, end, place.anchor))
     _, hours = decode(store.read_bytes(place.rel("window.bin")))
     hours = {t: h for t, h in hours.items() if t in want}
     sec_hours: dict[pd.Timestamp, dict] = {}
@@ -334,7 +342,7 @@ def update_place(store: Store, place: Place, end: datetime | None = None, max_ne
         if not place.axis or not new:
             return
         if section is None:
-            section = section_geometry(ds, place.axis)
+            section = section_geometry(ds, place.axis, place.origin)
         ts = sorted(new)
         n = int((ts[-1] - ts[0]) / pd.Timedelta(hours=1)) + 1
         try:
@@ -387,7 +395,7 @@ def update_place(store: Store, place: Place, end: datetime | None = None, max_ne
     keys = ("elements", "nodes", "layers", "sigma_uniform", "siglev", "siglay", "layer_index", "model_siglev",
             "buoy_element", "buoy_element_id", "buoy_element_centroid_en_m", "element_ids", "h_m")
     if sub is not None:
-        info, nodes_b, tri_b = subset_files(sub)
+        info, nodes_b, tri_b = subset_files(sub, place.origin)
         if info["element_ids"] != mesh_prev.get("element_ids"):
             store.write_bytes(place.rel("nodes.f32"), nodes_b, max_age=86400)
             store.write_bytes(place.rel("tri.u16"), tri_b, max_age=86400)
@@ -407,9 +415,9 @@ def update_place(store: Store, place: Place, end: datetime | None = None, max_ne
         "forecast_from": next((_epoch(t) for t in ts if hours[t]["from"] == "forecast"), None),
         "files": files,
         "stats": {"h_m": info["h_m"], **stats(hours)},
-        "frame": "east and north metres from the Groton current meter (41.39180 N, 72.09230 W); z up, metres",
+        "frame": f"east and north meters from the {place.origin_name} ({place.origin[1]:.5f} N, {abs(place.origin[0]):.5f} W); z up, meters",
         "bbox": list(place.bbox),
-        "origin": {"id": METER, "name": "Groton current meter", "lon": ORIGIN[0], "lat": ORIGIN[1]},
+        "origin": {"id": place.origin_id, "name": place.origin_name, "lon": place.origin[0], "lat": place.origin[1]},
     }
     sec_blob = None
     if place.axis and section is not None and sec_hours:

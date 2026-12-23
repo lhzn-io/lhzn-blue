@@ -600,17 +600,18 @@ const sstStretch = ([lo, hi]: [number, number], v: number) => SST_CORE[0] + ((v 
 
 const nyDay = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" });
 
-/** The history frame for the timeline's time: the newest day not after its New York date, the date the time bar
- * shows (now: the newest frame). */
+/** The history frame for the timeline's time: the day of its New York date, the date the time bar shows, or -1 where
+ * the history does not hold that day (before its first, or missing between two held days). Now, and for a date past
+ * the newest day (the analyses run a day or two behind), the newest frame, which the key dates. */
 function historyIndex(h: RasterHistory): number {
   const days = h.header.days;
   if (fieldT == null) return days.length - 1;
   const day = nyDay.format(new Date(fieldT * 1000));
-  if (!days.length || day < days[0]) return -1; // before the file's first day: nothing, not its oldest frame
-  let k = days.length - 1;
-  while (k > 0 && days[k] > day) k--;
-  return k;
+  return days.length && day > days[days.length - 1] ? days.length - 1 : days.indexOf(day);
 }
+
+/** Whether the raster is off the map for a day its history does not hold (data.raster is then another day's). */
+const rasterHidden = (): boolean => !!data.history && histIndex < 0;
 
 function dequantise(h: RasterHistory, q: number): number {
   const { low, high, log10 } = h.header.encoding;
@@ -801,16 +802,39 @@ async function showHistoryFrame(k: number): Promise<void> {
   const h = data.history;
   if (!h || k === histIndex) return;
   histIndex = k;
-  // A day the file does not hold (-1): the raster and its isotherms are hidden, and the map says so (syncHeld).
-  const map = await mapReady();
-  for (const id of [stripId(0), ...rasterStrips, "sst-iso"]) if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", k < 0 ? "none" : "visible");
-  if (k < 0) return;
+  if (k < 0) return hideRaster(); // a day the file does not hold: the map says so (syncHeld)
   if (h.lazy) {
     const f = await h.lazy.frame(k).catch((err) => (console.error(err), null));
-    if (data.history !== h || histIndex !== k || !f) return; // moved on while the day loaded
+    if (data.history !== h || histIndex !== k) return; // moved on while the day loaded
+    if (!f) {
+      histIndex = -1; // tried again when the time next moves
+      mapToast("").close("This day did not load", 4000);
+      return hideRaster();
+    }
     data.raster = f;
   } else data.raster = historyRaster(h, k);
   await repaintRaster();
+  await rasterVisibility();
+}
+
+/** The raster and its isotherms shown, or hidden on a day without a frame. */
+async function rasterVisibility(): Promise<void> {
+  const map = await mapReady();
+  for (const id of [stripId(0), ...rasterStrips, "sst-iso"]) if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", rasterHidden() ? "none" : "visible");
+}
+
+/** The raster off the map, with its date in the key and its value in an open readout: none of another day's. */
+async function hideRaster(): Promise<void> {
+  const box = document.getElementById("map");
+  if (box) renderPanel(box);
+  refreshRasterPopup();
+  await rasterVisibility();
+}
+
+/** An open readout, at the raster's frame. */
+function refreshRasterPopup(): void {
+  if (probePoint) refreshPopup();
+  else if (popup && probeAt) popup.setHTML(rasterHidden() ? "not shown for this day" : ((data.raster && rasterText(data.raster, probeAt.lng, probeAt.lat)) ?? "no value on this day"));
 }
 
 /** The raster drawn again where it is (another frame, or the SST range switched): the key, the image, an open value. */
@@ -824,7 +848,7 @@ async function repaintRaster(): Promise<void> {
     rasterParts(data.raster, META[data.raster.kind]).forEach((p, k) => (map.getSource(stripId(k)) as maplibregl.ImageSource | undefined)?.updateImage(p));
     if (data.raster.kind === "sst") (map.getSource("sst-iso") as maplibregl.GeoJSONSource | undefined)?.setData(isothermGeoJSON(data.raster));
   }
-  if (popup && probeAt) popup.setHTML(rasterText(data.raster, probeAt.lng, probeAt.lat) ?? "no value on this day");
+  refreshRasterPopup();
 }
 
 const fmtFrameDay = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
@@ -2756,7 +2780,7 @@ function watLine(w: WatField, lng: number, lat: number, on: boolean, heads: { wa
 const necofsShown = () => isWaves() && data.wind?.model === "necofs";
 function pointText(lng: number, lat: number): string {
   const src = pointSrc ?? {};
-  const sst = active === "sst" && data.raster ? rasterText(data.raster, lng, lat) : null;
+  const sst = active === "sst" && data.raster && !rasterHidden() ? rasterText(data.raster, lng, lat) : null;
   const lines = [
     controls?.boat ? comfortLine(src, lng, lat) : null,
     sst ? `<span class="pop-l1"><b>Sea surface temperature</b> ${sst}</span>` : null,
@@ -3412,7 +3436,9 @@ function renderPanel(fallback: HTMLElement): void {
         ? `${fmtProbe.format(new Date(rf.valid_time))}${radarAge(rd, radarFrame)}, ${rf.n} cells`
         : "no radar hour"
       : r
-      ? daySpan(day(r.window_days > 2 ? oldest : newest), day(newest))
+      ? rasterHidden()
+        ? "none shown"
+        : daySpan(day(r.window_days > 2 ? oldest : newest), day(newest))
       : c
         ? frame >= 0
           ? "model"
@@ -3697,7 +3723,7 @@ export async function showField(kind: FieldKind | null, payload: FieldData, ctl:
   if (data.history?.lazy) histIndex = data.history.header.days.length - 1; // the payload's raster: the newest day
   else if (data.history) {
     histIndex = historyIndex(data.history);
-    data.raster = historyRaster(data.history, histIndex);
+    data.raster = historyRaster(data.history, Math.max(0, histIndex)); // hidden at -1 (addRaster)
   }
   if (data.currents) frame = frameAt(data.currents);
   radarFrame = data.radar ? radarFrameAt(data.radar) : -1;
@@ -3770,6 +3796,7 @@ export async function showField(kind: FieldKind | null, payload: FieldData, ctl:
       }
       if (!active) return;
       if (r) {
+        if (rasterHidden()) return;
         const text = rasterText(r, e.lngLat.lng, e.lngLat.lat);
         if (text) void showValue(map, e.lngLat, text, null, { lng: e.lngLat.lng, lat: e.lngLat.lat });
         return;

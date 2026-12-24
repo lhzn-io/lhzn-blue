@@ -20,15 +20,17 @@ import json
 import logging
 import math
 import os
+import time
 from pathlib import Path
 
-from . import lis_pane, tiles
+from . import lis_pane, model_server, tiles
 from .build import now_utc
 
 log = logging.getLogger(__name__)
 
 REGISTRY = Path(os.environ.get("LHZN_BLUE_STATION_3D", Path(__file__).resolve().parents[3] / "stations" / "station-3d.json"))
 PREFIX = "stations/v1/3d/{id}/"
+BUDGET_S = 20 * 60  # every station's reads; two stations take 5 to 8 minutes
 
 
 def load(path: Path | None = None) -> list[dict]:
@@ -70,15 +72,30 @@ class TileFiles:
 
 
 def publish(ts: tiles.TileStore, end=None, stations: list[dict] | None = None, max_new_days: int = 2, reader=None) -> list[str]:
-    """Bring each station's window up to date; returns the failures (one line per station that failed)."""
+    """Bring each station's window up to date; returns the failures (one line per station that failed, and one when
+    BUDGET_S ran out). Hours whose server does not answer keep what the window holds, with a warning."""
+    from forcingkit.fetchers import necofs
+
     files = TileFiles(ts)
     end = end or now_utc()
     failed = []
+    source = reader or model_server.guarded("necofs", necofs.read_volume)
+    deadline = time.monotonic() + BUDGET_S
+    late: list[str] = []  # the stations with reads left when time ran out
+
+    def read(*args, **kwargs):
+        if time.monotonic() > deadline:
+            late.append(st["id"])
+            raise TimeoutError("station 3D time budget spent")
+        return source(*args, **kwargs)
+
     for st in stations if stations is not None else load():
         try:
-            summary = lis_pane.update_place(files, place_for(st), end, max_new_days, reader)
+            summary = lis_pane.update_place(files, place_for(st), end, max_new_days, read)
             log.info("station 3D %s: %s", st["id"], summary)
         except Exception as exc:
             log.warning("station 3D %s: not updated (%s)", st["id"], exc)
             failed.append(f"station 3D {st['id']}: {exc.__class__.__name__}: {str(exc)[:200]}")
+    if late:
+        failed.append(f"station 3D: time budget spent at {', '.join(dict.fromkeys(late))}")
     return failed

@@ -146,7 +146,7 @@ def _fake_reads(monkeypatch, fail_doppio=False):
     monkeypatch.setattr(shelf, "_source", lambda url, runs=False: {"title": "stand-in"})  # no server for provenance
     from lhzn_blue_jobs import shelf_pane  # the 3D boxes read their own servers; test_shelf_pane covers them
 
-    monkeypatch.setattr(shelf_pane, "publish", lambda ts, end, readers=None: {})
+    monkeypatch.setattr(shelf_pane, "publish", lambda ts, end, readers=None, run_deadline=None: {})
     from lhzn_blue_jobs import shelf_sst  # the satellite's server: test_shelf_sst covers it
 
     monkeypatch.setattr(shelf_sst, "fetch_night", lambda day, bbox, session=None: None)

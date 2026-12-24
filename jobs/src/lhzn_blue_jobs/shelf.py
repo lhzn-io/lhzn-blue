@@ -44,6 +44,7 @@ import hashlib
 import io
 import json
 import logging
+import math
 import re
 import time
 from datetime import datetime
@@ -51,7 +52,7 @@ from datetime import datetime
 import numpy as np
 import pandas as pd
 
-from . import fields, outages, tiles
+from . import fields, model_server, outages, tiles
 from .build import SCHEMA, Store, iso, now_utc
 
 log = logging.getLogger(__name__)
@@ -61,7 +62,8 @@ HOURS_BACK = fields.CURRENT_HOURS_BACK
 HOURS_AHEAD = fields.CURRENT_HOURS_AHEAD
 STEP_HOURS = fields.CURRENT_STEP_HOURS
 READ_HOURS = 24  # hours per read: a whole window in one request can outlast the servers' timeouts
-TIME_BUDGET_S = 15 * 60  # the whole shelf step, inside the fields job's hour
+RUN_BUDGET_S = 80 * 60  # the whole shelf job; every step's own budget ends by then (its timeout is 90 min, deploy-jobs.sh)
+TIME_BUDGET_S = 15 * 60  # the run's surface, and again the archived days'
 KEEP_RUNS = 3  # runs kept in the store (latest.json's runs always)
 ARCHIVE_LOOKBACK = 3  # days back that a run fills in when missing or incomplete
 FORECAST_HOLDS_DAYS = 3  # NECOFS's rolling forecast file holds about 4 days back; older hours come from SMAST's archive
@@ -266,7 +268,7 @@ def doppio_read(end: datetime | None, deadline: float, start: pd.Timestamp | Non
         if time.monotonic() > deadline:
             raise TimeoutError("shelf time budget spent")
         try:
-            part = fk.read_volume(list(fk.DOMAIN_BBOX), t0, n, variables=["u", "v", *SCALARS.values()], layers=[0])
+            part = model_server.guarded("doppio", fk.read_volume)(list(fk.DOMAIN_BBOX), t0, n, variables=["u", "v", *SCALARS.values()], layers=[0])
         except RuntimeError as exc:  # a piece wholly past the forecast's end: forcingkit says it holds none of it
             if parts and "none of" in str(exc):
                 break
@@ -324,7 +326,7 @@ def _necofs_domain(lon: np.ndarray, lat: np.ndarray, wet: np.ndarray, start: pd.
     from forcingkit.fetchers import necofs as fk
     from scipy.spatial import cKDTree
 
-    probe = fk.read_volume(list(dfk.DOMAIN_BBOX), start, 1, url, variables=["u"], layers=[0])
+    probe = model_server.guarded("necofs", fk.read_volume)(list(dfk.DOMAIN_BBOX), start, 1, url, variables=["u"], layers=[0])
     dist, cell = cKDTree(_scaled(lon[wet], lat[wet])).query(_scaled(probe["lonc"].values, probe["latc"].values), distance_upper_bound=NEAR_CELL_DEG)
     inside = np.isfinite(dist)
     ids = [int(x) for x in probe["element_id"].values[inside]]
@@ -349,7 +351,7 @@ def necofs_read(lon: np.ndarray, lat: np.ndarray, wet: np.ndarray, end: datetime
     for t0, n, url in pieces:
         if time.monotonic() > deadline:
             raise TimeoutError("shelf time budget spent")
-        parts.append(fk.read_volume(None, t0, n, url, variables=["u", "v", *SCALARS.values()], layers=[0], elements=ids))
+        parts.append(model_server.guarded("necofs", fk.read_volume)(None, t0, n, url, variables=["u", "v", *SCALARS.values()], layers=[0], elements=ids))
     ds = parts[0]
     times = pd.DatetimeIndex(np.concatenate([p["time"].values for p in parts]))
     u = np.concatenate([p["u"].values[:, 0, :] for p in parts])
@@ -416,14 +418,14 @@ def _on_steps(times: pd.DatetimeIndex, start: pd.Timestamp, every: int, seen: se
     return keep
 
 
-def _read_tries(read, label: str):
-    """A whole-column read, tried READ_TRIES times when the server fails it (an outage, per outages.is_outage); the
-    last failure is raised."""
+def _read_tries(read, label: str, deadline: float = math.inf):
+    """A whole-column read, tried READ_TRIES times when the server fails it (an outage, per outages.is_outage)
+    and time is left; not when the server is known to be down. The last failure is raised."""
     for k in range(READ_TRIES):
         try:
             return read()
         except Exception as exc:
-            if k == READ_TRIES - 1 or not outages.is_outage(exc):
+            if k == READ_TRIES - 1 or not outages.is_outage(exc) or isinstance(exc, model_server.Unreachable) or time.monotonic() > deadline:
                 raise
             log.warning("%s: %s, trying again in %d s", label, exc.__class__.__name__, READ_RETRY_S)
             time.sleep(READ_RETRY_S)
@@ -446,7 +448,7 @@ def doppio_depths(start: pd.Timestamp, hours: int, every: int, deadline: float):
                 break
             raise TimeoutError("shelf depth budget spent")
         try:
-            ds = _read_tries(lambda: fk.read_volume(list(fk.DOMAIN_BBOX), t0, n, variables=["u", "v", *SCALARS.values(), "zeta"]), f"doppio depths {t0}")
+            ds = _read_tries(lambda: model_server.guarded("doppio", fk.read_volume)(list(fk.DOMAIN_BBOX), t0, n, variables=["u", "v", *SCALARS.values(), "zeta"]), f"doppio depths {t0}", deadline)
         except RuntimeError as exc:  # a piece wholly past the forecast's end
             if times and "none of" in str(exc):
                 break
@@ -506,7 +508,7 @@ def necofs_depths(lon: np.ndarray, lat: np.ndarray, wet: np.ndarray, start: pd.T
                 break
             raise TimeoutError("shelf depth budget spent")
         try:
-            ds = _read_tries(lambda: fk.read_volume(None, t0, n, url, variables=["u", "v", *SCALARS.values(), "zeta"], elements=ids), f"necofs depths {t0}")
+            ds = _read_tries(lambda: model_server.guarded("necofs", fk.read_volume)(None, t0, n, url, variables=["u", "v", *SCALARS.values(), "zeta"], elements=ids), f"necofs depths {t0}", deadline)
         except RuntimeError as exc:  # hours past the forecast's end
             if times and "none of" in str(exc):
                 break
@@ -972,8 +974,9 @@ def _cleanup(ts: tiles.TileStore, latest: dict) -> None:
             ts.delete_run(f"{BASE}/runs", run)
 
 
-def publish(store: Store, end: datetime | None = None, ts: tiles.TileStore | None = None) -> list[str]:
-    """Both models into the tile store; a model that fails keeps its previous entry and files. Returns faults."""
+def publish(store: Store, end: datetime | None = None, ts: tiles.TileStore | None = None, run_deadline: float = math.inf) -> list[str]:
+    """Both models into the tile store; a model that fails keeps its previous entry and files. No step reads past
+    `run_deadline` (time.monotonic). Returns faults."""
     failed: list[str] = []
     ts = ts or tiles.store_for(store.root)
     if ts is None:
@@ -981,7 +984,7 @@ def publish(store: Store, end: datetime | None = None, ts: tiles.TileStore | Non
         return failed
     end = end or now_utc()
     run = pd.Timestamp(end).floor("h").strftime("%Y%m%dT%HZ")
-    deadline = time.monotonic() + TIME_BUDGET_S
+    deadline = min(time.monotonic() + TIME_BUDGET_S, run_deadline)
     prev = json.loads(ts.get(f"{BASE}/latest.json") or b"{}")
     models = dict(prev.get("models", {}))
     put = lambda name, blob: ts.put(f"{BASE}/runs/{run}/{name}", blob, IMMUTABLE_S, immutable=True)  # noqa: E731
@@ -1058,7 +1061,7 @@ def publish(store: Store, end: datetime | None = None, ts: tiles.TileStore | Non
         except Exception as exc:  # old runs stay a day longer; nothing is lost
             log.warning("shelf cleanup: %s", exc)
     try:
-        failed.extend(archive(ts, end, time.monotonic() + TIME_BUDGET_S, grid))
+        failed.extend(archive(ts, end, min(time.monotonic() + TIME_BUDGET_S, run_deadline), grid, run_deadline))
     except Exception as exc:
         outages.record(failed, "shelf archive", exc, log)
 
@@ -1066,7 +1069,7 @@ def publish(store: Store, end: datetime | None = None, ts: tiles.TileStore | Non
     fresh = {k: m for k, m in models.items() if m.get("run") == run}
     if grid is not None and fresh:
         start, hours = window(end)
-        if _depth_entries(fresh, grid, start, hours, STEP_HOURS, time.monotonic() + DEPTH_BUDGET_S, f"runs/{run}/", put, failed, "run"):
+        if _depth_entries(fresh, grid, start, hours, STEP_HOURS, min(time.monotonic() + DEPTH_BUDGET_S, run_deadline), f"runs/{run}/", put, failed, "run"):
             latest = {"schema": SCHEMA, "generated_at": iso(end), "base_zoom": tiles.BASE_ZOOM, "models": {**models, **fresh}}
             ts.put(f"{BASE}/latest.json", json.dumps(latest, separators=(",", ":")).encode(), LATEST_S, "application/json")
 
@@ -1075,11 +1078,11 @@ def publish(store: Store, end: datetime | None = None, ts: tiles.TileStore | Non
         from . import shelf_pane
 
         t0 = time.monotonic()
-        summary = shelf_pane.publish(ts, end)
+        summary = shelf_pane.publish(ts, end, run_deadline=run_deadline)
         log.info("shelf pane: %s in %.0f s", summary, time.monotonic() - t0)
         for box, models_ in summary.items():
             for key, s in models_.items():
-                if "error" in s:
+                if "error" in s and not s.get("outage"):
                     failed.append(f"shelf pane {box} {key}: {s['error']}")
     except Exception as exc:
         outages.record(failed, "shelf pane", exc, log)
@@ -1091,7 +1094,7 @@ def _utc_day(t) -> pd.Timestamp:
     return (t.tz_convert("UTC").tz_localize(None) if t.tzinfo is not None else t).normalize()
 
 
-def archive_day(ts: tiles.TileStore, day, deadline: float, grid=None, depths: bool = False) -> tuple[dict, list[str]]:
+def archive_day(ts: tiles.TileStore, day, deadline: float, grid=None, depths: bool = False, run_deadline: float = math.inf) -> tuple[dict, list[str]]:
     """One UTC day, hourly, both models, into days/<day>/ with its index.json; with `depths`, also at DEPTHS (the
     daily run's days; backfills stay at the surface). A model that fails is left out (the index says the day is
     incomplete, so a later run tries it again); missing depths do not make a day incomplete. Returns the index and
@@ -1137,7 +1140,7 @@ def archive_day(ts: tiles.TileStore, day, deadline: float, grid=None, depths: bo
     complete = set(models) == {"necofs", "doppio"} and all(m["steps"] == 24 for m in models.values())
     sst = _sst_day(put, rel, models, start, dread, nread, failed) if models else None
     if depths and grid is not None and models:
-        _depth_entries(models, grid, start, 24, 1, time.monotonic() + DAY_DEPTH_BUDGET_S, f"{rel}/", put, failed, f"archive {start:%Y-%m-%d}")
+        _depth_entries(models, grid, start, 24, 1, min(time.monotonic() + DAY_DEPTH_BUDGET_S, run_deadline), f"{rel}/", put, failed, f"archive {start:%Y-%m-%d}")
     entry = {"schema": SCHEMA, "day": f"{start:%Y-%m-%d}", "complete": complete, "base_zoom": tiles.BASE_ZOOM, "models": models}
     if sst:
         entry["sst"] = sst
@@ -1224,7 +1227,7 @@ def sst_backfill(store: Store, first: str, last: str, ts: tiles.TileStore | None
     return sst_fill(ts, keys, lambda: time.monotonic() + BACKFILL_DAY_S, redo)
 
 
-def _fill_days(ts: tiles.TileStore, keys: list[str], deadline_of, grid=None, depths: bool = False) -> list[str]:
+def _fill_days(ts: tiles.TileStore, keys: list[str], deadline_of, grid=None, depths: bool = False, run_deadline: float = math.inf) -> list[str]:
     """Archive each day in `keys` not yet complete, then merge them into days.json (day -> complete)."""
     failed: list[str] = []
     days = dict(json.loads(ts.get(f"{BASE}/days.json") or b"{}").get("days", {}))
@@ -1236,7 +1239,7 @@ def _fill_days(ts: tiles.TileStore, keys: list[str], deadline_of, grid=None, dep
         if time.monotonic() > deadline:
             failed.append(f"shelf archive {key}: time budget spent")
             break
-        entry, faults = archive_day(ts, key, deadline, grid, depths)
+        entry, faults = archive_day(ts, key, deadline, grid, depths, run_deadline)
         failed.extend(faults)
         if entry["models"]:
             days[key] = entry["complete"]
@@ -1254,12 +1257,12 @@ def _has_depths(ts: tiles.TileStore, key: str) -> bool:
     return bool(models) and all("depths" in m for m in models.values())
 
 
-def archive(ts: tiles.TileStore, end: datetime, deadline: float, grid=None) -> list[str]:
+def archive(ts: tiles.TileStore, end: datetime, deadline: float, grid=None, run_deadline: float = math.inf) -> list[str]:
     """The previous UTC day, and the ARCHIVE_LOOKBACK days before it that are missing or incomplete; then days.json;
     then the satellite comparison for those days that lack it."""
     today = _utc_day(end)
     keys = [f"{today - pd.Timedelta(days=k):%Y-%m-%d}" for k in range(ARCHIVE_LOOKBACK, 0, -1)]
-    failed = _fill_days(ts, keys, lambda: deadline, grid, depths=True)
+    failed = _fill_days(ts, keys, lambda: deadline, grid, depths=True, run_deadline=run_deadline)
     return failed + sst_fill(ts, keys, lambda: deadline)
 
 

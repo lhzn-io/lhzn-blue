@@ -52,14 +52,14 @@ from datetime import datetime, timezone
 import numpy as np
 import pandas as pd
 
-from . import lis_pane, shelf, tiles
+from . import lis_pane, model_server, outages, shelf, tiles
 from .build import SCHEMA, iso
 
 log = logging.getLogger(__name__)
 
 EARTH_M = lis_pane.EARTH_M
 LAYER_STRIDE = 4
-PANE_BUDGET_S = 16 * 60  # the boxes' reads, after the run's surface and depths (the job's timeout is 60 min)
+PANE_BUDGET_S = 16 * 60  # the boxes' reads, after the run's surface and depths (shelf.RUN_BUDGET_S caps the whole job)
 GEOM_REL = f"{shelf.BASE}/geom/necofs-h.bin"
 GEOM_MAGIC = b"LHZG"
 W_STEP_UM = 10  # w steps of 0.01 mm/s, to +-327 mm/s (NECOFS's largest in the box on 2026-12-01: 306 mm/s)
@@ -116,7 +116,7 @@ def necofs_box(box: Box, start: pd.Timestamp, hours: int, deadline: float, reade
     for every step ("forecast", or "hindcast" for an archived week)."""
     from forcingkit.fetchers import necofs as fk
 
-    read = reader or fk.read_volume
+    read = reader or model_server.guarded("necofs", fk.read_volume)
     pieces = shelf._necofs_pieces(start, hours)
     if src == "hindcast":
         # An archived period: forcingkit names the rolling forecast's file for an hour SMAST's archive does not hold
@@ -139,7 +139,7 @@ def necofs_box(box: Box, start: pd.Timestamp, hours: int, deadline: float, reade
             log.warning("shelf pane %s necofs: budget spent at %s", box.key, t0)
             break
         try:
-            ds = shelf._read_tries(lambda: read(list(box.bbox), t0, n, url, variables=["u", "v", "ww", "zeta"], layers=layers), f"pane necofs {t0}")
+            ds = shelf._read_tries(lambda: read(list(box.bbox), t0, n, url, variables=["u", "v", "ww", "zeta"], layers=layers), f"pane necofs {t0}", deadline)
         except RuntimeError as exc:  # hours past the forecast's end
             if steps and "none of" in str(exc):
                 break
@@ -227,7 +227,7 @@ def doppio_box(box: Box, start: pd.Timestamp, hours: int, deadline: float, reade
     """DOPPIO's water cells centered in the box at the drawn layers, 2-hourly over the window (src as necofs_box)."""
     from forcingkit.fetchers import doppio as fk
 
-    read = reader or fk.read_volume
+    read = reader or model_server.guarded("doppio", fk.read_volume)
     first = read(list(box.bbox), start, 1, variables=["zeta"], layers=[0])
     n_layers = int(first["siglev"].shape[0]) - 1
     layers = drawn_layers(n_layers)
@@ -245,7 +245,7 @@ def doppio_box(box: Box, start: pd.Timestamp, hours: int, deadline: float, reade
             log.warning("shelf pane %s doppio: budget spent at %s", box.key, t0)
             break
         try:
-            ds = shelf._read_tries(lambda: read(list(box.bbox), t0, n, variables=["u", "v", "ww", "zeta"], layers=layers), f"pane doppio {t0}")
+            ds = shelf._read_tries(lambda: read(list(box.bbox), t0, n, variables=["u", "v", "ww", "zeta"], layers=layers), f"pane doppio {t0}", deadline)
         except RuntimeError as exc:  # a piece past the forecast's end
             if steps and "none of" in str(exc):
                 break
@@ -318,12 +318,15 @@ def model_files(box: Box, key: str, got: dict, end: datetime, note: str = "the l
 
 
 def publish_box(ts: tiles.TileStore, box: Box, end: datetime, deadline: float, readers: dict | None = None) -> dict:
-    """Both models in one box; a model that fails keeps its previous files. Returns a summary per model."""
+    """Both models in one box; a model that fails keeps its previous files. Returns a summary per model;
+    an ``error`` with ``outage`` means its server had no data for us, not a fault (time running out is a fault)."""
     readers = readers or {}
     start, hours = shelf.window(end)
     out = {}
     for key, fn in (("necofs", necofs_box), ("doppio", doppio_box)):
         try:
+            if time.monotonic() > deadline:
+                raise TimeoutError("shelf pane time budget spent")
             got = fn(box, start, hours, deadline, readers.get(key))
             files = model_files(box, key, got, end)
             for name, blob in files.items():
@@ -334,11 +337,13 @@ def publish_box(ts: tiles.TileStore, box: Box, end: datetime, deadline: float, r
         except Exception as exc:
             log.warning("shelf pane %s %s: not updated (%s)", box.key, key, exc)
             out[key] = {"error": f"{exc.__class__.__name__}: {str(exc)[:200]}"}
+            if outages.is_outage(exc) and time.monotonic() <= deadline:
+                out[key]["outage"] = True
     return out
 
 
-def publish(ts: tiles.TileStore, end: datetime, readers: dict | None = None) -> dict:
-    deadline = time.monotonic() + PANE_BUDGET_S
+def publish(ts: tiles.TileStore, end: datetime, readers: dict | None = None, run_deadline: float = math.inf) -> dict:
+    deadline = min(time.monotonic() + PANE_BUDGET_S, run_deadline)
     return {box.key: publish_box(ts, box, end, deadline, readers) for box in BOXES}
 
 

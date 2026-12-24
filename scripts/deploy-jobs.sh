@@ -114,14 +114,15 @@ for pair in nes-live:region-live nes-wind:region-wind; do
 done
 
 # The Northeast U.S. Shelf (shelf.py): its own job, with its own memory (3.3 GB at its peak, reading NECOFS's 45 layers
-# for the depths), and the only one given the R2 keys (Object Read and Write on the tile bucket alone).
+# for the depths), and the only one given the R2 keys (Object Read and Write on the tile bucket alone). It stops itself
+# after 80 minutes (shelf.RUN_BUDGET_S); the 90 minute timeout is the backstop. A usual run takes 40 to 50 minutes.
 if [ -n "${TILES_R2_BUCKET:-}" ] && [ -n "${TILES_R2_ENDPOINT:-}" ]; then
   gcloud run jobs deploy "lhzn-blue-shelf" \
     --project "$GCP_PROJECT" --region "$GCP_REGION" --image "$IMAGE" \
     --service-account "$JOB_SA" --args "shelf" \
     --set-env-vars "LHZN_BLUE_OUT=${DATA_STORE},LHZN_BLUE_TILES=r2://${TILES_R2_BUCKET},TILES_R2_ENDPOINT=${TILES_R2_ENDPOINT},LEDGER_STORE=${LEDGER_STORE}" \
     --set-secrets "${SECRETS},TILES_R2_ACCESS_KEY_ID=lhzn-blue-r2-key-id:latest,TILES_R2_SECRET_ACCESS_KEY=lhzn-blue-r2-secret:latest" \
-    --tasks 1 --max-retries 1 --task-timeout 60m \
+    --tasks 1 --max-retries 1 --task-timeout 90m \
     --cpu 1 --memory 4Gi
   # Wind over the shelf (shelf_wind.py): HRRR and GFS every 6 hours, to the same tile store. About 300 MB of byte-range
   # reads and under a minute of decoding a run; 2 GiB holds one lead at a time. The same job then folds the new NWPS

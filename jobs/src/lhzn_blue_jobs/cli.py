@@ -11,6 +11,7 @@ import argparse
 import logging
 import sys
 import os
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -141,15 +142,14 @@ def _main() -> None:
         _failed.extend(fields.publish(store))
     elif args.command == "shelf":
         # The stations' 3D windows (station_pane.py): NECOFS about each station in stations/station-3d.json, to the tile
-        # store. First, about 5 minutes: the shelf step can outlast the job's hour when a model's server does not answer.
-        from . import station_pane, tiles
+        # store. First, 5 to 8 minutes, so the long shelf step cannot leave them out.
+        from . import shelf, station_pane, tiles  # shelf: the Northeast U.S. Shelf, to the same store
 
+        ends = time.monotonic() + shelf.RUN_BUDGET_S
         ts = tiles.store_for(store.root)
         if ts is not None:
             _shore(lambda: _failed.extend(station_pane.publish(ts)), "station panes")
-        from . import shelf  # the Northeast U.S. Shelf, to the same store
-
-        _failed.extend(shelf.publish(store))
+        _failed.extend(shelf.publish(store, run_deadline=ends))
     elif args.command == "station-panes":
         from . import station_pane, tiles  # the stations' 3D windows alone, by hand (the shelf job runs them daily)
 

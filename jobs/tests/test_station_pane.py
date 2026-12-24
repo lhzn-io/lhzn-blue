@@ -67,7 +67,7 @@ def test_a_failing_station_leaves_the_others(tmp_path):
 
 
 def test_the_shelf_job_updates_the_stations_first(tmp_path, monkeypatch):
-    # The shelf step can run out the job's hour, so the stations go before it; their failure does not stop it.
+    # The shelf step can run out the job's time, so the stations go before it; their failure does not stop it.
     ran = []
 
     def stations(ts):
@@ -78,7 +78,7 @@ def test_the_shelf_job_updates_the_stations_first(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "_failed", [])
     monkeypatch.setattr(ledger, "start", lambda command: None)
     monkeypatch.setattr(sp, "publish", stations)
-    monkeypatch.setattr(shelf, "publish", lambda store: ran.append("shelf") or [])
+    monkeypatch.setattr(shelf, "publish", lambda store, run_deadline: ran.append("shelf") or [])
     monkeypatch.setattr("sys.argv", ["lhzn-blue-jobs", "shelf", "--out", str(tmp_path)])
     try:
         cli._main()

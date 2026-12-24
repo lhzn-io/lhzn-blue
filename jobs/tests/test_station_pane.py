@@ -6,6 +6,7 @@ import math
 
 import pandas as pd
 
+from lhzn_blue_jobs import cli, ledger, shelf
 from lhzn_blue_jobs import lis_pane as lp
 from lhzn_blue_jobs import station_pane as sp
 from lhzn_blue_jobs.tiles import TileStore
@@ -63,3 +64,24 @@ def test_a_failing_station_leaves_the_others(tmp_path):
     failed = sp.publish(ts, END, stations=[bad, far], reader=Picky())
     assert len(failed) == 1 and failed[0].startswith("station 3D BAD")
     assert (tmp_path / "stations/v1/3d/FAR/mesh.json").exists()
+
+
+def test_the_shelf_job_updates_the_stations_first(tmp_path, monkeypatch):
+    # The shelf step can run out the job's hour, so the stations go before it; their failure does not stop it.
+    ran = []
+
+    def stations(ts):
+        ran.append("stations")
+        raise RuntimeError("boom")
+
+    monkeypatch.delenv("LHZN_BLUE_TILES", raising=False)
+    monkeypatch.setattr(cli, "_failed", [])
+    monkeypatch.setattr(ledger, "start", lambda command: None)
+    monkeypatch.setattr(sp, "publish", stations)
+    monkeypatch.setattr(shelf, "publish", lambda store: ran.append("shelf") or [])
+    monkeypatch.setattr("sys.argv", ["lhzn-blue-jobs", "shelf", "--out", str(tmp_path)])
+    try:
+        cli._main()
+    except SystemExit as exc:
+        assert exc.code  # the stations' fault still fails the run
+    assert ran == ["stations", "shelf"]

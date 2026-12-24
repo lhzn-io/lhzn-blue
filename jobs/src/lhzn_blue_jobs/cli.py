@@ -140,15 +140,16 @@ def _main() -> None:
 
         _failed.extend(fields.publish(store))
     elif args.command == "shelf":
-        from . import shelf  # the Northeast U.S. Shelf, to the tile store (tiles.py)
-
-        _failed.extend(shelf.publish(store))
-        # The stations' 3D windows (station_pane.py): NECOFS about each station in stations/station-3d.json, same store.
+        # The stations' 3D windows (station_pane.py): NECOFS about each station in stations/station-3d.json, to the tile
+        # store. First, about 5 minutes: the shelf step can outlast the job's hour when a model's server does not answer.
         from . import station_pane, tiles
 
         ts = tiles.store_for(store.root)
         if ts is not None:
             _shore(lambda: _failed.extend(station_pane.publish(ts)), "station panes")
+        from . import shelf  # the Northeast U.S. Shelf, to the same store
+
+        _failed.extend(shelf.publish(store))
     elif args.command == "station-panes":
         from . import station_pane, tiles  # the stations' 3D windows alone, by hand (the shelf job runs them daily)
 

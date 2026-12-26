@@ -64,6 +64,8 @@ STEP_HOURS = fields.CURRENT_STEP_HOURS
 READ_HOURS = 24  # hours per read: a whole window in one request can outlast the servers' timeouts
 RUN_BUDGET_S = 80 * 60  # the whole shelf job; every step's own budget ends by then (its timeout is 90 min, deploy-jobs.sh)
 TIME_BUDGET_S = 15 * 60  # the run's surface, and again the archived days'
+CATCH_UP_BUDGET_S = 40 * 60  # the whole shelf-doppio job (its timeout is 50 min, deploy-jobs.sh)
+CATCH_UP_AGE_H = 8  # DOPPIO's files older than this were not written by the day's shelf job, about 5 hours earlier
 KEEP_RUNS = 3  # runs kept in the store (latest.json's runs always)
 ARCHIVE_LOOKBACK = 3  # days back that a run fills in when missing or incomplete
 FORECAST_HOLDS_DAYS = 3  # NECOFS's rolling forecast file holds about 4 days back; older hours come from SMAST's archive
@@ -974,6 +976,30 @@ def _cleanup(ts: tiles.TileStore, latest: dict) -> None:
             ts.delete_run(f"{BASE}/runs", run)
 
 
+def _doppio_surface(ts: tiles.TileStore, end: datetime, run: str, deadline: float, put, failed: list) -> tuple[tuple, dict]:
+    """DOPPIO's surface window from its server into the run's files, with its contours, grid and levels. Returns the
+    grid (lon, lat, water mask) and the model's entry for latest.json."""
+    dgeom: dict = {}
+    lon, lat, wet, times, u, v, url, h, scal = doppio_read(end, deadline, geom=dgeom)
+    put("doppio.bin", _doppio_files(lon, lat, wet, u, v))
+    put("doppio-ts.bin", tiles.encode_values(scal))
+    try:
+        _put_if_changed(ts, f"{BASE}/isobaths-doppio.json", isobaths_doppio(lon, lat, wet, h))
+    except Exception as exc:
+        outages.record(failed, "shelf isobaths doppio", exc, log)
+    ts.put(f"{BASE}/doppio-grid.npz", _grid_npz(lon, lat, wet), 86400)
+    try:  # the 2D page's sections: DOPPIO's s-levels by depth, when they change
+        from . import shelf_pane
+
+        if "siglev" in dgeom and _put_if_changed(ts, shelf_pane.DOPPIO_LEVELS_REL, shelf_pane.levels_file(h[wet], dgeom["siglev"][:, wet], DOPPIO_SOURCE)):
+            log.info("shelf doppio: levels for sections written")
+    except Exception as exc:
+        outages.record(failed, "shelf doppio levels", exc, log)
+    entry = {**_header(DOPPIO_SOURCE, url, times, run, _prov(doppio_prov, times, url)), "wide": f"runs/{run}/doppio.bin", "cells": int(wet.sum()), "ts": {"wide": f"runs/{run}/doppio-ts.bin"}}
+    log.info("shelf doppio: %d cells, %d steps", wet.sum(), times.size)
+    return (lon, lat, wet), entry
+
+
 def publish(store: Store, end: datetime | None = None, ts: tiles.TileStore | None = None, run_deadline: float = math.inf) -> list[str]:
     """Both models into the tile store; a model that fails keeps its previous entry and files. No step reads past
     `run_deadline` (time.monotonic). Returns faults."""
@@ -991,25 +1017,7 @@ def publish(store: Store, end: datetime | None = None, ts: tiles.TileStore | Non
 
     grid = None
     try:
-        dgeom: dict = {}
-        lon, lat, wet, times, u, v, url, h, scal = doppio_read(end, deadline, geom=dgeom)
-        grid = (lon, lat, wet)
-        put("doppio.bin", _doppio_files(lon, lat, wet, u, v))
-        put("doppio-ts.bin", tiles.encode_values(scal))
-        try:
-            _put_if_changed(ts, f"{BASE}/isobaths-doppio.json", isobaths_doppio(lon, lat, wet, h))
-        except Exception as exc:
-            outages.record(failed, "shelf isobaths doppio", exc, log)
-        ts.put(f"{BASE}/doppio-grid.npz", _grid_npz(lon, lat, wet), 86400)
-        try:  # the 2D page's sections: DOPPIO's s-levels by depth, when they change
-            from . import shelf_pane
-
-            if "siglev" in dgeom and _put_if_changed(ts, shelf_pane.DOPPIO_LEVELS_REL, shelf_pane.levels_file(h[wet], dgeom["siglev"][:, wet], DOPPIO_SOURCE)):
-                log.info("shelf doppio: levels for sections written")
-        except Exception as exc:
-            outages.record(failed, "shelf doppio levels", exc, log)
-        models["doppio"] = {**_header(DOPPIO_SOURCE, url, times, run, _prov(doppio_prov, times, url)), "wide": f"runs/{run}/doppio.bin", "cells": int(wet.sum()), "ts": {"wide": f"runs/{run}/doppio-ts.bin"}}
-        log.info("shelf doppio: %d cells, %d steps", wet.sum(), times.size)
+        grid, models["doppio"] = _doppio_surface(ts, end, run, deadline, put, failed)
     except Exception as exc:
         outages.record(failed, "shelf doppio", exc, log)
         saved = ts.get(f"{BASE}/doppio-grid.npz")
@@ -1080,12 +1088,75 @@ def publish(store: Store, end: datetime | None = None, ts: tiles.TileStore | Non
         t0 = time.monotonic()
         summary = shelf_pane.publish(ts, end, run_deadline=run_deadline)
         log.info("shelf pane: %s in %.0f s", summary, time.monotonic() - t0)
-        for box, models_ in summary.items():
-            for key, s in models_.items():
-                if "error" in s and not s.get("outage"):
-                    failed.append(f"shelf pane {box} {key}: {s['error']}")
+        failed.extend(shelf_pane.faults(summary))
     except Exception as exc:
         outages.record(failed, "shelf pane", exc, log)
+    return failed
+
+
+def _run_behind(entry: dict | None, now: pd.Timestamp) -> bool:
+    """Whether a model's entry in latest.json is from an earlier day's job, or without its depths."""
+    if not entry or "depths" not in entry:
+        return True
+    return now - pd.to_datetime(entry["run"], format="%Y%m%dT%HZ", utc=True) > pd.Timedelta(hours=CATCH_UP_AGE_H)
+
+
+def _same_hours(entry: dict | None, now: pd.Timestamp) -> pd.Timestamp:
+    """The time to read a window about so its steps fall on the other model's: that model's run, or the same hour of a
+    later day when its run is over a day old. The page draws each model's step nearest the hour shown, so 2-hourly
+    steps on odd and even hours would set the two maps an hour apart."""
+    if not entry:
+        return now
+    run = pd.to_datetime(entry["run"], format="%Y%m%dT%HZ", utc=True)
+    return run + max((now - run) // pd.Timedelta(days=1), 0) * pd.Timedelta(days=1)
+
+
+def catch_up(store: Store, end: datetime | None = None, ts: tiles.TileStore | None = None, run_deadline: float = math.inf) -> list[str]:
+    """DOPPIO's second try of the day (``shelf-doppio``): its run (surface and depths) and its 3D boxes, each only when
+    the day's shelf job left it behind. Some of the job's instances cannot connect to Rutgers' server while others can
+    (2026-12-26: 1 of 10). NECOFS is not read. Archived days are left to the next shelf job, which retries the last
+    ARCHIVE_LOOKBACK. Returns faults; a server that still does not answer is an outage."""
+    from . import shelf_pane
+
+    failed: list[str] = []
+    ts = ts or tiles.store_for(store.root)
+    if ts is None:
+        log.info("shelf doppio: no tile store configured (LHZN_BLUE_TILES); skipped")
+        return failed
+    end = end or now_utc()
+    now = pd.Timestamp(end)
+    latest = lambda: json.loads(ts.get(f"{BASE}/latest.json") or b"{}")  # noqa: E731
+    boxes = [b for b in shelf_pane.BOXES if shelf_pane.behind(ts, b, "doppio", now, CATCH_UP_AGE_H)]
+    models = latest().get("models", {})
+    surface = _run_behind(models.get("doppio"), now)
+    at = _same_hours(models.get("necofs"), now)
+    log.warning("shelf doppio: behind: %s", ", ".join((["run"] if surface else []) + [f"box {b.key}" for b in boxes]) or "nothing")
+
+    if surface:
+        run = now.floor("h").strftime("%Y%m%dT%HZ")
+        put = lambda name, blob: ts.put(f"{BASE}/runs/{run}/{name}", blob, IMMUTABLE_S, immutable=True)  # noqa: E731
+
+        def write(entry: dict) -> dict:  # onto latest.json as it is now: NECOFS's entry stays
+            doc = {"schema": SCHEMA, "generated_at": iso(end), "base_zoom": tiles.BASE_ZOOM, "models": {**latest().get("models", {}), "doppio": entry}}
+            ts.put(f"{BASE}/latest.json", json.dumps(doc, separators=(",", ":")).encode(), LATEST_S, "application/json")
+            return doc
+
+        try:
+            grid, entry = _doppio_surface(ts, at, run, min(time.monotonic() + TIME_BUDGET_S, run_deadline), put, failed)
+            doc = write(entry)
+            try:
+                _cleanup(ts, doc)
+            except Exception as exc:  # old runs stay a day longer; nothing is lost
+                log.warning("shelf cleanup: %s", exc)
+            start, hours = window(at)
+            if _depth_entries({"doppio": entry}, grid, start, hours, STEP_HOURS, min(time.monotonic() + DEPTH_BUDGET_S, run_deadline), f"runs/{run}/", put, failed, "run"):
+                write(entry)
+        except Exception as exc:
+            outages.record(failed, "shelf doppio", exc, log)
+
+    if boxes:
+        deadline = min(time.monotonic() + shelf_pane.PANE_BUDGET_S, run_deadline)
+        failed.extend(shelf_pane.faults({b.key: shelf_pane.publish_box(ts, b, end, deadline, only="doppio", at=at) for b in boxes}))
     return failed
 
 

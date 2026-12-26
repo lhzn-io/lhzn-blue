@@ -18,7 +18,7 @@ trigger() { # name, cron, job
 }
 
 for job in lhzn-blue-live lhzn-blue-latest lhzn-blue-history lhzn-blue-fields lhzn-blue-snapshot lhzn-blue-forecast lhzn-blue-panels \
-  lhzn-blue-region-live lhzn-blue-region-daily lhzn-blue-region-wind lhzn-blue-nes-live lhzn-blue-nes-wind lhzn-blue-shelf lhzn-blue-shelf-wind lhzn-blue-reliability; do
+  lhzn-blue-region-live lhzn-blue-region-daily lhzn-blue-region-wind lhzn-blue-nes-live lhzn-blue-nes-wind lhzn-blue-shelf lhzn-blue-shelf-doppio lhzn-blue-shelf-wind lhzn-blue-reliability; do
   gcloud run jobs describe "$job" --project "$GCP_PROJECT" --region "$GCP_REGION" >/dev/null 2>&1 || continue  # shelf: only with R2
   gcloud run jobs add-iam-policy-binding "$job" --project "$GCP_PROJECT" --region "$GCP_REGION" \
     --member "serviceAccount:$SCHEDULER_SA" --role roles/run.invoker >/dev/null
@@ -54,6 +54,10 @@ trigger lhzn-blue-nes-wind "35 */3 * * *" lhzn-blue-nes-wind
 # The Northeast U.S. Shelf's currents to the R2 tile store, daily after the fields (both models' morning runs are up).
 if gcloud run jobs describe lhzn-blue-shelf --project "$GCP_PROJECT" --region "$GCP_REGION" >/dev/null 2>&1; then
   trigger lhzn-blue-shelf "50 8 * * *" lhzn-blue-shelf
+fi
+# DOPPIO again, 5 hours after the shelf job (whose two attempts end within 3 hours): it reads only what that job missed.
+if gcloud run jobs describe lhzn-blue-shelf-doppio --project "$GCP_PROJECT" --region "$GCP_REGION" >/dev/null 2>&1; then
+  trigger lhzn-blue-shelf-doppio "50 13 * * *" lhzn-blue-shelf-doppio
 fi
 # Wind over the shelf every 6 hours, about 5 hours after each 00/06/12/18 UTC cycle (00:15 Eastern is 05:15 UTC in
 # winter, 04:15 in summer): HRRR's 48-hour run and GFS's leads to the window's end are posted by then.

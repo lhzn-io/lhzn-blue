@@ -1,4 +1,4 @@
-"""Command line: ``lhzn-blue-jobs {history,live,latest,fields,shelf,shelf-wind,shelf-waves,shelf-mur,snapshot,hfradar,forecast,forecast-backfill,gfs-backfill,hrdps-backfill,hrrr-wind-backfill,import-verification,import-archive,import-waves,import-weather} --out <store>``.
+"""Command line: ``lhzn-blue-jobs {history,live,latest,fields,shelf,shelf-doppio,shelf-wind,shelf-waves,shelf-mur,snapshot,hfradar,forecast,forecast-backfill,gfs-backfill,hrdps-backfill,hrrr-wind-backfill,import-verification,import-archive,import-waves,import-weather} --out <store>``.
 
 ``live`` and ``history`` also refresh the shore stations (``shore.json``, ``shore-history.json``) and the
 rivers (``rivers.json``, ``rivers-history.json``) after the buoys; a failure there is logged and never stops
@@ -20,7 +20,7 @@ from . import build, ledger, merlin, outages, rivers, shore, tides, turbidity, u
 
 def _main() -> None:
     parser = argparse.ArgumentParser(prog="lhzn-blue-jobs")
-    parser.add_argument("command", choices=["history", "live", "latest", "fields", "shelf", "shelf-wind", "shelf-waves", "shelf-mur", "waves-days", "held-days", "forecast-days", "shelf-days", "shelf-prov", "shelf-sst", "shelf-obs", "shelf-pane", "shelf-week", "station-panes", "snapshot", "forecast", "forecast-backfill", "gfs-backfill", "hrdps-backfill", "hrrr-history-seed", "hrrr-wind-backfill", "panels", "region-live", "region-daily", "region-wind", "region-fleet", "region-ndbc-backfill", "import-verification", "import-archive", "import-waves", "import-weather", "hfradar", "reliability", "shelf-currents-registry", "shelf-currents-history", "shelf-currents-publish", "shelf-currents-upstream"])
+    parser.add_argument("command", choices=["history", "live", "latest", "fields", "shelf", "shelf-doppio", "shelf-wind", "shelf-waves", "shelf-mur", "waves-days", "held-days", "forecast-days", "shelf-days", "shelf-prov", "shelf-sst", "shelf-obs", "shelf-pane", "shelf-week", "station-panes", "snapshot", "forecast", "forecast-backfill", "gfs-backfill", "hrdps-backfill", "hrrr-history-seed", "hrrr-wind-backfill", "panels", "region-live", "region-daily", "region-wind", "region-fleet", "region-ndbc-backfill", "import-verification", "import-archive", "import-waves", "import-weather", "hfradar", "reliability", "shelf-currents-registry", "shelf-currents-history", "shelf-currents-publish", "shelf-currents-upstream"])
     parser.add_argument(
         "--out",
         default=os.environ.get("LHZN_BLUE_OUT", "out"),
@@ -150,6 +150,10 @@ def _main() -> None:
         if ts is not None:
             _shore(lambda: _failed.extend(station_pane.publish(ts)), "station panes")
         _failed.extend(shelf.publish(store, run_deadline=ends))
+    elif args.command == "shelf-doppio":
+        from . import shelf  # DOPPIO's second try of the day: reads only what the shelf job could not get from Rutgers
+
+        _failed.extend(shelf.catch_up(store, run_deadline=time.monotonic() + shelf.CATCH_UP_BUDGET_S))
     elif args.command == "station-panes":
         from . import station_pane, tiles  # the stations' 3D windows alone, by hand (the shelf job runs them daily)
 

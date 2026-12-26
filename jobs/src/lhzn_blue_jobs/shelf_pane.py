@@ -317,13 +317,15 @@ def model_files(box: Box, key: str, got: dict, end: datetime, note: str = "the l
     return out
 
 
-def publish_box(ts: tiles.TileStore, box: Box, end: datetime, deadline: float, readers: dict | None = None) -> dict:
-    """Both models in one box; a model that fails keeps its previous files. Returns a summary per model;
+def publish_box(ts: tiles.TileStore, box: Box, end: datetime, deadline: float, readers: dict | None = None, only: str | None = None, at: datetime | None = None) -> dict:
+    """Both models in one box, or the one named by `only`, for the window about `at` (default `end`); a model that fails keeps its previous files. Returns a summary per model;
     an ``error`` with ``outage`` means its server had no data for us, not a fault (time running out is a fault)."""
     readers = readers or {}
-    start, hours = shelf.window(end)
+    start, hours = shelf.window(at or end)
     out = {}
     for key, fn in (("necofs", necofs_box), ("doppio", doppio_box)):
+        if only not in (None, key):
+            continue
         try:
             if time.monotonic() > deadline:
                 raise TimeoutError("shelf pane time budget spent")
@@ -340,6 +342,17 @@ def publish_box(ts: tiles.TileStore, box: Box, end: datetime, deadline: float, r
             if outages.is_outage(exc) and time.monotonic() <= deadline:
                 out[key]["outage"] = True
     return out
+
+
+def faults(summary: dict) -> list[str]:
+    """What in publish's summary fails the job: every error but an outage."""
+    return [f"shelf pane {box} {key}: {s['error']}" for box, models in summary.items() for key, s in models.items() if "error" in s and not s.get("outage")]
+
+
+def behind(ts: tiles.TileStore, box: Box, key: str, now: pd.Timestamp, hours: float) -> bool:
+    """Whether a model's files in a box are missing or were written more than `hours` ago."""
+    raw = ts.get(f"{box.prefix}{key}/mesh.json")
+    return raw is None or now - pd.Timestamp(json.loads(raw)["generated_at"]) > pd.Timedelta(hours=hours)
 
 
 def publish(ts: tiles.TileStore, end: datetime, readers: dict | None = None, run_deadline: float = math.inf) -> dict:

@@ -24,6 +24,7 @@
 #   TILES_R2_BUCKET, TILES_R2_ENDPOINT  optional: the R2 bucket and S3 endpoint for the `shelf` job's tiles (shelf.py, tiles.py);
 #                    without them the `shelf` job is not deployed. Its keys are in Secret Manager (setup-gcp.sh).
 # `shelf` (daily): the Northeast U.S. Shelf's currents to the R2 tile store, only when R2 is configured;
+# `shelf-doppio` (daily, about 5 hours later): DOPPIO again, only when that run could not get it from Rutgers;
 # `shelf-wind` (every 6 hours): HRRR and GFS wind over the same domain, then GFS-Wave's waves (shelf_waves.py) and
 # MUR's SST for the map (shelf_mur.py, once a day when MUR posts), to the same store.
 # Scheduling is separate (scripts/schedule-jobs.sh), so redeploying code does not touch triggers.
@@ -124,6 +125,16 @@ if [ -n "${TILES_R2_BUCKET:-}" ] && [ -n "${TILES_R2_ENDPOINT:-}" ]; then
     --set-secrets "${SECRETS},TILES_R2_ACCESS_KEY_ID=lhzn-blue-r2-key-id:latest,TILES_R2_SECRET_ACCESS_KEY=lhzn-blue-r2-secret:latest" \
     --tasks 1 --max-retries 1 --task-timeout 90m \
     --cpu 1 --memory 4Gi
+  # DOPPIO's second try of the day (shelf.catch_up): some instances cannot connect to Rutgers' server while others can.
+  # A day the shelf job got it, it reads three small files from the tile store and ends. It stops itself after 40
+  # minutes (shelf.CATCH_UP_BUDGET_S).
+  gcloud run jobs deploy "lhzn-blue-shelf-doppio" \
+    --project "$GCP_PROJECT" --region "$GCP_REGION" --image "$IMAGE" \
+    --service-account "$JOB_SA" --args "shelf-doppio" \
+    --set-env-vars "LHZN_BLUE_OUT=${DATA_STORE},LHZN_BLUE_TILES=r2://${TILES_R2_BUCKET},TILES_R2_ENDPOINT=${TILES_R2_ENDPOINT},LEDGER_STORE=${LEDGER_STORE}" \
+    --set-secrets "${SECRETS},TILES_R2_ACCESS_KEY_ID=lhzn-blue-r2-key-id:latest,TILES_R2_SECRET_ACCESS_KEY=lhzn-blue-r2-secret:latest" \
+    --tasks 1 --max-retries 1 --task-timeout 50m \
+    --cpu 1 --memory 4Gi
   # Wind over the shelf (shelf_wind.py): HRRR and GFS every 6 hours, to the same tile store. About 300 MB of byte-range
   # reads and under a minute of decoding a run; 2 GiB holds one lead at a time. The same job then folds the new NWPS
   # and NECOFS runs from our archives into the waves' day files (waves_days.py): about 2 minutes per NWPS run. GFS-Wave
@@ -141,7 +152,7 @@ if [ -n "${TILES_R2_BUCKET:-}" ] && [ -n "${TILES_R2_ENDPOINT:-}" ]; then
     --tasks 1 --max-retries 1 --task-timeout 30m \
     --cpu 1 --memory 2Gi
 else
-  echo "TILES_R2_BUCKET or TILES_R2_ENDPOINT not set: lhzn-blue-shelf and lhzn-blue-shelf-wind not deployed"
+  echo "TILES_R2_BUCKET or TILES_R2_ENDPOINT not set: lhzn-blue-shelf, lhzn-blue-shelf-doppio and lhzn-blue-shelf-wind not deployed"
 fi
 
 # The HRRR backfill: never scheduled; run by hand with its dates, e.g.

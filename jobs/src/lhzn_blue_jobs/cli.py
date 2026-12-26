@@ -457,7 +457,9 @@ def _shelf_currents(args, store) -> list[str]:
     if args.command == "shelf-currents-registry":
         from . import shelf_currents_registry
 
-        sc.REGISTRY.write_text(json.dumps(shelf_currents_registry.build(client), indent=1) + "\n")
+        held = json.loads(sc.REGISTRY.read_text()) if sc.REGISTRY.exists() else None
+        doc = shelf_currents_registry.merge(held, shelf_currents_registry.build(client))
+        sc.REGISTRY.write_text(json.dumps(doc, indent=1) + "\n")
         log.warning("registry written: %s (%s)", sc.REGISTRY, client.summary())
         return []
     stations = sc.load()
@@ -474,7 +476,7 @@ def _shelf_currents(args, store) -> list[str]:
         ts = tiles.store_for(store.root)
         if ts is None:
             return ["shelf currents: no tile store configured (LHZN_BLUE_TILES)"]
-        log.warning("shelf currents published: %s", sc.publish(ts, p, stations))
+        log.warning("shelf currents published: %s", sc.publish(ts, p, stations, merge=bool(args.only)))
         return []
     if args.command == "shelf-currents-upstream":
         from . import ledger, reliability, sources_registry

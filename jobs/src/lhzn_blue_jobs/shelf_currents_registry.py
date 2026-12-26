@@ -7,6 +7,9 @@ an hour has no fixed bin); NERACOOS ``PORTS_CC_realtime`` (a copy of CO-OPS ca01
 the CDIP and NERACOOS buoys are copies too: those stations are read from CDIP's and NERACOOS's servers.
 
 Every answer is cached under the client's cache directory, so a rebuild repeats no request.
+
+A rebuild over a list already in use (``merge``, what the command writes) adds the stations it lacks and leaves the
+others as they are: a meter silent when the list is rebuilt, or a buoy between deployments, keeps its hourly poll.
 """
 
 from __future__ import annotations
@@ -272,13 +275,23 @@ def ooi(client: Client) -> list[dict]:
     return out
 
 
+def merge(held: dict | None, found: dict) -> dict:
+    """``found`` with every station ``held`` lists kept as held, in place, and the new ones after them, each with the
+    day it was ``added`` (its coverage starts there: sources_registry.shelf_currents)."""
+    if not held:
+        return found
+    ids = {s["id"] for s in held["stations"]}
+    new = [{**s, "added": found["built"]} for s in found["stations"] if s["id"] not in ids]
+    return {**found, "stations": held["stations"] + new}
+
+
 def build(client: Client) -> dict:
     stations = coops(client) + neracoos(client) + wind_buoys(client) + cdip(client) + ndbc(client) + ooi(client)
     return {
-        "comment": "Current meters and buoy current profilers in the Northeast Shelf box (-76 to -65 E, 35 to 45.5 N), past "
-                   "and present, from each operator's own metadata (shelf_currents_registry.py). axis_deg is the flood "
-                   "direction for CO-OPS meters, true north otherwise; status live means a record in the last "
-                   f"{LIVE_DAYS} days when the list was built.",
+        "comment": f"Current meters and buoy current profilers in the Northeast Shelf box ({BBOX[0]:g} to {BBOX[2]:g} E, "
+                   f"{BBOX[1]:g} to {BBOX[3]:g} N), past and present, from each operator's own metadata "
+                   "(shelf_currents_registry.py). axis_deg is the flood direction for CO-OPS meters, true north otherwise; status live means a record in the last "
+                   f"{LIVE_DAYS} days when the station was added; added: that day, where later than the first list (2026-12-08).",
         "built": NOW.strftime("%Y-%m-%d"),
         "stations": stations,
     }

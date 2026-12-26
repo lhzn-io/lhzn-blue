@@ -577,9 +577,10 @@ def station_entry(st: dict, df: pd.DataFrame, bins: list[dict], years: list[int]
     return out
 
 
-def publish(ts, pass_: Pass, stations: list[dict], only_years: set[int] | None = None) -> dict:
+def publish(ts, pass_: Pass, stations: list[dict], only_years: set[int] | None = None, merge: bool = False) -> dict:
     """Year files and the station list on the tile store. ``only_years`` limits the year files written (the live
-    job's current year); the station list is always written whole."""
+    job's current year). The station list is written whole from ``stations``; with ``merge`` (some stations only) the
+    list on the store, read again just before the write, keeps its other entries."""
     entries, written = [], 0
     for st in stations:
         df = pass_.hours(st["id"])
@@ -593,6 +594,10 @@ def publish(ts, pass_: Pass, stations: list[dict], only_years: set[int] | None =
                 ts.put(f"{PREFIX}/{st['id']}/{year}.json", json.dumps(doc, separators=(",", ":")).encode(), YEAR_MAX_AGE, "application/json")
                 written += 1
         entries.append(station_entry(st, df, bins, years))
+    if merge:
+        mine = {e["id"]: e for e in entries}
+        listed = (_get_json(ts, f"{PREFIX}/stations.json") or {}).get("stations", [])
+        entries = [mine.pop(e["id"], e) for e in listed] + list(mine.values())
     doc = {"schema": 1, "generated_at": _stamp(pd.Timestamp.now(tz="UTC")), "bbox": list(BBOX), "units": "kt",
            "note": "Hourly means of each reading's part along the station's axis (kt) and across it (x_kt, 90 degrees "
                    "clockwise), in hundredths of a knot. The axis is the flood direction for CO-OPS meters and true north "
@@ -818,6 +823,7 @@ def live(ts, end: datetime, stations: list[dict] | None = None, client: Client |
             status["last_error"] = f"{_stamp(end_ts)} {exc.__class__.__name__}: {str(exc)[:160]}"
             out[st["id"]] = {"last_obs": before.get("last_obs"), "status": status}
     listing["generated_at"] = _stamp(end_ts)
+    listing["bbox"] = list(BBOX)
     listing["stations"] = list(entries.values())
     ts.put(f"{PREFIX}/stations.json", json.dumps(listing, separators=(",", ":")).encode(), STATIONS_MAX_AGE, "application/json")
     out["_next"] = next_index

@@ -307,6 +307,28 @@ def _erddap_rows(times, depth=10.0, u=0.0, v=51.44):
     return "time,depth,current_u,current_v\nUTC,m,cm/s,cm/s\n" + "".join(f"{t:%Y-%m-%dT%H:%M:%SZ},{depth},{u},{v}\n" for t in times)
 
 
+def test_publish_merge_keeps_the_stores_other_stations(tmp_path):
+    ts = tiles.TileStore(str(tmp_path / "tiles"))
+    p = sc.Pass(tmp_path / "pass", FakeClient([]))
+    held = [{"id": "a", "last": "2026-12-26T20:00:00Z"}, {"id": "b", "years": [1999]}]
+    ts.put(f"{sc.PREFIX}/stations.json", json.dumps({"stations": held}).encode(), 60, "application/json")
+    st = {"id": "b", "src": "coops", "name": "B", "axis_deg": 0.0, "axis": "north", "access": {"bins": [1]}}
+    sc.publish(ts, p, [st, {**st, "id": "c"}], merge=True)
+    got = json.loads(ts.get(f"{sc.PREFIX}/stations.json"))["stations"]
+    assert [e["id"] for e in got] == ["a", "b", "c"]
+    assert got[0] == held[0] and got[1]["name"] == "B"
+
+
+def test_registry_merge_keeps_held_stations_and_dates_the_new_ones():
+    from lhzn_blue_jobs import shelf_currents_registry as reg
+
+    held = {"built": "2026-12-08", "stations": [{"id": "a", "status": "live"}, {"id": "gone", "status": "live"}]}
+    found = {"built": "2026-12-26", "stations": [{"id": "new", "status": "live"}, {"id": "a", "status": "ended"}]}
+    got = reg.merge(held, found)
+    assert got["stations"] == held["stations"] + [{"id": "new", "status": "live", "added": "2026-12-26"}]
+    assert got["built"] == "2026-12-26" and reg.merge(None, found) is found
+
+
 def test_live_merges_new_hours_into_the_year_file_and_keeps_the_gap(tmp_path):
     ts = tiles.TileStore(str(tmp_path))
     held = pd.date_range("2026-12-07T00:00Z", periods=3, freq="h")  # held through 02:00, then silent
@@ -451,7 +473,10 @@ def test_registry_rows_name_series_as_the_live_poll_does():
     doppler = next(r for r in rows if r.ds == "A01_doppler_currents")
     assert doppler.extra["upstream"]["distinct"] and doppler.audit == "erddap_times"
     assert {r.audit for r in rows if r.src in ("cdip", "ndbc")} == {"pass_months"}
-    assert all(r.began == sr.BEGAN["shelf-currents"] for r in rows)
+    added = {st["id"]: st.get("added") for st in sc.load()}
+    for r in rows:  # a station added later is measured from the day it was added
+        day = added[r.extra["station_id"]]
+        assert r.began == (date.fromisoformat(day) if day else sr.BEGAN["shelf-currents"])
     # A meter the Sound counts too reads the same month files with the same upstream description.
     from lhzn_blue_jobs import upstream
     shared: dict = {}

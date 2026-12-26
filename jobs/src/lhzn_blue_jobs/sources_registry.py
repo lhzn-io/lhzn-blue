@@ -325,6 +325,7 @@ def shelf_currents() -> list[Source]:
     for st in _read(part["registry"])["stations"]:
         acc, pos, group = st["access"], (st.get("lat"), st.get("lon")), CURRENTS_GROUPS[st["src"]]
         live = st.get("status") == "live"
+        began = date.fromisoformat(st["added"]) if st.get("added") else BEGAN["shelf-currents"]
         extra = {"station_id": st["id"], "operator": st.get("operator")}
         if st["src"] in ("neracoos", "ooi"):
             sets = acc["datasets"]
@@ -338,7 +339,7 @@ def shelf_currents() -> list[Source]:
                     up["last"] = d["last"][:10]
                 label = f"{st['name']}, currents" + (f" ({d['dataset']})" if len(sets) > 1 else "")
                 out.append(Source(st["src"], d["dataset"], label, "nes", group, "obs", st.get("cadence_s"),
-                                  BEGAN["shelf-currents"], "erddap_times", *pos, {**extra, "upstream": up}))
+                                  began, "erddap_times", *pos, {**extra, "upstream": up}))
             continue
         if st["src"] == "coops":
             src, ds = "coops", f"{acc['station']}/currents"
@@ -351,11 +352,11 @@ def shelf_currents() -> list[Source]:
             # A meter the Sound counts too (Groton) keeps the Sound's first day: both rows read one set of month files.
             up = {"method": "coops_months", "first": SOUND_FIRST.get(f"{src}/{ds}", st["first"]), **co}
             out.append(Source(src, ds, f"{st['name']}, currents", "nes", group, "obs", st.get("cadence_s"),
-                              BEGAN["shelf-currents"], "coops_months", *pos, {**extra, **co, "upstream": up}))
+                              began, "coops_months", *pos, {**extra, **co, "upstream": up}))
             continue
         up = {"method": "pass_months", "first": st["first"], **({} if live else {"last": st["last"]})}
         out.append(Source(src, ds, f"{st['name']}, currents", "nes", group, "obs", st.get("cadence_s"),
-                          BEGAN["shelf-currents"], "pass_months", *pos, {**extra, "upstream": up}))
+                          began, "pass_months", *pos, {**extra, "upstream": up}))
     return out
 
 

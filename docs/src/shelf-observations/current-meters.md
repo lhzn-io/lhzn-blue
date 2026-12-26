@@ -31,7 +31,7 @@ The station list is built from each operator's own metadata.
   across the eastward part.
 - **Hourly means:** each part is averaged per bin over the hour it starts in, in knots.
 - **Gaps:** a missing hour stays blank; no hour is filled.
-- **Polling:** a station whose newest record is younger than 30 days when the station list is built counts as
+- **Polling:** a station whose newest record is younger than 30 days when it joins the station list counts as
   reporting, and is polled hourly. The rest are read once.
 - **Requests:** one at a time per server, at least 1 s apart, at most one month per request (CO-OPS: one bin per
   request).

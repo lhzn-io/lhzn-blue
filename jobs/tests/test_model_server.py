@@ -121,7 +121,7 @@ def test_stations_with_the_server_down_keep_their_window_and_do_not_fail_the_job
 def test_stations_past_their_time_are_a_fault(tmp_path, monkeypatch):
     monkeypatch.setattr(station_pane, "BUDGET_S", -1)
     failed = station_pane.publish(TileStore(str(tmp_path)), END, reader=never)
-    assert failed == ["station 3D: time budget spent at GANG, GRTN"]
+    assert failed == [f"station 3D: time budget spent at {', '.join(s['id'] for s in station_pane.load())}"]
 
 
 def test_the_shelf_with_both_servers_down_asks_each_once_and_succeeds(tmp_path, down, monkeypatch):

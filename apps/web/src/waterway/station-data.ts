@@ -83,6 +83,8 @@ export interface StationData {
   tides: TideEvent[]; // shore stations: predicted highs and lows, on the same datum
   datum?: string; // shore stations: the datum their levels are on ("NAVD88"); MLLW when absent
   levelNow: { time: string; ft: number } | null;
+  /** The latest single level reading, at its own time (levelNow can be the newest hour's mean). */
+  levelReading?: { time: string; ft: number } | null;
   waves: Waves | null; // buoys with a wave sensor: the live window, then the full record once loaded
   river?: RiverData; // the rivers sections
   gauge?: Gauge; // a river section's gauge

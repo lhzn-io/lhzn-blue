@@ -114,6 +114,23 @@ Measured records come in `buoy` as before. A bin with no value that hour has no 
 m/s) or null, `layer` numbered from 1 at the surface (0 for none), and `layerTop` and `layerBot` the layer's depths
 (m) or null. A page table can draw one model value across neighboring bins that share a layer.
 
+## Tide gauges
+
+A tide gauge's page (registry kind `level`) passes `place.level` instead of `place.meter`: `label`, `modelLabel`, `focus`
+and `about` as above. The page gives the levels for each time it sets, `setLevel({ obs, pred })` (m above local mean sea
+level, the seabed's zero; null for none) before `setTime(t)`:
+
+- `obs`: a gold surface at that height across the box, and a gold line where it meets the survey (`waterline`, marching
+  squares on the survey's grid, laid on the water side of the bank).
+- `pred`: the predicted level's waterline alone, thinner, in the page's ink.
+- The model's surface is interpolated between its hourly records to `t` (a cubic through four), so the three heights stand
+  at one instant: at mid-tide the western Sound rises about 0.3 m in half an hour. The currents hold their hourly record.
+
+The gauge measures one point, so the flat surface is not a map of the water away from it, and it outlines low ground
+whether or not water reaches it. `surfaceNow()` returns the model's surface at the element holding the gauge at `t`, and
+its top layer's `[u, v]` with the record they are from, or null outside the model's window. The panel's Water level menu
+draws both levels, either, or neither.
+
 ## Curtains
 
 - Eastern Sound: named lines through a point, coloured by the current toward a flood bearing (`CURTAINS` in
@@ -134,6 +151,12 @@ vantagekit 0.8.3, orbit only: a drag turns the view, a right drag or two fingers
 pinch zooms (stopping 400 m from the orbit point), and the keys and a gamepad work while the view has focus. A
 double-click or double-tap on the water's surface or the bed turns the view about that point (no marker is drawn
 there). Changing the exaggeration keeps the orbit point on the surface or bed it was at.
+
+With a survey seabed, land has an exaggeration of its own: a tenth of the water's until the panel's Land slider (under
+Vertical exaggeration, with Water) sets it, from 1x to the water's. `getState().land` is 0 until chosen. Land is what
+stands above 2.5 m MSL (`LAND_KNEE`). `place.shore` { top, bottom } (m MSL; the tide gauges, -1.5 and -3) puts the change
+under water instead: land's scale above `top`, easing to the water's at `bottom`, so the bank is not drawn as a cliff.
+Seabeds, model layers, profile arrows and levels all pass through `drawnZ`, so a waterline is at its true place.
 
 ## Scale
 

@@ -1,5 +1,5 @@
 {
-  "comment": "Stations with a 3D tab on their page: the NECOFS model (FVCOM GOM7) in a box about the station, a measured seabed, and the station's own measurements. The jobs (station_pane.py) write each station's model window and the relief script (scripts/build-station-relief.py) its seabed, under stations/v1/3d/<id>/ in the tile store; the web (src/waterway/station-3d.ts) mounts the 3D pane from the same entry. measured.source 'shelf-currents' reads the station's hourly bins from the tile store's shelf/v1/currents/<id>/<year>.json (shelf_currents.py). Bins, depths and orientations from NOAA CO-OPS's metadata API (mdapi bins.json and deployments.json, checked 2026-12-20); datum offsets from CO-OPS's datums for the 1983 to 2001 epoch.",
+  "comment": "Stations with a 3D tab on their page: the NECOFS model (FVCOM GOM7) in a box about the station, a measured seabed, and the station's own measurements. The jobs (station_pane.py) write each station's model window and the relief script (scripts/build-station-relief.py) its seabed, under stations/v1/3d/<id>/ in the tile store; the web (src/waterway/station-3d.ts) mounts the 3D pane from the same entry. kind 'meter': a current meter (`measured`); kind 'level': a tide gauge (`level`), whose levels, predictions and datums the page already holds. measured.source 'shelf-currents' reads the station's hourly bins from the tile store's shelf/v1/currents/<id>/<year>.json (shelf_currents.py). Bins, depths and orientations from NOAA CO-OPS's metadata API (mdapi bins.json and deployments.json, checked 2026-12-20); datum offsets from CO-OPS's datums for the 1983 to 2001 epoch.",
   "stations": [
     {
       "id": "GANG",
@@ -47,6 +47,46 @@
         "step_m": 5
       },
       "view": {"exag": 10, "exagMax": 40, "focus": {"bearing": 175, "dist": 700, "el": 18}}
+    },
+    {
+      "id": "KPTN",
+      "waterway": "long-island-sound",
+      "name": "Kings Point",
+      "kind": "level",
+      "lat": 40.8103,
+      "lon": -73.7649,
+      "half_m": 2000,
+      "level": {
+        "label": "NOAA CO-OPS",
+        "note": "NOAA CO-OPS tide gauge 8516945.",
+        "predicted": "Predicted by NOAA."
+      },
+      "dem": {
+        "navd88_above_msl_m": 0.096,
+        "datum_station": "NOAA CO-OPS 8516945 Kings Point",
+        "step_m": 5
+      },
+      "view": {"exag": 20, "exagMax": 40, "focus": {"bearing": 300, "dist": 1500, "el": 20}}
+    },
+    {
+      "id": "RYE",
+      "waterway": "long-island-sound",
+      "name": "Rye",
+      "kind": "level",
+      "lat": 40.96231,
+      "lon": -73.67264,
+      "half_m": 2000,
+      "level": {
+        "label": "USGS",
+        "note": "USGS tide gauge 01297000; its NAVD88 levels are moved to MLLW and mean sea level with NOAA VDatum.",
+        "predicted": "Predicted here, from a tidal fit to a year of the gauge's record (NOAA makes no prediction for it)."
+      },
+      "dem": {
+        "navd88_above_msl_m": 0.071,
+        "datum_station": "NOAA VDatum at USGS 01297000 Rye",
+        "step_m": 5
+      },
+      "view": {"exag": 20, "exagMax": 40, "focus": {"bearing": 150, "dist": 1500, "el": 20}}
     }
   ]
 }

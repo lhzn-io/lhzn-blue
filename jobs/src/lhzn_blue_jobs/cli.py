@@ -142,7 +142,7 @@ def _main() -> None:
         _failed.extend(fields.publish(store))
     elif args.command == "shelf":
         # The stations' 3D windows (station_pane.py): NECOFS about each station in stations/station-3d.json, to the tile
-        # store. First, 5 to 8 minutes, so the long shelf step cannot leave them out.
+        # store. First, within station_pane.BUDGET_S, so the long shelf step cannot leave them out.
         from . import shelf, station_pane, tiles  # shelf: the Northeast U.S. Shelf, to the same store
 
         ends = time.monotonic() + shelf.RUN_BUDGET_S

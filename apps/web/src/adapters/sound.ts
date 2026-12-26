@@ -217,6 +217,7 @@ export function shoreStation(st: ShoreMetaStation, frame: ShoreFrame | undefined
     level: Hourly.fromArray(frame?.t0, frame?.level_ft),
     tides: frame?.tides ?? [],
     levelNow: o && o.level_ft != null ? { time: o.time, ft: o.level_ft } : null,
+    levelReading: o && o.level_ft != null ? { time: o.time, ft: o.level_ft } : null,
     waves: null,
   };
 }
@@ -306,6 +307,7 @@ export interface UsgsTidal {
     series: { t0: string | null; step: number; level_ft?: (number | null)[]; temperature_c?: (number | null)[];
       salinity?: (number | null)[]; oxygen_mg_l?: (number | null)[]; turbidity_fnu?: (number | null)[] };
     last: Record<string, { time: string; value: number }>;
+    level_reading?: { time: string; ft: number };
     tides?: { pred: { t0: string; step: number; ft: (number | null)[] }; hilo: TideEvent[]; datums_ft: Record<string, number>; flood_ft: Record<string, number | null> };
   }>;
 }
@@ -328,7 +330,7 @@ export function usgsShoreStations(u: UsgsTidal): StationData[] {
       last_obs: lv ? { time: lv.time, level_ft: lv.value, water_f: wt ? toF(wt.value) : null } : null,
       tides: g.tides?.hilo ?? [], datum: "MLLW", coops_id: "",
     } as unknown as ShoreFrame;
-    out.push(shoreStation(st, frame, undefined));
+    out.push({ ...shoreStation(st, frame, undefined), levelReading: g.level_reading ?? null }); // `last` is an hourly mean
     if (g.tides) addFittedTides(id, { pred: g.tides.pred, hilo: g.tides.hilo, datums_ft: g.tides.datums_ft, flood_ft: g.tides.flood_ft });
   }
   return out;

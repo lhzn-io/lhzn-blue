@@ -29,6 +29,10 @@
 // (a side-looking meter: `dists`, each bin's distance out along `beam`, degrees true, at `depth`), with `label`,
 // `modelLabel`, `bed` (m below MSL at the meter, the mast's foot), `focus` ({ bearing, dist, el }: Focus meter's view),
 // `maxAge` (s a record holds; past it the hour shows no measurement) and the About paragraph `about`.
+// `place.level` (a tide gauge's page): the gauge at the origin, with `label`, `modelLabel`, `focus` and `about`. The page
+// gives the levels with setLevel({ obs, pred }) (m, local mean sea level, or null) for the time it sets: the observed
+// level as a gold surface and its waterline on the survey, the predicted level as a second waterline. The model's
+// surface is then interpolated to the time set, so all three stand at one instant; its currents hold their hour.
 //
 // Frame: east and north metres from the Groton meter (41.39180 N, 72.09230 W); scene x = east,
 // scene -z = north, scene y = elevation in metres times the vertical exaggeration.
@@ -90,7 +94,9 @@ const CURTAINS = {
     thames: { at: [0, 0], line: 337, comp: 337, name: 'Along the Thames', pos: 'flood', neg: 'ebb' },
 };
 // Land is exaggerated less than water: above LAND_KNEE (m MSL, above the first window's highest model
-// surface, 1.03 m) heights are scaled by LAND_RELIEF before the scene's vertical exaggeration.
+// surface, 1.03 m) heights are drawn at LAND_RELIEF of the water's exaggeration until the panel's Land slider sets
+// their own. place.shore { top, bottom } (m MSL, a tide gauge's page) puts the change under water instead: land's
+// scale above `top` (the lowest tides), easing to the water's at `bottom`, so the bank is not drawn as a cliff.
 const LAND_KNEE = 2.5;
 // Curtain: signed current toward its flood bearing on a diverging scale, symmetric, fixed at +-CURTAIN_MAX m/s.
 // Blue for negative (ebb), brown for positive (flood), a pale butter at zero.
@@ -311,6 +317,8 @@ const CSS = `
   padding: 7px 9px; max-width: 300px; display: flex; flex-direction: column; gap: 5px; font-size: 11px; }
 .pqp-legend .pqp-k { color: var(--pqp-dim); }
 .pqp-legbody { display: flex; flex-direction: column; gap: 5px; max-height: 46vh; overflow-y: auto; }
+.pqp-sw { display: inline-block; width: 16px; height: 5px; border-radius: 1px; vertical-align: middle; }
+.pqp-legend [data-leg="gauge"] .pqp-k { display: block; }
 .pqp-bar { height: 9px; border-radius: 2px; border: 1px solid var(--pqp-rule); }
 .pqp-ticks { display: flex; justify-content: space-between; color: var(--pqp-dim); font-size: 10px;
   font-family: "Martian Mono", ui-monospace, Menlo, monospace; }
@@ -421,6 +429,10 @@ export function mountPane(el, opts = {}) {
     const PROFILES = HAS.meas || HAS.moor; // a measured profile to compare the model with
     // meter: a station's own current meter at the origin (see the header). Its bins replace the buoy's placeholders.
     const METER = place.meter && (place.meter.orientation === 'down' || place.meter.orientation === 'side') ? place.meter : null;
+    const LEVEL = !METER && place.level ? place.level : null; // a tide gauge at the origin
+    const FOCUS = (METER && METER.focus) || (LEVEL && LEVEL.focus) || null;
+    const SPOT = LEVEL ? 'gauge' : 'meter';
+    const SHORE = HAS.dem && place.shore && place.shore.top > place.shore.bottom ? place.shore : null; // see LAND_KNEE
     const SIDE = !!METER && METER.orientation === 'side';
     const METER_BINS = METER ? (SIDE ? (METER.dists || []).length : (METER.depths || []).length) : 0;
     const N_CELLS = METER ? Math.min(20, METER_BINS) : 20;
@@ -441,6 +453,8 @@ export function mountPane(el, opts = {}) {
         lineOpacity: place.lineOpacity || SL_OPACITY, lineDepth: 'all', meshOpacity: MESH_OPACITY, secLine: true, cellScale: 1, demLight: 1,
         bed: HAS.dem ? 'dem' : 'necofs', tracers: HAS.tracks, trailH: 3, buoy: MAST, buoyDeep: false,
         showMeas: PROFILES, showModel: true, showDiff: false, opacityTouched: false,
+        land: 0, // land's exaggeration; 0 until chosen: LAND_RELIEF of the water's
+        gauge: 'both', // the tide gauge's levels drawn: 'both', 'obs', 'pred' or 'none'
         profiles: PROFILES ? 'both' : 'model', curtainMode: 'off', // the panel's two combined choices (onControl maps them onto the flags above)
     };
 
@@ -451,15 +465,21 @@ export function mountPane(el, opts = {}) {
         st.textContent = CSS;
         document.head.appendChild(st);
     }
-    const EXAG_ROW = `<div class="pqp-row"><span>Vertical <b data-v="exag">${EXAG}</b>x</span>
-            <input type="range" data-k="exag" min="1" max="${EXAG_MAX}" step="1" value="${EXAG}" aria-label="Vertical exaggeration"></div>`;
+    // Where land's exaggeration applies, for the readout: everywhere above water, or above LAND_KNEE.
+    const LAND_WORD = SHORE ? 'land' : 'land above 2.5 m MSL';
+    const EXAG_ROWS = `<details class="pqp-adjust" open><summary>Vertical exaggeration</summary>
+            ${HAS.dem ? `<div class="pqp-row"><span>${SHORE ? 'Land' : 'Land above 2.5 m'} <b data-v="land"></b>x</span>
+              <input type="range" data-k="land" step="0.1" aria-label="Vertical exaggeration of ${LAND_WORD}"></div>` : ''}
+            <div class="pqp-row"><span>Water <b data-v="exag">${EXAG}</b>x</span>
+              <input type="range" data-k="exag" min="1" max="${EXAG_MAX}" step="1" value="${EXAG}" aria-label="Vertical exaggeration of the water and seabed"></div>
+          </details>`;
     const root = document.createElement('div');
     root.className = showTitle ? 'pqp' : 'pqp pqp-notitle';
     root.innerHTML = `
       <div class="pqp-hud pqp-top">
         ${showTitle ? `<div class="pqp-title">${place.title || 'Long Island Sound, 3D'}</div>` : ''}
         <div class="pqp-status" aria-live="polite">Loading</div>
-        <div class="pqp-exag">Vertical exaggeration <b data-v="exagTop">${EXAG}</b>x<span${HAS.dem ? '' : ' hidden'}> (land above 2.5 m MSL <b data-v="landTop">4</b>x)</span></div>
+        <div class="pqp-exag">Vertical exaggeration ${HAS.dem ? 'water ' : ''}<b data-v="exagTop">${EXAG}</b>x<span${HAS.dem ? '' : ' hidden'}>, ${LAND_WORD} <b data-v="landTop">4</b>x</span></div>
       </div>
       <div class="pqp-hud pqp-panelwrap"${showControls ? '' : ' hidden'}>
         <button class="pqp-iconbtn pqp-toggle" aria-expanded="false" aria-label="${PANEL_LAYERS ? 'Layers and view' : 'Adjust the view'}" title="${PANEL_LAYERS ? 'Layers and view' : 'Adjust the view'}">
@@ -467,7 +487,10 @@ export function mountPane(el, opts = {}) {
             : '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="5" cy="4" r="1.6" fill="var(--pqp-panel)" stroke="currentColor" stroke-width="1.3"/><circle cx="11" cy="8" r="1.6" fill="var(--pqp-panel)" stroke="currentColor" stroke-width="1.3"/><circle cx="7" cy="12" r="1.6" fill="var(--pqp-panel)" stroke="currentColor" stroke-width="1.3"/></svg>'}</button>
         <div class="pqp-panel" hidden>
           <div data-layers${PANEL_LAYERS ? '' : ' hidden'}>
-          ${MAST || HAS.moor ? `<div class="pqp-row"><span>${HAS.moor ? 'Moorings' : 'Profile at meter'}</span><select data-k="profiles">
+          ${LEVEL ? `<div class="pqp-row"><span>Water level</span><select data-k="gauge">
+            <option value="both">Observed and predicted</option><option value="obs">Observed</option>
+            <option value="pred">Predicted</option><option value="none">None</option></select></div>` : ''}
+          ${MAST || HAS.moor ? `<div class="pqp-row"><span>${HAS.moor ? 'Moorings' : `Profile at ${SPOT}`}</span><select data-k="profiles">
             ${PROFILES ? '<option value="both">Both</option><option value="meas">Measured</option>' : ''}
             <option value="model">Model</option>${PROFILES ? '<option value="diff">Difference</option>' : ''}<option value="none">None</option></select></div>` : ''}
           <div class="pqp-row"><span>Model cells</span><select data-k="cells">
@@ -489,9 +512,8 @@ export function mountPane(el, opts = {}) {
             colored by <select data-k="lineColor" aria-label="Streamline color"><option value="w">up or down</option><option value="speed">speed</option></select>
             <span data-sl-at>at <select data-k="lineDepth" aria-label="Streamline seed depth"><option value="all">all depths</option><option value="0">15% of depth</option><option value="1">50% of depth</option><option value="2">85% of depth</option></select></span><span data-sl-plane hidden></span></p>
           </div>
-          ${PANEL_LAYERS ? EXAG_ROW : ''}
+          ${EXAG_ROWS}
           <details class="pqp-adjust"${PANEL_LAYERS ? '' : ' open'}><summary>Adjust</summary>
-            ${PANEL_LAYERS ? '' : EXAG_ROW}
             <div class="pqp-row" data-sl hidden><span>Line opacity</span>
               <input type="range" data-k="lineOpacity" min="0.05" max="1" step="0.05" value="${state.lineOpacity}" aria-label="Streamline opacity"></div>
             <div class="pqp-row"><span>Mesh opacity</span>
@@ -501,7 +523,7 @@ export function mountPane(el, opts = {}) {
             ${HAS.dem ? `<div class="pqp-row"><span>Survey light</span>
               <input type="range" data-k="demLight" min="0.5" max="3" step="0.1" value="1" aria-label="Survey seabed lightness"></div>` : ''}
           </details>
-          <div class="pqp-row pqp-acts">${MAST ? '<button class="pqp-btn" data-act="focus">Focus meter</button>' : ''}
+          <div class="pqp-row pqp-acts">${MAST ? `<button class="pqp-btn" data-act="focus">Focus ${SPOT}</button>` : ''}
             <button class="pqp-btn" data-act="reset">Reset view</button></div>
         </div>
       </div>
@@ -523,6 +545,9 @@ export function mountPane(el, opts = {}) {
           <div data-leg="meas"${PROFILES ? '' : ' hidden'}><span class="pqp-k"><b>Measured</b> speed, <span data-u>m/s</span></span>
             <div class="pqp-bar" data-bar="measured"></div>
             <div class="pqp-ticks" data-ticks="measured"><span>0</span><span>0.1</span><span>0.2</span><span>0.3</span><span>0.4</span><span>0.5+</span></div></div>
+          ${LEVEL ? `<div data-leg="gauge"><span class="pqp-k"><b>Water level</b> at the gauge, drawn flat across the box:</span>
+            <span class="pqp-k" data-gk="obs"><i class="pqp-sw" data-sw="obs"></i> observed</span>
+            <span class="pqp-k" data-gk="pred"><i class="pqp-sw" data-sw="pred"></i> predicted (its waterline)</span></div>` : ''}
           <div data-leg="curtain" style="display:none"><span class="pqp-k"><b>Curtain</b>: <span data-v="curtainTxt"></span></span>
             <div class="pqp-bar" data-bar="curtain"></div>
             <div class="pqp-ticks" data-ticks="curtain"><span>-1.25</span><span>0</span><span>+1.25</span></div></div>
@@ -552,6 +577,8 @@ export function mountPane(el, opts = {}) {
         scale.`}${docsLink('profile')}</p>` : ''}
         ${METER && METER.about ? `<h5>Measured</h5>
         <p>${METER.about}</p>` : ''}
+        ${LEVEL && LEVEL.about ? `<h5>Water level</h5>
+        <p>${LEVEL.about}</p>` : ''}
         ${HAS.moor && place.aboutMoorings ? `<h5>Moorings</h5>
         <p>${place.aboutMoorings}${docsLink('moorings')}</p>` : ''}
         ${HAS_CURTAINS ? `<h5>Curtains</h5>
@@ -560,7 +587,9 @@ export function mountPane(el, opts = {}) {
         <h5>Seabed and heights</h5>
         <p>${place.aboutBed || `The model's own bed, in gray, relative to its mean sea level.`}${docsLink('bed')}</p>
         <h5>Exaggeration</h5>
-        <p>Water and seabed at <span data-v="exag2">${EXAG}</span>x<span${HAS.dem ? '' : ' hidden'}>, land above 2.5 m MSL at <span data-v="landx2">4</span>x</span>.
+        <p>Water and seabed at <span data-v="exag2">${EXAG}</span>x<span${HAS.dem ? '' : ' hidden'}>, ${LAND_WORD} at <span data-v="landx2">4</span>x</span>.${SHORE ? ` The scale
+          eases from land's to the water's between ${-SHORE.top} and ${-SHORE.bottom} m below mean sea level, for everything drawn, so a waterline is
+          at its true place on the shore.` : ''}
         ${place.boxNote || ''}${docsLink('exag')}</p>
       </div>
       <div class="pqp-hud pqp-tip" role="tooltip" hidden></div>
@@ -608,6 +637,7 @@ export function mountPane(el, opts = {}) {
         for (let i = 0; i <= 20; i++) ms.push(`${measuredColour(MEASURED_TOP * (i / 20), state.light)} ${i * 5}%`);
         $('[data-bar="measured"]').style.background = `linear-gradient(90deg, ${ms.join(', ')})`;
         $('[data-arrow]').setAttribute('fill', measuredColour(0.5, state.light));
+        root.querySelectorAll('[data-sw]').forEach((x) => { x.style.background = x.dataset.sw === 'obs' ? th.arrow : th.ink; });
         if (BED_DIFF) {
             // Hard-edged classes: each class's color from its lower edge to its upper, across -BED_DIFF..+BED_DIFF.
             const bd = [], pct = (v) => ((v / BED_DIFF + 1) * 50).toFixed(2);
@@ -693,7 +723,7 @@ export function mountPane(el, opts = {}) {
         });
     });
     // The panel's choices and the camera, for a shared link (getState / setState).
-    const PANEL_KEYS = ['profiles', 'cells', 'level', 'depth', 'curtainMode', 'bed', 'tracers', 'edges', 'exag', 'lines', 'lineColor', 'lineDepth', 'lineOpacity', 'meshOpacity', 'secLine', 'cellScale', 'demLight'];
+    const PANEL_KEYS = [...(LEVEL ? ['gauge'] : []), ...(HAS.dem ? ['land'] : []), 'profiles', 'cells', 'level', 'depth', 'curtainMode', 'bed', 'tracers', 'edges', 'exag', 'lines', 'lineColor', 'lineDepth', 'lineOpacity', 'meshOpacity', 'secLine', 'cellScale', 'demLight'];
     let pendingCam = null; // a camera asked for before the scene exists
     let camMoved = false; // the camera is in a link only once moved from the default (orbit, Focus buoy, a link)
     function applyCam(c) {
@@ -725,7 +755,14 @@ export function mountPane(el, opts = {}) {
         $('[data-v="exag"]').textContent = String(state.exag);
         $('[data-v="exag2"]').textContent = String(state.exag);
         $('[data-v="exagTop"]').textContent = String(state.exag);
-        const landx = String(+(state.exag * LAND_RELIEF).toFixed(1));
+        const landx = String(+landExag().toFixed(1));
+        const landIn = root.querySelector('[data-k="land"]');
+        if (landIn) {
+            landIn.min = String(Math.min(1, state.exag * LAND_RELIEF));
+            landIn.max = String(state.exag);
+            landIn.value = String(landExag());
+            $('[data-v="land"]').textContent = landx;
+        }
         $('[data-v="landTop"]').textContent = landx;
         $('[data-v="landx2"]').textContent = landx;
         root.querySelectorAll('[data-leg="curtain"]').forEach((x) => { x.style.display = state.curtain ? '' : 'none'; });
@@ -742,6 +779,7 @@ export function mountPane(el, opts = {}) {
             const prev = world.scale.y;
             world.scale.y = state.exag;
             nav.rescaleVertical(prev, state.exag, nav.getTarget().y);
+            updateLand();
             if (objs.dem && objs.dem.visible) demNormals();
             updateBuoy();
             sortVolume();
@@ -750,6 +788,8 @@ export function mountPane(el, opts = {}) {
         else if (k === 'demLight') { if (objs.dem) demColours(); }
         else if (k === 'curtain' || k === 'curtainAz') { if (k === 'curtainAz') buildCurtainCrossings(); updateCurtain(); }
         else if (k === 'bed') updateBeds();
+        else if (k === 'gauge') updateLevel();
+        else if (k === 'land') updateLand();
         else if (k === 'tracers' || k === 'trailH') updateTracks();
         else if (k === 'lines' || k === 'lineColor' || k === 'lineDepth') updateLines();
         else if (k === 'lineOpacity') { for (const o of [objs.lines, objs.linesOld]) if (o) lineUniforms(o.material); }
@@ -920,12 +960,10 @@ export function mountPane(el, opts = {}) {
         mesh.box = { x0: Math.min(...ex), x1: Math.max(...ex), y0: Math.min(...ny), y1: Math.max(...ny) };
         if (HAS.dem) {
             dem = { meta: demJ, z: new Int16Array(demB) };
-            // Displayed heights (m MSL, before the scene exaggeration): land above LAND_KNEE compressed.
+            // Displayed heights (m MSL, before the scene exaggeration): land above LAND_KNEE at its own scale.
             dem.zs = new Float32Array(dem.z.length);
-            for (let i = 0; i < dem.z.length; i++) {
-                const z = dem.z[i] * demJ.scale;
-                dem.zs[i] = z > LAND_KNEE ? LAND_KNEE + (z - LAND_KNEE) * LAND_RELIEF : z;
-            }
+            dem.ratio = landRatio();
+            for (let i = 0; i < dem.z.length; i++) dem.zs[i] = drawnZ(dem.z[i] * demJ.scale);
         }
         buoy = { ...(buoyJ || { t: [], spd_cm_s: [], dir_deg_toward_true: [], flag: [] }), rec: -1 };
         trk = HAS.tracks ? { meta: trkJ, data: new Float32Array(trkB), rec: -1 } : null;
@@ -942,12 +980,58 @@ export function mountPane(el, opts = {}) {
         };
     }
 
+    // Land's exaggeration (never more than the water's), and that over the water's.
+    function landExag() { return state.land > 0 ? Math.min(state.land, state.exag) : state.exag * LAND_RELIEF; }
+    function landRatio() { return landExag() / state.exag; }
+    // The height drawn for an elevation z (m MSL), before the scene's exaggeration: land above LAND_KNEE at its own
+    // scale; with SHORE, land's scale above SHORE.top, its slope easing linearly to the water's at SHORE.bottom.
+    // Increasing everywhere, so surfaces drawn through it meet where the true ones do.
+    function drawnZ(z, r = landRatio()) {
+        if (!SHORE) return z > LAND_KNEE ? LAND_KNEE + (z - LAND_KNEE) * r : z;
+        const d = SHORE.top - z, w = SHORE.top - SHORE.bottom;
+        if (d <= 0) return z * r;
+        const e = Math.min(d, w);
+        return SHORE.top * r - r * e - ((1 - r) * e * e) / (2 * w) - (d - e);
+    }
+    // Redraw what stands on the survey once land's share of the exaggeration has changed.
+    function updateLand() {
+        if (!dem || !objs.dem || dem.ratio === landRatio()) return;
+        const r = (dem.ratio = landRatio()), g = objs.dem.geometry, p = g.getAttribute('position'), sc = dem.meta.scale;
+        for (let i = 0; i < dem.z.length; i++) {
+            const z = dem.z[i] * sc;
+            if (SHORE || z > LAND_KNEE) p.array[3 * i + 1] = dem.zs[i] = drawnZ(z, r);
+        }
+        p.needsUpdate = true;
+        g.computeBoundingSphere(); // the pivot pick's ray cast and the frustum test use it
+        dem.normalsFor = -1;
+        if (objs.dem.visible) demNormals();
+        if (objs.secLine) buildSecLine();
+        updateLevel();
+        if (SHORE) { nbedHeights(); updateCells(); updateBuoy(); } // the model's water follows the same scale
+        needsRender = true;
+    }
+
+    // The model's surface at record r, as a function of the node (m, the model's mean sea level). Held for the hour;
+    // with a tide gauge (place.level), at the time shown: a cubic through the four hourly records around it (a line
+    // through two at the window's ends; the record itself where the next hour is missing).
+    function surfaceAt(r) {
+        const { N, T, times, zeta } = mesh;
+        const z = (q, i) => zeta[q * N + i] / 1000;
+        const f = LEVEL && state.t != null ? (state.t - times[r]) / 3600 : 0;
+        const next = (q) => q >= 0 && q + 1 < T && times[q + 1] - times[q] === 3600;
+        if (!(f > 0 && f < 1) || !next(r)) return (i) => z(r, i);
+        if (!next(r - 1) || !next(r + 1)) return (i) => (1 - f) * z(r, i) + f * z(r + 1, i);
+        const w = [-f * (f - 1) * (f - 2) / 6, (f + 1) * (f - 1) * (f - 2) / 2, -(f + 1) * f * (f - 2) / 2, (f + 1) * f * (f - 1) / 6];
+        return (i) => w[0] * z(r - 1, i) + w[1] * z(r, i) + w[2] * z(r + 1, i) + w[3] * z(r + 2, i);
+    }
+
     // Node elevation of sigma level k at record r: siglev * (h + zeta) + zeta.
     function levelZ(r) {
-        const { N, L, h, siglev, zeta } = mesh;
+        const { N, L, h, siglev } = mesh, surf = surfaceAt(r);
+        const zs = Float64Array.from({ length: N }, (_, i) => surf(i));
         const zl = new Float32Array((L + 1) * N);
         for (let k = 0; k <= L; k++) for (let i = 0; i < N; i++) {
-            const z = zeta[r * N + i] / 1000;
+            const z = zs[i];
             zl[k * N + i] = siglev(k, i) * (h[i] + z) + z;
         }
         return zl;
@@ -1211,8 +1295,8 @@ export function mountPane(el, opts = {}) {
         // across the Race's line, so its curtain faces the camera; for the whole Sound, steeply from the south-south-east.
         // The distance: the place's, times VIEW.narrow on a narrow pane; or, with VIEW.fitAspect (the pane's width over
         // height at which the place's distance fits), farther on a narrower pane, up to VIEW.narrow times.
-        // A station's meter with view.openOnMeter: the opening view is the meter's own (focusBuoy).
-        if (VIEW.openOnMeter && METER && METER.focus) { focusBuoy(); return; }
+        // A station's meter or gauge with view.openOnMeter: the opening view is its own (focusBuoy).
+        if (VIEW.openOnMeter && FOCUS) { focusBuoy(); return; }
         const b = mesh.box;
         const d = VIEW.fitAspect ? Math.min(VIEW.narrow, Math.max(1, VIEW.fitAspect / (camera.aspect || 1))) : narrow() ? VIEW.narrow : 1.0;
         const cx = VIEW.cx ?? (b.x0 + b.x1) / 2, cn = VIEW.cy ?? (b.y0 + b.y1) / 2, ty = VIEW.ty ?? -200;
@@ -1354,6 +1438,16 @@ export function mountPane(el, opts = {}) {
         eg.setAttribute('position', new THREE.BufferAttribute(ep, 3));
         objs.nbedEdges = new THREE.LineSegments(eg, track(new THREE.LineBasicMaterial({ transparent: true })));
         world.add(objs.nbed, objs.nbedEdges);
+        if (SHORE) nbedHeights();
+    }
+    function nbedHeights() {
+        if (!objs.nbed) return;
+        const F = mesh.bedF, r = landRatio();
+        const p = objs.nbed.geometry.getAttribute('position'), q = objs.nbedEdges.geometry.getAttribute('position');
+        for (let i = 0; i < p.count; i++) p.array[3 * i + 1] = drawnZ(-F[3 * i + 2], r);
+        mesh.edges.forEach((n, k) => { q.array[3 * k + 1] = drawnZ(-mesh.h[n], r); });
+        for (const a of [p, q]) a.needsUpdate = true;
+        for (const o of [objs.nbed, objs.nbedEdges]) o.geometry.computeBoundingSphere();
     }
     // The model bed is shaded (flat, per facet) and plain gray: the survey bed's tone at the facet's depth (seaTone), as
     // a gray of the same luminance, so both beds darken with depth alike and differ only in hue.
@@ -1468,7 +1562,7 @@ export function mountPane(el, opts = {}) {
         const { E, N, L, tri, ex, ny, speed } = mesh;
         const zl = nec.zl, r = nec.rec;
         const lut = THEMES[state.light ? 'light' : 'dark'].lut;
-        const all = state.cells === 'all';
+        const all = state.cells === 'all', ratio = landRatio();
         // Per layer: top face of every element; bottom face too unless all layers are drawn (then
         // the next layer's top face is that surface); vertical sides on the subset boundary only.
         const nb = mesh.bEdges.length / 3;
@@ -1479,7 +1573,7 @@ export function mountPane(el, opts = {}) {
         const pos = new Float32Array(nv * 3), col = new Float32Array(nv * 3);
         let v = 0;
         const put = (i, k, c) => {
-            pos[3 * v] = ex[i]; pos[3 * v + 1] = zl[k * N + i]; pos[3 * v + 2] = -ny[i];
+            pos[3 * v] = ex[i]; pos[3 * v + 1] = drawnZ(zl[k * N + i], ratio); pos[3 * v + 2] = -ny[i];
             col[3 * v] = lut[c]; col[3 * v + 1] = lut[c + 1]; col[3 * v + 2] = lut[c + 2];
             v++;
         };
@@ -1524,10 +1618,10 @@ export function mountPane(el, opts = {}) {
         // Element edges on the top face of the top displayed layer and on the bottom face of the bottom one.
         if (state.edges) {
             const { N, ex, ny } = mesh, zl = nec.zl;
-            const ed = mesh.edges, ep = new Float32Array(ed.length * 6);
+            const ed = mesh.edges, ep = new Float32Array(ed.length * 6), ratio = landRatio();
             let w = 0;
             for (const kk of [kt, kb]) for (const i of ed) {
-                ep[w++] = ex[i]; ep[w++] = zl[kk * N + i]; ep[w++] = -ny[i];
+                ep[w++] = ex[i]; ep[w++] = drawnZ(zl[kk * N + i], ratio); ep[w++] = -ny[i];
             }
             const eg = new THREE.BufferGeometry();
             eg.setAttribute('position', new THREE.BufferAttribute(ep, 3));
@@ -1547,7 +1641,7 @@ export function mountPane(el, opts = {}) {
     // low water) the surface band's color.
     function buildDepth() {
         const { E, N, L, tri, ex, ny, speed } = mesh;
-        const zl = nec.zl, r = nec.rec, z = -state.depth;
+        const zl = nec.zl, r = nec.rec, z = -state.depth, y = drawnZ(z);
         const lut = THEMES[state.light ? 'light' : 'dark'].lut;
         const pos = [], col = [], edg = [];
         const at = (k, a, b, d) => (zl[k * N + a] + zl[k * N + b] + zl[k * N + d]) / 3;
@@ -1557,10 +1651,10 @@ export function mountPane(el, opts = {}) {
             let k = 0;
             while (k < L - 1 && z < at(k + 1, a, b, d)) k++;
             const c = 3 * lutIndex(speed[(r * L + k) * E + e] / 1000);
-            for (const i of [a, b, d]) { pos.push(ex[i], z, -ny[i]); col.push(lut[c], lut[c + 1], lut[c + 2]); }
+            for (const i of [a, b, d]) { pos.push(ex[i], y, -ny[i]); col.push(lut[c], lut[c + 1], lut[c + 2]); }
             if (state.edges) for (const [p, q] of [[a, b], [b, d], [d, a]]) {
                 if (QUADS && Math.abs((p & 3) - (q & 3)) === 2) continue; // a DOPPIO cell's diagonal
-                edg.push(ex[p], z, -ny[p], ex[q], z, -ny[q]);
+                edg.push(ex[p], y, -ny[p], ex[q], y, -ny[q]);
             }
         }
         if (!pos.length) return;
@@ -2284,14 +2378,15 @@ export function mountPane(el, opts = {}) {
         const s = new THREE.Sprite(mat);
         const k = narrow() ? 0.017 : 0.024;
         s.scale.set((c.width / c.height) * k, k, 1);
-        s.center.set(anchorRight ? 1 : 0, 0.5);
+        const pad = LEVEL ? 0.06 : 0; // a gauge's view can look along the 12 m between its two labels
+        s.center.set(anchorRight ? 1 + pad : -pad, 0.5);
         s.renderOrder = 10;
         return s;
     }
     // Sprite text, size and anchor (true: the text ends at the point, extending left).
     const LABELS = {
-        buoyLabel: [METER && METER.label ? METER.label : 'Measured', 13, true],
-        modelLabel: [METER && METER.modelLabel ? METER.modelLabel : 'Model at Groton meter (NECOFS, 45 layers)', 13, false],
+        buoyLabel: [(METER || LEVEL || {}).label || 'Measured', 13, true],
+        modelLabel: [(METER || LEVEL || {}).modelLabel || 'Model at Groton meter (NECOFS, 45 layers)', 13, false],
         diffLabel: ['Model minus measured', 13, false],
         northLabel: ['N', 15, false],
     };
@@ -2365,8 +2460,8 @@ export function mountPane(el, opts = {}) {
     }
     function elementSurface(r) {
         // FVCOM's element values: the mean of the element's three nodes.
-        const n = profile.nodes;
-        const zeta = n.reduce((a, i) => a + mesh.zeta[r * mesh.N + i] / 1000, 0) / 3;
+        const n = profile.nodes, surf = surfaceAt(r);
+        const zeta = n.reduce((a, i) => a + surf(i), 0) / 3;
         const h = n.reduce((a, i) => a + mesh.h[i], 0) / 3;
         return { zeta, h };
     }
@@ -2436,7 +2531,8 @@ export function mountPane(el, opts = {}) {
         // Mast at the meter from above the surface to the model bed there (a measured bed with a measured profile).
         const mp = objs.mast.geometry.getAttribute('position');
         const foot = METER && Number.isFinite(METER.bed) ? -METER.bed : HAS.meas && !METER ? BUOY_BED : -surf.h;
-        mp.array.set([0, (surf.zeta + 14) * s, 0, 0, foot * s, 0]);
+        const top = drawnZ(surf.zeta);
+        mp.array.set([0, (top + 14) * s, 0, 0, drawnZ(foot) * s, 0]);
         mp.needsUpdate = true;
         objs.mast.geometry.computeBoundingSphere();
         objs.mast.material.color.set(measuredColour(0.5, state.light));
@@ -2452,9 +2548,9 @@ export function mountPane(el, opts = {}) {
             objs.beam.visible = on && showMeas;
         }
         // Labels on either side of the mast top: measured to the left, model (or difference) to the right.
-        const ly = (surf.zeta + 15) * s;
+        const ly = (top + 15) * s;
         objs.buoyLabel.position.set(-12, ly, 0);
-        objs.buoyLabel.visible = showMeas;
+        objs.buoyLabel.visible = LEVEL ? on : showMeas; // a tide gauge's label names the staff
         objs.modelLabel.position.set(12, ly, 0);
         objs.modelLabel.visible = showModel;
         objs.diffLabel.position.set(12, ly, 0);
@@ -2482,14 +2578,14 @@ export function mountPane(el, opts = {}) {
         // Model: every MODEL_STRIDE-th layer centre, z = siglay * (h + zeta) + zeta. At the buoy it is
         // drawn first and fainter, so the measured stack reads in front.
         const D = surf.h + surf.zeta;
-        const tvM = Math.min(12, Math.max(1, 0.45 * (MODEL_STRIDE * D / mesh.L) * s));
+        const tvM = Math.min(12, Math.max(1, 0.45 * (MODEL_STRIDE * (top - drawnZ(-surf.h)) / mesh.L) * s));
         for (const a of objs.marrows) {
             a.visible = showModel;
             if (!a.visible) continue;
             const k = a.userData.layer;
             const u = profile.u_mm_s[rN][k] / 1000, v = profile.v_mm_s[rN][k] / 1000;
             const spd = Math.hypot(u, v);
-            a.position.set(0, (mesh.siglay[k] * D + surf.zeta) * s, 0);
+            a.position.set(0, drawnZ(mesh.siglay[k] * D + surf.zeta) * s, 0);
             setArrow(a, spd, Math.atan2(u, v), tvM);
             const c = 3 * lutIndex(spd);
             a.userData.mat.color.setRGB(tlut[c], tlut[c + 1], tlut[c + 2]);
@@ -2537,13 +2633,84 @@ export function mountPane(el, opts = {}) {
         // A station's meter: its own bearing, distance and elevation (place.meter.focus), on the middle of its bins.
         if (!camera) return;
         const s = state.exag;
-        const f = METER && METER.focus ? METER.focus : null;
-        const mid = METER ? cellDepth(Math.floor((N_CELLS - 1) / 2)) : 5;
+        const f = FOCUS;
+        const mid = METER ? cellDepth(Math.floor((N_CELLS - 1) / 2)) : LEVEL ? 0 : 5;
         const [me, mn] = SIDE ? cellAt(Math.floor((N_CELLS - 1) / 2)) : [0, 0];
         const tgt = new THREE.Vector3(me, -mid * s, -mn);
         const b = ((f ? f.bearing : 250) * Math.PI) / 180;
         const dist = f ? f.dist * (narrow() ? 1.6 : 1) : narrow() ? 5200 : 3200, el = ((f ? f.el : 18) * Math.PI) / 180;
         nav.setLookAt([tgt.x + Math.sin(b) * dist * Math.cos(el), tgt.y + dist * Math.sin(el), tgt.z - Math.cos(b) * dist * Math.cos(el)], tgt);
+        needsRender = true;
+    }
+
+    // ---- water level (a tide gauge's page, place.level) ----
+    // The levels the page gave for the time shown (setLevel), m above local mean sea level; null where there is none.
+    let lvl = { obs: null, pred: null };
+    const LVL_FILL = 0.16; // the observed surface's opacity
+    const LVL_LINE = { obs: 7, pred: 4 }; // the waterlines' widths, m on the ground
+    // Where a level surface at z (m MSL) meets the survey: marching squares on the survey's grid, each segment a flat
+    // quad `width` m wide laid on its water side, so the bank does not hide it. A level alone: low ground behind a
+    // bank is outlined too, whether or not water can reach it.
+    function waterline(z, width) {
+        const m = dem.meta, { nx, ny } = m, a = dem.z, q = z / m.scale;
+        const dx = (m.x1 - m.x0) / (nx - 1), dy = (m.y1 - m.y0) / (ny - 1), y = drawnZ(z) + 0.02;
+        const pos = [];
+        const pt = (i0, j0, v0, i1, j1, v1) => {
+            const f = (q - v0) / (v1 - v0);
+            return [m.x0 + (i0 + (i1 - i0) * f) * dx, m.y0 + (j0 + (j1 - j0) * f) * dy];
+        };
+        for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
+            const o = j * nx + i, v0 = a[o], v1 = a[o + 1], v2 = a[o + nx + 1], v3 = a[o + nx];
+            const c = (v0 > q ? 1 : 0) | (v1 > q ? 2 : 0) | (v2 > q ? 4 : 0) | (v3 > q ? 8 : 0);
+            if (c === 0 || c === 15 || v0 === -32768 || v1 === -32768 || v2 === -32768 || v3 === -32768) continue;
+            const p = [];
+            if ((v0 > q) !== (v1 > q)) p.push(pt(i, j, v0, i + 1, j, v1));
+            if ((v1 > q) !== (v2 > q)) p.push(pt(i + 1, j, v1, i + 1, j + 1, v2));
+            if ((v2 > q) !== (v3 > q)) p.push(pt(i + 1, j + 1, v2, i, j + 1, v3));
+            if ((v3 > q) !== (v0 > q)) p.push(pt(i, j + 1, v3, i, j, v0));
+            const gx = (v1 + v2 - v0 - v3) / dx, gn = (v2 + v3 - v0 - v1) / dy; // uphill
+            for (let k = 0; k + 1 < p.length; k += 2) {
+                const [e0, n0] = p[k], [e1, n1] = p[k + 1], len = Math.hypot(e1 - e0, n1 - n0);
+                if (!(len > 0)) continue;
+                let oe = (-(n1 - n0) / len) * width, on = ((e1 - e0) / len) * width;
+                if (oe * gx + on * gn > 0) { oe = -oe; on = -on; }
+                pos.push(e0, y, -n0, e1, y, -n1, e1 + oe, y, -(n1 + on), e0, y, -n0, e1 + oe, y, -(n1 + on), e0 + oe, y, -(n0 + on));
+            }
+        }
+        return new Float32Array(pos);
+    }
+    function updateLevel() {
+        if (!LEVEL || !state.ready) return;
+        const th = THEMES[state.light ? 'light' : 'dark'];
+        for (const k of ['obs', 'pred']) {
+            const el = root.querySelector(`[data-gk="${k}"]`);
+            if (el) el.hidden = state.gauge !== 'both' && state.gauge !== k;
+            const z = state.gauge === 'both' || state.gauge === k ? lvl[k] : null;
+            const id = `lvl_${k}`, old = objs[id];
+            const y = z == null ? null : drawnZ(z);
+            if (old && old.userData.y === y && old.userData.light === state.light) continue;
+            if (old) {
+                world.remove(old);
+                old.traverse((x) => { if (x.geometry) { x.geometry.dispose(); x.material.dispose(); } });
+                objs[id] = null;
+            }
+            if (z == null) continue;
+            const grp = new THREE.Group(), color = k === 'obs' ? th.arrow : th.ink;
+            grp.userData = { y, light: state.light };
+            const flat = (pos, opacity, order) => {
+                const g = new THREE.BufferGeometry();
+                g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+                const x = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, transparent: true, opacity, depthWrite: false,
+                    polygonOffset: order > 4, polygonOffsetFactor: -2, polygonOffsetUnits: -4 })); // a waterline over the shore under it
+                x.renderOrder = order;
+                grp.add(x);
+            };
+            const b = HAS.dem ? dem.meta : mesh.box;
+            if (k === 'obs') flat(new Float32Array([b.x0, y, -b.y0, b.x1, y, -b.y0, b.x1, y, -b.y1, b.x0, y, -b.y0, b.x1, y, -b.y1, b.x0, y, -b.y1]), LVL_FILL, 4);
+            if (HAS.dem) flat(waterline(z, LVL_LINE[k]), k === 'obs' ? 0.95 : 0.8, k === 'obs' ? 6 : 5);
+            objs[id] = grp;
+            world.add(grp);
+        }
         needsRender = true;
     }
 
@@ -2743,8 +2910,9 @@ export function mountPane(el, opts = {}) {
         const parts = [];
         // NECOFS: hourly records.
         const rN = t == null ? -1 : latestAtOrBefore(mesh.times, t);
-        if (rN !== nec.rec) {
+        if (rN !== nec.rec || (LEVEL && t !== nec.t)) { // a tide gauge's page: the surface moves within the hour
             nec.rec = rN;
+            nec.t = t;
             nec.zl = rN >= 0 ? levelZ(rN) : null;
             updateCells(); updateCurtain(); updateLines();
         }
@@ -2760,10 +2928,12 @@ export function mountPane(el, opts = {}) {
         const dayOf = (x) => fmtUtc(x).replace(/ \d\d:\d\d UTC$/, '');
         const bAt = rB >= 0 ? (dayOf(buoy.t[rB]) === dayOf(t) ? fmtUtc(buoy.t[rB]).replace(/^\w+ \d+ /, '') : fmtUtc(buoy.t[rB])) : '';
         const noRec = METER && buoy.t.length && t != null && t >= buoy.t[0] ? 'no record this hour' : 'no record yet';
+        if (LEVEL) parts.push(`<b>Gauge</b> ${lvl.obs != null && t != null ? fmtUtc(t).replace(/^\w+ \d+ /, '') : 'no observation'}`);
         if (HAS.meas) parts.push(`<b>Measured</b> ${rB >= 0 ? bAt + flagTxt : noRec}`);
         const rM = moorRecord(t);
         if (moor) parts.push(`<b>Moorings</b> ${rM >= 0 ? fmtUtc(moor.t0 + rM * moor.dt).replace(/^\w+ \d+ /, '') : 'no record yet'}`);
         updateBuoy();
+        updateLevel();
         // Tracks: their own record step from the track t0, and only within their own hours (which may be fewer than
         // the model's window). Tracks that share no hour with the window say nothing.
         const m = trk ? trk.meta : { t0: 0, records: 0, record_step_s: 1 };
@@ -2781,7 +2951,7 @@ export function mountPane(el, opts = {}) {
         const inWindow = t != null && t >= t0 && t <= t1 + 3600;
         const day = (x) => fmtUtc(x).replace(/ \d\d:\d\d UTC$/, '');
         statusEl.innerHTML = inWindow || t == null ? parts.join(' &nbsp;|&nbsp; ')
-            : `<span class="pqp-out">3D data cover ${day(t0)} to ${day(t1)} UTC; ${t < t0 ? 'nothing to show yet' : 'showing their last hour'}.</span>`;
+            : `<span class="pqp-out">3D data cover ${day(t0)} to ${day(t1)} UTC; ${t < t0 ? (LEVEL ? 'the gauge alone is shown' : 'nothing to show yet') : 'showing their last hour'}.</span>`;
         needsRender = true;
     }
 
@@ -2791,6 +2961,23 @@ export function mountPane(el, opts = {}) {
             if (state.disposed || typeof t !== 'number' || !isFinite(t)) return;
             state.t = t;
             applyTime();
+        },
+        /** A tide gauge's levels at the time setTime gives (place.level): { obs, pred }, m above local mean sea level, or
+         * null where there is none (an hour without an observation draws no gold surface). Call before setTime. */
+        setLevel(v) {
+            if (state.disposed || !LEVEL) return;
+            const num = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
+            lvl = { obs: num(v && v.obs), pred: num(v && v.pred) };
+            updateLevel();
+        },
+        /** At the time shown, the model at the element holding the origin: its surface (m above the model's mean sea
+         * level, at that time), the record its currents are from, and its top layer's u, v (m/s). Null before the data
+         * load and outside the model's window. */
+        surfaceNow() {
+            const t = state.t;
+            if (!state.ready || !profile || t == null || nec.rec < 0 || t > mesh.times[mesh.T - 1]) return null;
+            const r = nec.rec;
+            return { zeta: elementSurface(r).zeta, tCurrent: mesh.times[r], uv: [profile.u_mm_s[r][0] / 1000, profile.v_mm_s[r][0] / 1000] };
         },
         setUnits(u) {
             if (state.disposed || !(u in UNITS)) return;
@@ -2840,6 +3027,11 @@ export function mountPane(el, opts = {}) {
                 if (s[k] === undefined) continue;
                 const inp = root.querySelector(`[data-k="${k}"]`);
                 if (!inp) continue;
+                if (k === 'land') { // 0: not chosen; a choice is held to the water's exaggeration when drawn
+                    const v = Number(s.land);
+                    if (Number.isFinite(v) && v >= 0) { state.land = Math.min(v, EXAG_MAX); onControl(k); }
+                    continue;
+                }
                 if (inp.type === 'checkbox') { state[k] = !!s[k]; inp.checked = state[k]; }
                 else if (inp.type === 'range') {
                     const v = Number(s[k]);
@@ -2901,7 +3093,7 @@ export function mountPane(el, opts = {}) {
             applyThemeCss();
             if (!state.ready) return;
             applyThemeScene();
-            updateCells(); updateCurtain(); updateTracks(); updateBuoy(); updateLines();
+            updateCells(); updateCurtain(); updateTracks(); updateBuoy(); updateLevel(); updateLines();
             needsRender = true;
         },
         dispose() {

@@ -63,24 +63,35 @@ def load_gauges() -> list[dict]:
     return sorted(json.loads(GAUGES_FILE.read_text())["gauges"], key=lambda g: g["lon"])
 
 
-def _hourly(usgs_id: str, codes, start: datetime, end: datetime) -> pd.Series:
-    """Hourly means of the instantaneous values for the first parameter code that has data."""
+def _readings(usgs_id: str, codes, start: datetime, end: datetime) -> pd.Series:
+    """The instantaneous values of the first parameter code that has data."""
     for code in [codes] if isinstance(codes, str) else codes:
         s = continuous(usgs_id, code, start, end, chunk_days=CHUNK_DAYS)
         if not s.empty:
-            return s.resample("h").mean().dropna()
+            return s
     return pd.Series(dtype=float, index=pd.DatetimeIndex([], tz="UTC"))
 
 
+def _hourly(usgs_id: str, codes, start: datetime, end: datetime) -> pd.Series:
+    """Hourly means of the instantaneous values for the first parameter code that has data."""
+    return _readings(usgs_id, codes, start, end).resample("h").mean().dropna()
+
+
 def _frame(g: dict, start: datetime, end: datetime) -> pd.DataFrame:
-    cols = {}
+    """The gauge's hourly means. ``attrs["level_reading"]`` is its latest single level: the newest hour's mean covers
+    only the readings so far, so it stands for no fixed time in the hour."""
+    cols, reading = {}, None
     for key, codes in g["parameters"].items():
-        s = _hourly(g["usgs_id"], codes, start, end)
+        s = _readings(g["usgs_id"], codes, start, end).dropna()
         if key == "level":
             key, s = "level_ft", s + g["navd88_above_mllw_ft"]  # NAVD88 to MLLW
+            if not s.empty:
+                reading = {"time": iso(s.index[-1]), "ft": round(float(s.iloc[-1]), 2)}
         if not s.empty:
-            cols[key] = s
-    return pd.DataFrame(cols).sort_index() if cols else pd.DataFrame()
+            cols[key] = s.resample("h").mean().dropna()
+    frame = pd.DataFrame(cols).sort_index() if cols else pd.DataFrame()
+    frame.attrs["level_reading"] = reading
+    return frame
 
 
 # ---------------------------------------------------------------------------------------------
@@ -221,6 +232,9 @@ def live(prev: dict | None, pred: dict | None, now: datetime | None = None) -> d
             col: {"time": iso(frame[col].dropna().index[-1]), "value": round(float(frame[col].dropna().iloc[-1]), DECIMALS.get(col, 2))}
             for col in frame.columns if frame[col].notna().any()
         } if not frame.empty else {}
+        reading = new.attrs.get("level_reading") or (prev or {}).get("stations", {}).get(g["id"], {}).get("level_reading")
+        if reading:
+            entry["level_reading"] = reading
         p = (pred or {}).get("stations", {}).get(g["id"])
         if p:
             pt = pd.date_range(p["t0"], periods=len(p["ft"]), freq="h")

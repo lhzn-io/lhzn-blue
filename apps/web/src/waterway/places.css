@@ -96,6 +96,9 @@
 .s3d-arrow.s3d-meas { fill: var(--now); }
 .s3d-arrow.s3d-model { fill: var(--s3d-model); }
 .s3d-note { margin-top: 6px; }
+.s3d-levels { margin-bottom: 12px; }
+.s3d-table tbody th { white-space: normal; }
+.s3d-table th.s3d-model { color: var(--s3d-model); }
 :root { --s3d-model: #5fb3a8; }
 [data-theme="light"] { --s3d-model: #2f7f78; }
 @media (max-width: 900px) {

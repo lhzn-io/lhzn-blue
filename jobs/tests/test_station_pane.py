@@ -24,6 +24,19 @@ def test_the_registry_lists_gangway_rocks_and_groton():
     assert ids["GANG"]["measured"]["orientation"] == "down" and ids["GRTN"]["measured"]["orientation"] == "side"
 
 
+def test_a_tide_gauges_seabed_is_moved_by_its_own_datums():
+    """The registry's NAVD88 to mean sea level offset agrees with the gauge's own entry (feet above MLLW)."""
+    ids = {s["id"]: s for s in sp.load()}
+    assert ids["KPTN"]["kind"] == ids["RYE"]["kind"] == "level"
+    gauges = {g["id"]: g for g in json.loads((sp.REGISTRY.parent / "usgs-tidal.json").read_text())["gauges"]}
+    for s in ids.values():
+        if s["kind"] == "level" and s["id"] in gauges:
+            g = gauges[s["id"]]
+            assert (s["lat"], s["lon"]) == (g["lat"], g["lon"])
+            off = (g["navd88_above_mllw_ft"] - g["msl_above_mllw_ft"]) * 0.3048
+            assert math.isclose(s["dem"]["navd88_above_msl_m"], off, abs_tol=0.001)
+
+
 def test_the_box_is_half_m_either_way():
     w, s, e, n = sp.bbox(STATION)
     assert math.isclose((n - STATION["lat"]) * math.pi / 180 * lp.EARTH_M, 2000, rel_tol=1e-3)

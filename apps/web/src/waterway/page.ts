@@ -55,7 +55,7 @@ import { embedMode, PLOT_PAGES, plotSlug, type PlotPage } from "./embed";
 import { wireCollect } from "./prompt";
 import { currentSpeed, metricTemp, setUnit, tempOpts, waveUnit, WIND_UNITS, windFmt, windVal, WU } from "./units";
 import { CURRENT_PAIR } from "./current-pair";
-import { station3dTabs, station3dView, syncStation3d, wireStation3dTabs } from "./station-3d";
+import { isLevel3d, station3dTabs, station3dView, syncStation3d, wireStation3dTabs } from "./station-3d";
 import { configureVirtual, loadVirtual, makeVirtual, virtualFromPath, VIRTUAL_ID, virtualIntro, virtualPath, VIRTUAL_PLOTS, virtualReadouts, virtualSources, VCURRENT, VSST, VWAVES } from "./virtual";
 
 /** The waterway this page is mounted for (mountWaterwayPage), and its parts. */
@@ -1212,11 +1212,23 @@ const METER_HOURS_BACK = 14 * 24;
 // the buoys' often missing wave readings.
 const hoursBack = () => (VK === "wind" || VK === "waves" || VK === "comfort" ? WS_BACK / HOUR : meterPlace() || VK === "tides" ? METER_HOURS_BACK : 24);
 
-/** The Tides view's diagram is the Sound's gauges; a current meter's page shows the map in its place. */
+/** Whether the page is a tide gauge's, in its Tides view, with a 3D tab (station-3d.ts) in the map's place. */
+const levelHero = (): boolean => VK === "tides" && !EMBED && isLevel3d(STATION_ID);
+
+/** Where the map goes as the locator of a hero in its place: beside a meter's plan, or a tide gauge's 3D tab. */
+function heroPlace(): { lon: number; lat: number; zoom?: number } | null {
+  const m = meterPlace();
+  if (m || !levelHero() || station3dView(STATION_ID) !== "3d") return m;
+  const d = STATIONS.find((s) => s.meta.id === STATION_ID)?.meta;
+  return d ? { lon: d.lon, lat: d.lat, zoom: METER_MAP_ZOOM } : null;
+}
+
+/** The Tides view's diagram is the Sound's gauges; a current meter's page, and a tide gauge's 3D tab, show the map in
+ * its place. */
 function syncDiagram(): void {
-  if (meterPlace()) document.querySelector("#map .schematic")?.remove();
-  else PARTS.diagram?.sync();
-  syncMeterHero();
+  if (heroPlace()) document.querySelector("#map .schematic")?.remove();
+  syncMeterHero(); // first: the diagram is drawn to the map's box, which the hero resizes
+  if (!heroPlace()) PARTS.diagram?.sync();
 }
 
 /** A current meter's page leads with its plan, large, in the map's place: the map shrinks to a locator inset over the
@@ -1226,25 +1238,32 @@ function syncMeterHero(): void {
   const overview = document.querySelector<HTMLElement>(".overview");
   const col = document.querySelector<HTMLElement>(".map-col");
   if (!overview || !col) return;
-  const on = !!meterPlace() && !EMBED;
+  const level = levelHero();
+  const place = EMBED ? null : heroPlace();
+  const on = !!place;
   if (overview.classList.contains("meter-page") !== on) {
     overview.classList.toggle("meter-page", on);
     // The map's box has just changed size: fit it, and centre it again on the meter (or leave it where it was).
-    const place = meterPlace();
     void import("../map").then((m) => {
       m.refitMap();
       if (place && !mapLink) void m.focusOn(place, true); // a view the reader chose or a link named stays
     });
   }
   let hero = document.getElementById("meter-hero");
-  if (!on) {
-    hero?.remove();
+  if (hero && (!(on || level) || hero.dataset.station !== STATION_ID)) {
+    hero.remove();
+    hero = null;
+  }
+  if (!on && !level) {
+    overview.classList.remove("meter-3d");
+    syncStation3d(null, null, null, AT); // frees the pane
     return;
   }
   if (!hero) {
     hero = document.createElement("div");
     hero.id = "meter-hero";
-    hero.className = "meter-hero";
+    hero.className = level ? "meter-hero level-hero" : "meter-hero";
+    hero.dataset.station = STATION_ID ?? "";
     // A station with a 3D tab (station-3d.ts) gets a Plan / 3D switch; the 3D pane brings its own legend and (i).
     hero.innerHTML =
       `<div class="meter-hero-cap">${station3dTabs(STATION_ID)}<span class="cap-label" id="meter-hero-label">Seen from above</span>` +
@@ -1253,19 +1272,22 @@ function syncMeterHero(): void {
       `<div class="plot" id="meter-hero-plot" data-fig="mfan"></div><div class="legend" id="meter-hero-legend"></div>` +
       `<div class="s3d-box" id="meter-hero-3d" hidden></div><div class="s3d-tablebox" id="meter-hero-3d-table" hidden></div>`;
     col.insertBefore(hero, col.firstChild);
-    wireStation3dTabs(hero, syncMeterHero);
+    wireStation3dTabs(STATION_ID, hero, syncDiagram);
   }
   const three = station3dView(STATION_ID) === "3d";
   const was3d = overview.classList.contains("meter-3d");
   overview.classList.toggle("meter-3d", three);
   const byId = (id: string) => document.getElementById(id);
-  byId("meter-hero-label")!.textContent = three ? "Currents in 3D" : "Seen from above";
-  byId("meter-hero-sub")!.textContent = three ? "the NECOFS model and the meter's bins at the page's time" : "north up, every bin at the page's time";
-  hero.querySelector<HTMLElement>(".fig-info")!.style.display = three ? "none" : "";
-  for (const id of ["meter-hero-plot", "meter-hero-legend"]) byId(id)!.hidden = three;
+  // A tide gauge's other tab is the page's map, as it was: the hero is then its caption alone.
+  byId("meter-hero-label")!.textContent = level ? (three ? "Water level in 3D" : "") : three ? "Currents in 3D" : "Seen from above";
+  byId("meter-hero-sub")!.textContent = level
+    ? (three ? "the gauge and its prediction on the surveyed shore, with the NECOFS model's currents, at the page's time" : "")
+    : three ? "the NECOFS model and the meter's bins at the page's time" : "north up, every bin at the page's time";
+  hero.querySelector<HTMLElement>(".fig-info")!.style.display = three || level ? "none" : "";
+  for (const id of ["meter-hero-plot", "meter-hero-legend"]) byId(id)!.hidden = three || level;
   for (const id of ["meter-hero-3d", "meter-hero-3d-table"]) byId(id)!.hidden = !three;
   if (was3d !== three) void import("../map").then((m) => m.refitMap()); // the locator map moves and resizes with the tab
-  syncStation3d(STATION_ID, three ? byId("meter-hero-3d") : null, byId("meter-hero-3d-table"), AT);
+  syncStation3d(STATION_ID, three ? byId("meter-hero-3d") : null, byId("meter-hero-3d-table"), AT, STATIONS.find((s) => s.meta.id === STATION_ID));
   const d = STATIONS.find((s) => s.meta.id === STATION_ID && s.kind === "meter");
   if (d && !three) drawMeterFan(d);
 }
@@ -1591,7 +1613,7 @@ async function overviewMap(stations: StationData[]): Promise<void> {
       // With station pages a pin opens its station's page; without them it goes to the station's section.
       (id) => (PAGES ? void (id !== STATION_ID && hasPage(id) && goToPlace?.(id, true)) : navigateTo(id)),
       currentTheme(),
-      meterPlace() ?? (VIRTUAL ?? STATIONS.find((d) => d.meta.id === STATION_ID))?.meta,
+      heroPlace() ?? (VIRTUAL ?? STATIONS.find((d) => d.meta.id === STATION_ID))?.meta,
       mapLink,
     );
     void syncMap();
@@ -2577,6 +2599,7 @@ async function main(): Promise<void> {
   try {
     const { meta, live, stations } = await A.load();
     STATIONS = stations;
+    let lateViews: (() => void) | null = null; // a USGS gauge's page: its views, once the gauge has loaded
     // A station's page: only its views (the first is its default), and the outlook on it.
     if (VIRTUAL) {
       // A virtual buoy: the Wind and waves view only, with the HRRR wind layer unless the link names another.
@@ -2590,12 +2613,26 @@ async function main(): Promise<void> {
       // Only the views the station has something in (a level gauge without weather sensors: Tides alone).
       const st = stations.find((d) => d.meta.id === STATION_ID);
       const views: VarKey[] = isGauge(STATION_ID) ? ["rivers"] : (CFG.stationPages?.views[kind] ?? []).filter((v) => CFG.views.includes(v) && (!st || hasView(st, v)));
+      const asked = VK, id = STATION_ID;
       if (!views.includes(VK)) {
         VK = views[0] ?? VK;
         if (!LINK.get("layer")) fieldPick = viewDef(VK);
       }
       showViews(views);
       OUTLOOK.pin = STATION_ID;
+      // The USGS gauges are in no registry the page carries, so until they load one is taken for an airport.
+      if (!st && kind === "airport") lateViews = () => {
+        const d = stations.find((x) => x.meta.id === id);
+        if (!d) return;
+        lateViews = null;
+        if (d.kind === "airport" || STATION_ID !== id) return;
+        const own = (CFG.stationPages?.views[d.kind] ?? []).filter((v) => CFG.views.includes(v) && hasView(d, v));
+        VK = own.includes(asked) ? asked : (own[0] ?? VK);
+        if (!LINK.get("layer")) fieldPick = viewDef(VK);
+        if (VK === "tides") void loadTides();
+        if (isWater(VK)) A.wantShoreHistory?.();
+        showViews(own);
+      };
     }
     const byId = (id: string) => [...(VIRTUAL ? [VIRTUAL] : []), ...stations, ...riverSecs(), ...(A.TURB_SECTION ? [A.TURB_SECTION] : [])].find((d) => d.meta.id === id)!;
     // A remembered salinity or oxygen choice loads its history first; if that fails, show temperature.
@@ -2609,7 +2646,7 @@ async function main(): Promise<void> {
       }
       redrawZoom();
       if (PLOT_PAGE) plotReading();
-      if (meterPlace()) syncMeterHero();
+      if (meterPlace() || levelHero()) syncMeterHero();
     };
     /** Station sections for the selected variable (captions and record lines name it), buoys then shore. */
     const renderSections = () => {
@@ -2668,6 +2705,7 @@ async function main(): Promise<void> {
     // The stations that join after the buoys, as their files arrive; the map waits for them so every pin is placed once.
     await A.joinExtras?.(stations, extras, {
       changed: (table) => {
+        lateViews?.();
         renderSections();
         if (table) statusGrid(stations);
       },
@@ -2715,7 +2753,7 @@ async function main(): Promise<void> {
       statusGrid(stations);
       syncUrl();
       void syncMap();
-      void import("../map").then((m) => m.focusOn(meterPlace() ?? (d ? { lon: d.meta.lon, lat: d.meta.lat } : null), true));
+      void import("../map").then((m) => m.focusOn(heroPlace() ?? (d ? { lon: d.meta.lon, lat: d.meta.lat } : null), true));
     };
     // A link from before station pages (#EXRX, or ?view=wind#EXRX-wind, on the overview) opens that station's page,
     // keeping a plot's anchor so the page still scrolls to it.

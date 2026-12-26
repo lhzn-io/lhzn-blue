@@ -5,11 +5,20 @@
  *
  * Measured bins come from the tile store's year files of the station's meter (shelf/v1/currents/<id>/<year>.json,
  * shelf_currents.py): per bin, hourly means along and across the meter's flood axis. An hour holds for one hour; an
- * hour without a value shows none. The page owns the clock: `syncStation3d` is called on each redraw. */
+ * hour without a value shows none. The page owns the clock: `syncStation3d` is called on each redraw.
+ *
+ * A tide gauge (kind "level") has its water level instead: observed and predicted, from the page's own station data and
+ * predictions, moved from MLLW to local mean sea level, the seabed's zero, with the gauge's datums. The gauge, the
+ * prediction and the model's surface are compared at one instant (levelAt). */
 import registry from "../../../../stations/station-3d.json";
+import { DELAYED_HOURS, datumOf, type StationData } from "./station-data";
+import { predictedAt, TIDES } from "./tides";
 import { WIND_UNITS, WU } from "./units";
 
 type Entry = (typeof registry.stations)[number];
+type MeterEntry = Entry & { measured: NonNullable<Entry["measured"]> };
+type LevelEntry = Entry & { level: NonNullable<Entry["level"]> };
+const isLevel = (s: Entry): s is LevelEntry => s.kind === "level";
 const ENTRIES = registry.stations as Entry[];
 const TILES = import.meta.env.DEV ? "/tiles/" : "https://tiles.lhzn.blue/";
 const PANE_JS = "/long-island-sound/currents-3d/pane/pane.js";
@@ -17,7 +26,10 @@ const KT_PER_CMS = 0.0194384;
 const HOLD_S = 3600; // an hourly mean holds one hour
 const BACK_DAYS = 16; // the meter page's time bar reaches 14 days back
 const ARROW_M_PER_MS = 600; // profile arrows: meters on the ground per m/s (a 4 km box)
-const VIEW_KEY = "lhzn-blue-meter-view";
+const M_PER_FT = 0.3048;
+/** The reader's choice, kept apart for the current meters (their plan or 3D) and the tide gauges (the map or 3D). */
+type Kind = "meter" | "level";
+const VIEW_KEY: Record<Kind, string> = { meter: "lhzn-blue-meter-view", level: "lhzn-blue-level-view" };
 
 export const entry3d = (id: string | null | undefined): Entry | undefined => ENTRIES.find((s) => s.id === id);
 
@@ -30,6 +42,8 @@ interface Pane {
   setTheme(light: boolean): void;
   setUnits(u: string): void;
   dispose(): void;
+  setLevel(v: { obs: number | null; pred: number | null }): void;
+  surfaceNow(): { zeta: number; tCurrent: number; uv: [number, number] } | null;
   cellsNow(): { tModel: number | null; tMeas: number | null; rows: CellRow[] } | null;
 }
 interface Bins {
@@ -46,45 +60,61 @@ interface YearDoc {
   kt: (number | null)[][]; x_kt: (number | null)[][];
 }
 
-let view: "plan" | "3d" = "3d"; // the 3D tab first; the reader's last choice after that
+const view: Record<Kind, "plan" | "3d"> = { meter: "3d", level: "3d" }; // the 3D tab first; the reader's last choice after that
 try {
-  if (localStorage.getItem(VIEW_KEY) === "plan") view = "plan";
+  for (const k of ["meter", "level"] as const) if (localStorage.getItem(VIEW_KEY[k]) === "plan") view[k] = "plan";
 } catch {
   /* private mode: the 3D tab */
 }
+const kindOf = (s: Entry): Kind => (isLevel(s) ? "level" : "meter");
 let pane: Pane | null = null;
 let paneId: string | null = null;
 let paneBox: HTMLElement | null = null;
 let mounting: Promise<void> | null = null;
 let bins: Bins | null = null;
 let lastT: number | null = null;
+let lastLevel: LevelNow | null = null; // a tide gauge's levels at lastT
+let again: (() => void) | null = null; // the latest call made while a pane was mounting
 let themeWatch: MutationObserver | null = null;
 
 const light = () => document.documentElement.dataset.theme === "light";
 const paneUnit = () => (WU === "ms" ? "ms" : WU);
 
-/** The view shown in the meter's hero: its plan or the 3D tab. */
-export const station3dView = (id: string | null | undefined): "plan" | "3d" => (entry3d(id) ? view : "plan");
+/** The view shown in the station's hero: the 3D tab, or the meter's plan (the gauge's map). */
+export function station3dView(id: string | null | undefined): "plan" | "3d" {
+  const st = entry3d(id);
+  return st ? view[kindOf(st)] : "plan";
+}
+
+/** Whether a station is a tide gauge with a 3D tab. */
+export const isLevel3d = (id: string | null | undefined): boolean => {
+  const st = entry3d(id);
+  return !!st && isLevel(st);
+};
 
 /** The tab bar for the hero's caption, or "" for a station without a 3D tab. */
 export function station3dTabs(id: string | null | undefined): string {
-  if (!entry3d(id)) return "";
+  const st = entry3d(id);
+  if (!st) return "";
   const b = (v: "plan" | "3d", label: string) =>
-    `<button type="button" class="s3d-tab" data-s3d="${v}" aria-pressed="${view === v}">${label}</button>`;
-  return `<span class="s3d-tabs" role="group" aria-label="View">${b("plan", "Plan")}${b("3d", "3D")}</span>`;
+    `<button type="button" class="s3d-tab" data-s3d="${v}" aria-pressed="${view[kindOf(st)] === v}">${label}</button>`;
+  return `<span class="s3d-tabs" role="group" aria-label="View">${b("plan", isLevel(st) ? "Map" : "Plan")}${b("3d", "3D")}</span>`;
 }
 
 /** Wire the tab bar's buttons (once per hero); `redraw` repaints the hero after a switch. */
-export function wireStation3dTabs(hero: HTMLElement, redraw: () => void): void {
+export function wireStation3dTabs(id: string | null | undefined, hero: HTMLElement, redraw: () => void): void {
+  const st = entry3d(id);
+  if (!st) return;
+  const kind = kindOf(st);
   hero.querySelectorAll<HTMLButtonElement>("[data-s3d]").forEach((btn) =>
     btn.addEventListener("click", () => {
-      view = btn.dataset.s3d === "3d" ? "3d" : "plan";
+      view[kind] = btn.dataset.s3d === "3d" ? "3d" : "plan";
       try {
-        localStorage.setItem(VIEW_KEY, view);
+        localStorage.setItem(VIEW_KEY[kind], view[kind]);
       } catch {
         /* the choice lasts for this page */
       }
-      hero.querySelectorAll<HTMLButtonElement>("[data-s3d]").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.s3d === view)));
+      hero.querySelectorAll<HTMLButtonElement>("[data-s3d]").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.s3d === view[kind])));
       redraw();
     }),
   );
@@ -103,7 +133,7 @@ async function yearDoc(id: string, year: number): Promise<YearDoc | null> {
 /** The meter's hours from BACK_DAYS ago to now, as the pane's buoy records: per hour, each bin's speed (cm/s) and
  * the direction it moves toward (degrees true), from the parts along and across the axis. Hours with no value in any
  * bin are left out. */
-async function loadBins(st: Entry): Promise<Bins> {
+async function loadBins(st: MeterEntry): Promise<Bins> {
   const now = Date.now() / 1000;
   const from = now - BACK_DAYS * 86400;
   const years = [...new Set([new Date(from * 1000).getUTCFullYear(), new Date(now * 1000).getUTCFullYear()])];
@@ -145,8 +175,77 @@ async function loadBins(st: Entry): Promise<Bins> {
   return out;
 }
 
+/** What a station's page shows of its tide gauge at one instant t (epoch s): the observed and predicted levels, feet
+ * above the gauge's datum (MLLW), null where there is none, and local mean sea level above that datum. */
+interface LevelNow { t: number; obs: number | null; hourly: boolean; pred: number | null; msl: number | null }
+
+/** The levels at the page's time `at` (null for now). An hourly mean stands for the middle of its hour, so a past hour
+ * is shown then; the newest hour, still filling, is shown at the gauge's latest single reading. At now, a reading
+ * older than DELAYED_HOURS is not shown as the present level. */
+function levelAt(d: StationData | undefined, id: string, at: number | null): LevelNow {
+  const now = Date.now() / 1000, HR = 3600;
+  const r = d?.levelReading ? { t: Date.parse(d.levelReading.time) / 1000, ft: d.levelReading.ft } : null;
+  const mean = (h: number) => {
+    const v = d?.level?.at(h);
+    return v != null && Number.isFinite(v) ? v : null;
+  };
+  let t = at ?? now, obs: number | null = null, hourly = false;
+  let h = Math.floor(t / HR) * HR;
+  if (at == null && !r) { // no single reading published: the newest hourly mean
+    for (let k = 0; k <= DELAYED_HOURS && mean(h) == null; k++) h -= HR;
+    if (mean(h) == null) h = Math.floor(t / HR) * HR;
+  }
+  if (r && (at == null ? now - r.t < DELAYED_HOURS * HR : r.t >= h && r.t < h + HR)) {
+    t = r.t;
+    obs = r.ft;
+  } else if (at != null || !r) {
+    obs = mean(h);
+    if (obs != null || at != null) t = h + HR / 2;
+    hourly = obs != null;
+  }
+  const pred = predictedAt(id, t), msl = TIDES?.[id]?.datums_ft?.MSL;
+  return { t, obs, hourly, pred: Number.isFinite(pred) ? pred : null, msl: !d || datumOf(d) !== "MLLW" ? null : (msl ?? null) };
+}
+
+/** The pane's `place` for a tide gauge: a 4 km box at 20x, the gauge at the origin. */
+function placeForLevel(st: LevelEntry): Record<string, unknown> {
+  const f = st.view.focus;
+  return {
+    model: "NECOFS",
+    curtains: {},
+    lines: false,
+    allLayers: true,
+    exag: st.view.exag,
+    exagMax: st.view.exagMax,
+    arrowMPerMs: ARROW_M_PER_MS,
+    arrowWidth: 0.5,
+    view: { bearing: f.bearing, horiz: 4200, height: 2400, far: 60000, narrow: 1.6, openOnMeter: true },
+    shore: { top: -1.5, bottom: -3 }, // m MSL: under the lowest tides, so the bank above water has land's scale
+    level: {
+      label: `${st.name} gauge (${st.level.label})`,
+      modelLabel: `Model at ${st.name} (NECOFS, 45 layers)`,
+      focus: f,
+      about: `${st.level.note} Gold: the observed level, drawn flat across the box, and its waterline on the survey. The thinner ` +
+        "line is the predicted level's waterline. The gauge measures one point, so the flat surface is not a map of " +
+        "the water away from it, and low ground behind a bank is outlined whether or not water reaches it. An hour " +
+        "without an observation has no gold surface. The model's surface is interpolated between its hours to the gauge's time.",
+    },
+    aboutProfile: `NECOFS u, v at the element holding the ${st.name} gauge, every third of its 45 layers, on the teal scale. ` +
+      "The gauge measures level only; no current is measured here.",
+    aboutBed: aboutBed(st),
+    boxNote: `The box is ${(2 * st.half_m) / 1000} km on a side, centered on the gauge.`,
+    credit: `Currents model: NECOFS/UMASSD (FVCOM GOM7, UMass Dartmouth SMAST). Water level: ${st.level.label}. Bathymetry: NOAA NCEI.`,
+    aria: `Water level and NECOFS currents in 3D about ${st.name}`,
+  };
+}
+
+const aboutBed = (st: Entry) =>
+  `NOAA NCEI's coastal DEM (CUDEM, merged surveys, about 3 m), raised from NAVD88 to local mean sea level by ` +
+  `${st.dem.navd88_above_msl_m} m (${st.dem.datum_station}). The model's own bed, relative to its own mean sea level, ` +
+  "is the other Seabed choice.";
+
 /** The pane's `place` for a station: a 4 km box at 10x, the station's meter at the origin. */
-function placeFor(st: Entry, b: Bins): Record<string, unknown> {
+function placeFor(st: MeterEntry, b: Bins): Record<string, unknown> {
   const m = st.measured;
   const side = m.orientation === "side";
   const f = st.view.focus;
@@ -181,9 +280,7 @@ function placeFor(st: Entry, b: Bins): Record<string, unknown> {
         "Gold arrows, one per bin, on the measured scale; an hour without a value in a bin draws none.",
     },
     aboutProfile: `NECOFS u, v at the element holding the ${st.name} meter, every third of its 45 layers, on the teal scale.`,
-    aboutBed: `NOAA NCEI's coastal DEM (CUDEM, merged surveys, about 3 m), raised from NAVD88 to local mean sea level by ` +
-      `${st.dem.navd88_above_msl_m} m (${st.dem.datum_station}). The model's own bed, relative to its own mean sea level, ` +
-      "is the other Seabed choice.",
+    aboutBed: aboutBed(st),
     boxNote: `The box is ${(2 * st.half_m) / 1000} km on a side, centered on the meter.`,
     credit: `Currents model: NECOFS/UMASSD (FVCOM GOM7, UMass Dartmouth SMAST). Measured: ${m.label} (NOAA CO-OPS). Bathymetry: NOAA NCEI.`,
     aria: `NECOFS currents in 3D about ${st.name}`,
@@ -205,7 +302,7 @@ async function mount(st: Entry, box: HTMLElement, table: HTMLElement): Promise<v
     const [mod, b] = await Promise.all([
       // An absolute URL: the dev server appends ?import to a root-relative one, which a public file refuses.
       import(/* @vite-ignore */ new URL(PANE_JS, location.origin).href) as Promise<{ mountPane: (el: HTMLElement, o: Record<string, unknown>) => Pane }>,
-      loadBins(st),
+      isLevel(st) ? null : loadBins(st as MeterEntry),
     ]);
     bins = b;
     box.replaceChildren();
@@ -214,12 +311,8 @@ async function mount(st: Entry, box: HTMLElement, table: HTMLElement): Promise<v
       dataBase: `${TILES}stations/v1/3d/${st.id}/`,
       dem: true,
       title: false,
-      buoy: b,
-      place: placeFor(st, b),
-      onReady: () => {
-        if (lastT != null) pane?.setTime(lastT);
-        renderTable(st, table);
-      },
+      ...(b ? { buoy: b, place: placeFor(st as MeterEntry, b) } : { place: placeForLevel(st as LevelEntry) }),
+      onReady: () => show(st, table),
     });
     pane.setTheme(light());
     pane.setUnits(paneUnit());
@@ -231,25 +324,46 @@ async function mount(st: Entry, box: HTMLElement, table: HTMLElement): Promise<v
   }
 }
 
+/** The pane and its table at the page's time. */
+function show(st: Entry, table: HTMLElement): void {
+  if (!pane || lastT == null) return;
+  if (isLevel(st)) {
+    const lv = lastLevel;
+    const m = (ft: number | null | undefined) => (ft == null || lv?.msl == null ? null : (ft - lv.msl) * M_PER_FT);
+    pane.setLevel({ obs: m(lv?.obs), pred: m(lv?.pred) });
+  }
+  pane.setTime(lastT);
+  if (isLevel(st)) renderLevels(st, table);
+  else renderTable(st as MeterEntry, table);
+}
+
 /** Show the 3D tab in `box` at time t (epoch s; null for now) and its table in `table`, mounting the pane on first
- * use; or, with the plan shown, free the pane. */
-export function syncStation3d(id: string | null | undefined, box: HTMLElement | null, table: HTMLElement | null, t: number | null): void {
+ * use; or, with the plan shown, free the pane. `d`: the station's own data, for a tide gauge's levels. */
+export function syncStation3d(id: string | null | undefined, box: HTMLElement | null, table: HTMLElement | null, t: number | null, d?: StationData): void {
+  if (mounting) {
+    again = () => syncStation3d(id, box, table, t, d); // the station or the tab can change while a pane loads
+    return;
+  }
   const st = entry3d(id);
-  if (!st || view !== "3d" || !box || !table) {
+  if (!st || view[kindOf(st)] !== "3d" || !box || !table) {
     if (pane) disposePane();
     return;
   }
-  lastT = Math.floor((t ?? Date.now() / 1000) / 60) * 60;
-  if (mounting) return; // the pane takes lastT once it is ready
+  lastLevel = isLevel(st) ? levelAt(d, st.id, t) : null;
+  lastT = lastLevel ? lastLevel.t : Math.floor((t ?? Date.now() / 1000) / 60) * 60;
   if (!pane || paneId !== st.id || paneBox !== box) {
     disposePane();
     paneBox = box;
-    mounting = mount(st, box, table).finally(() => (mounting = null));
+    mounting = mount(st, box, table).finally(() => {
+      mounting = null;
+      const f = again;
+      again = null;
+      f?.();
+    });
     return;
   }
   pane.setUnits(paneUnit());
-  pane.setTime(lastT);
-  renderTable(st, table);
+  show(st, table);
 }
 
 /* ---------- The table ---------- */
@@ -285,7 +399,38 @@ function modelRuns(rows: CellRow[]): number[] {
   return span;
 }
 
-function renderTable(st: Entry, table: HTMLElement): void {
+/** A tide gauge's table: the level observed, predicted and modeled at one instant, above MLLW and above mean sea level,
+ * and the model's surface current at the gauge (no current is measured there). */
+function renderLevels(st: LevelEntry, table: HTMLElement): void {
+  const lv = lastLevel;
+  if (!lv) {
+    table.innerHTML = "";
+    return;
+  }
+  const metric = WU === "ms", unit = metric ? "m" : "ft", k = metric ? M_PER_FT : 1;
+  const model = pane?.surfaceNow() ?? null;
+  const n = (ft: number | null, sign = false) =>
+    ft == null ? `<td class="s3d-none num">none</td>` : `<td class="num">${sign && ft * k >= 0.005 ? "+" : ""}${(ft * k).toFixed(2).replace(/^-(0\.00)$/, "$1")}</td>`;
+  const row = (name: string, ft: number | null, cls: string) =>
+    `<tr><th scope="row" class="${cls}">${name}</th>${n(ft)}${n(ft == null || lv.msl == null ? null : ft - lv.msl, true)}</tr>`;
+  const cap = `Water level at ${fmtHour(lv.t)}` + (lv.obs == null ? ": no observation" : lv.hourly ? ", the hour's mean" : ", the latest reading");
+  const zeta = model ? model.zeta / M_PER_FT : null;
+  const cur = model
+    ? `<table class="s3d-table"><caption>Model surface current at the gauge, ${fmtHour(model.tCurrent)}</caption><thead><tr><th>to</th><th>${WIND_UNITS[WU].label}</th><th>deg</th></tr></thead>` +
+      `<tbody><tr>${cells(model.uv, "s3d-model")}</tr></tbody></table>`
+    : "";
+  table.innerHTML =
+    `<table class="s3d-table s3d-levels"><caption>${cap}</caption>` +
+    `<thead><tr><th></th><th>${unit} above MLLW</th><th>${unit} above MSL</th></tr></thead><tbody>` +
+    row("Observed", lv.obs, "s3d-meas") + row("Predicted", lv.pred, "") +
+    `<tr><th scope="row">Observed minus predicted</th><td></td>${n(lv.obs == null || lv.pred == null ? null : lv.obs - lv.pred, true)}</tr>` +
+    `<tr><th scope="row" class="s3d-model">Model (NECOFS)</th><td></td>${n(zeta, true)}</tr></tbody></table>${cur}` +
+    `<p class="note s3d-note">${st.level.predicted} MSL is mean sea level, 1983 to 2001, the seabed's zero. The model's level is above its own mean sea level, ` +
+    `which can differ from the gauge's. Current: the direction the water moves toward, degrees true; the gauge measures level only. ` +
+    `The gold surface is the gauge's level drawn flat, not a flood map: low ground behind a bank is covered whether or not water reaches it.</p>`;
+}
+
+function renderTable(st: MeterEntry, table: HTMLElement): void {
   const now = pane?.cellsNow();
   if (!now) {
     table.innerHTML = "";

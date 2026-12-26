@@ -30,7 +30,7 @@ log = logging.getLogger(__name__)
 
 REGISTRY = Path(os.environ.get("LHZN_BLUE_STATION_3D", Path(__file__).resolve().parents[3] / "stations" / "station-3d.json"))
 PREFIX = "stations/v1/3d/{id}/"
-BUDGET_S = 20 * 60  # every station's reads; two stations take 5 to 8 minutes
+BUDGET_S = 20 * 60  # every station's reads; the first two take 5 to 8 minutes, the next two about as long
 
 
 def load(path: Path | None = None) -> list[dict]:

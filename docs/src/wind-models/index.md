@@ -30,7 +30,7 @@ Sources: NOAA HRRR and NOAA GFS, read from the NOAA Open Data Dissemination Prog
   field compares their products, not one quantity.
 - **Readout:** a hover or tap gives both models' wind, direction (toward) and gust at that point, from the cells
   each map draws.
-- **Storage:** speeds are stored as one byte per component, in steps chosen per file from its strongest wind, so storm
+- **Storage:** speeds are stored as two bytes per component, in steps chosen per file from its strongest wind, so storm
   winds are not clipped; gusts as one byte over each file's own range.
 
 (wm-direction)=

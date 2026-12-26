@@ -17,7 +17,7 @@ import { CURRENTS_FLOOR, CURRENTS_KNOTS, CURRENTS_RAMP, CURRENTS_RAMP_DARK, CURR
 import { MEASURED_RAMP, MEASURED_RAMP_DARK, MEASURED_TOP } from "@lhzn-io/timecharts/measured-ramp";
 import { mapReady, mapTheme, onStyle } from "./map";
 import { compass as compass16, LIGHT_KT, windArrow } from "@lhzn-io/timecharts/wind-dir";
-import { gridMesh, Streamlets } from "./streamlets";
+import { gridMesh, rawLines, smoothLink, Streamlets } from "./streamlets";
 import { dualCells, dualMesh, pointLevels } from "./dual-cells";
 
 export type FieldKind = "sst" | "chl" | "kd490" | "currents" | "radar" | "wind" | "waves" | "wat" | "comfort";
@@ -51,6 +51,7 @@ export interface CurrentsField {
   t0: string;
   step: number;
   steps: number;
+  step_cms: number; // the steps the stored values are held in
   u: ArrayLike<number>[];
   v: ArrayLike<number>[];
   label: string;
@@ -286,17 +287,25 @@ async function unpack<H>(buf: ArrayBuffer): Promise<{ header: H; body: Uint8Arra
 export const decodeHistory = (buf: ArrayBuffer): Promise<RasterHistory> => unpack<RasterHistory["header"]>(buf);
 
 /** The currents forecast from a fields directory's currents.bin (see the jobs' fields.py: per time step one signed byte
- * per element for east, then for north, in steps of encoding.step_cms cm/s). */
+ * per element for east, then for north, in steps of encoding.step_cms cm/s; encoding.rest, where the file has it, adds
+ * what that rounding left in steps of step_cms / fine). */
 export async function loadCurrents(dir: string, init?: RequestInit): Promise<CurrentsField> {
   const res = await fetch(`${dir}currents.bin`, init);
   if (!res.ok) throw new Error(`currents: HTTP ${res.status}`);
-  type Head = Omit<CurrentsField, "u" | "v"> & { elements: number; encoding: { step_cms: number } };
+  type Head = Omit<CurrentsField, "u" | "v" | "step_cms"> & { elements: number; encoding: { step_cms: number; fine?: number; rest?: string } };
   const { header, body } = await unpack<Head>(await res.arrayBuffer());
   const n = header.elements;
-  const k = header.encoding.step_cms;
-  const part = (j: number, c: number) => Int16Array.from(new Int8Array(body.buffer, body.byteOffset + (2 * j + c) * n, n), (q) => q * k);
+  const { encoding, ...head } = header;
+  const k = encoding.step_cms;
+  const text = encoding.rest ? atob(encoding.rest) : "";
+  const fine = text ? encoding.fine! : 1;
+  const part = (j: number, c: number) => {
+    const at = (2 * j + c) * n;
+    const whole = new Int8Array(body.buffer, body.byteOffset + at, n);
+    return Float32Array.from(whole, (q, e) => (text ? ((q * fine + ((text.charCodeAt(at + e) << 24) >> 24)) * k) / fine : q * k));
+  };
   const steps = Array.from({ length: header.steps }, (_, j) => j);
-  return { ...header, u: steps.map((j) => part(j, 0)), v: steps.map((j) => part(j, 1)) };
+  return { ...head, step_cms: k / fine, u: steps.map((j) => part(j, 0)), v: steps.map((j) => part(j, 1)) };
 }
 
 /** The fields a point readout draws on: HRRR wind and NWPS waves (both on their model cells) and wind against tide. */
@@ -900,12 +909,13 @@ let flowAnimate = ((): boolean => {
 let flow: Streamlets | null = null;
 
 /** Tell the page how the currents and waves are drawn, so its link carries the choice ("flow=arrows", "anim=0",
- * "wshade=height", "wl=0", "raw=1"). */
+ * "wshade=height", "wl=0", "lines=smooth", "raw=1"). */
 function announceFlow(): void {
   const params: [string, string][] = flowMode === "arrows" ? [["flow", "arrows"]] : flowAnimate ? [] : [["anim", "0"]];
   if (waveShade === "height") params.push(["wshade", "height"]);
   if (!windLines) params.push(["wl", "0"]);
-  if (rawMode) params.push(["raw", "1"]);
+  if (smoothLines) params.push(["lines", "smooth"]);
+  if (rawReadouts) params.push(["raw", "1"]);
   if (cellEdges) params.push(["cells", "1"]);
   document.dispatchEvent(new CustomEvent("lhzn-flow", { detail: params }));
 }
@@ -916,10 +926,15 @@ function announceFlow(): void {
 type WaveShade = "height" | "period";
 let waveShade: WaveShade = new URLSearchParams(location.search).get("wshade") === "height" ? "height" : "period";
 let windLines = new URLSearchParams(location.search).get("wl") !== "0";
-/** Raw: no smoothing or interpolation anywhere on the map ("raw=1"; off by default). Lines and glyphs read their own
- * model cell's value rather than one interpolated between cells, and readouts give the model's nearest hour rather than
- * one interpolated between its hours. The shading is always each cell's own value. */
-let rawMode = new URLSearchParams(location.search).get("raw") === "1";
+/** Lines and glyphs read their own model cell's value (raw), or, smoothed ("lines=smooth"), one interpolated between
+ * cells. The shading is always each cell's own value. */
+let smoothLines = smoothLink();
+/** Readouts at the model's nearest hour rather than interpolated between its hours: a link's "raw=1" (which, before the
+ * lines were raw by default, drew them raw too). */
+const rawReadouts = new URLSearchParams(location.search).get("raw") === "1";
+/** Model currents held only in coarse steps: their lines stay smoothed (streamlets.ts, rawLines). */
+const coarseCurrents = (): boolean => active === "currents" && !!data.currents && !rawLines(data.currents.step_cms);
+const linesRaw = (): boolean => !smoothLines && !coarseCurrents();
 /** Cell edges: each model cell's outline (HRRR's and NWPS's grid cells, NECOFS's triangles or dual cells) in the map's
  * ink, faint, over the shading ("cells=1"; off by default), so the model's resolution can be read directly. */
 let cellEdges = new URLSearchParams(location.search).get("cells") === "1";
@@ -1058,9 +1073,11 @@ function paintWindLines(): void {
   windFlow.setField(spread(u, g.cell), spread(v, g.cell));
 }
 
-/** The no-smoothing switch: off by default, for a reader who wants every value exactly as the model has it. */
-function rawSwitch(): string {
-  return `<span class="field-range"><button type="button" data-raw aria-pressed="${rawMode}" title="No smoothing or interpolation: lines follow each model cell's own value, readouts give the model's nearest hour">raw</button></span>`;
+/** The smoothing switch, off by default: the lines follow each model cell's own value. */
+function smoothSwitch(): string {
+  if (coarseCurrents())
+    return `<span class="field-range"><button type="button" disabled aria-pressed="true" title="Smoothed: this file holds the currents in ${data.currents!.step_cms} cm/s steps, too coarse for the direction of slow water cell by cell">smoothed</button></span>`;
+  return `<span class="field-range"><button type="button" data-smooth aria-pressed="${smoothLines}" title="Interpolate the lines between cells; off, each follows its own cell's value and turns at the cells' edges">smoothed</button></span>`;
 }
 
 function flowSwitch(): string {
@@ -1068,7 +1085,7 @@ function flowSwitch(): string {
   const anim = flowMode === "lines"
     ? `<span class="field-range"><button type="button" data-anim aria-pressed="${flowAnimate}" title="Move the streamlets at the flow's own speed">${flowAnimate ? "pause" : "animate"}</button></span>` : "";
   const cells = `<span class="field-range"><button type="button" data-cells aria-pressed="${cellEdges}" title="Outline each model cell, to show the model's resolution">cells</button></span>`;
-  return `<span class="field-range" role="group" aria-label="Direction">${pick("lines", "lines", "Streamlines: direction along evenly spaced lines")}${pick("arrows", "arrows", "An arrow at each model element")}</span>${anim}${rawSwitch()}${cells}`;
+  return `<span class="field-range" role="group" aria-label="Direction">${pick("lines", "lines", "Streamlines: direction along evenly spaced lines")}${pick("arrows", "arrows", "An arrow at each model element")}</span>${anim}${flowMode === "lines" ? smoothSwitch() : ""}${cells}`;
 }
 
 const FLOW_NOTE = " Lines: streamlines through the model's triangles; marks move at the current's speed.";
@@ -1163,7 +1180,7 @@ function addCurrents(map: maplibregl.Map, m: CurrentsMesh, c: CurrentsField): vo
   if (flowMode === "lines") {
     map.setLayoutProperty("cur-arrows", "visibility", "none");
     flow = new Streamlets(map, m);
-    flow.setRaw(rawMode);
+    flow.setRaw(linesRaw());
     const light = mapTheme() === "light";
     flow.setStyle(light ? "#1c2a48" : "#f4f1e8", light ? "#fbf8f1" : "#10182a");
     flow.setAnimate(flowAnimate);
@@ -1412,7 +1429,7 @@ function addRadar(map: maplibregl.Map, r: RadarField): void {
     // only where the hour has a total with sound geometry, so no line bridges a gap or rests on a doubtful vector.
     map.setLayoutProperty("radar-arrows", "visibility", "none");
     flow = new Streamlets(map, radarMesh(r).mesh);
-    flow.setRaw(rawMode);
+    flow.setRaw(linesRaw());
     const light = mapTheme() === "light";
     flow.setStyle(light ? "#1c2a48" : "#f4f1e8", light ? "#fbf8f1" : "#10182a");
     flow.setAnimate(flowAnimate);
@@ -1609,7 +1626,7 @@ function addWind(map: maplibregl.Map, w: WindField): void {
     map.setLayoutProperty("wind-arrows", "visibility", "none");
     const light = mapTheme() === "light";
     const crests = new Streamlets(map, cellMesh(w.mesh, true).mesh, { mode: "crest", floor: 0.05, glyph: 3.28084 });
-    crests.setRaw(rawMode);
+    crests.setRaw(linesRaw());
     crests.setStyle(light ? "#1c2a48" : "#f4f1e8", light ? "#fbf8f1" : "#10182a", 0.5);
     crests.setAnimate(flowAnimate);
     waveFlow = crests;
@@ -1620,7 +1637,7 @@ function addWind(map: maplibregl.Map, w: WindField): void {
         windLineField = hw;
         // Light lines over the dark crests (and the reverse on the dark theme), so the two layers read apart.
         windFlow = new Streamlets(map, cellMesh(hw.mesh, false).mesh, { floor: 0.5, crossS: 2 });
-        windFlow.setRaw(rawMode);
+        windFlow.setRaw(linesRaw());
         windFlow.setStyle(light ? "#ffffff" : "#0b1424", light ? "#1c2a48" : "#f4f1e8", 0.55);
         windFlow.setAnimate(flowAnimate);
         paintWindLines();
@@ -1635,7 +1652,7 @@ function addWind(map: maplibregl.Map, w: WindField): void {
     const light = mapTheme() === "light";
     windLineField = w;
     windFlow = new Streamlets(map, cellMesh(w.mesh, false).mesh, { floor: 0.5, crossS: 2 });
-    windFlow.setRaw(rawMode);
+    windFlow.setRaw(linesRaw());
     windFlow.setStyle(light ? "#ffffff" : "#0b1424", light ? "#1c2a48" : "#f4f1e8", 0.55);
     windFlow.setAnimate(flowAnimate);
     announceFlow();
@@ -2165,7 +2182,7 @@ function speedsAt(w: WindField, t: number): Float32Array | null {
     const b = ts[i + 1];
     if (t < a.t || t > b.t) continue;
     const r0 = (t - a.t) / (b.t - a.t || 1);
-    const r = rawMode ? Math.round(r0) : r0;
+    const r = rawReadouts ? Math.round(r0) : r0;
     const ua = windUV(w, a.k);
     const ub = windUV(w, b.k);
     const out = new Float32Array(ua.u.length);
@@ -2199,7 +2216,7 @@ function currentKtAt(c: CurrentsField, t: number): Float32Array | null {
   const x = (t - s0) / c.step;
   const k = Math.floor(x);
   if (k < 0 || k + 1 >= c.u.length) return k === c.u.length - 1 && x === k ? Float32Array.from(c.u[k], (u, e) => (Math.hypot(u, c.v[k][e]) / 100) * 1.943844) : null;
-  const r = rawMode ? Math.round(x - k) : x - k;
+  const r = rawReadouts ? Math.round(x - k) : x - k;
   return Float32Array.from(c.u[k], (u, e) => {
     const a = Math.hypot(u, c.v[k][e]);
     return ((a + (Math.hypot(c.u[k + 1][e], c.v[k + 1][e]) - a) * r) / 100) * 1.943844;
@@ -2561,7 +2578,7 @@ function valueAt(pts: [number, number][], t: number): number {
   for (let i = 0; i + 1 < pts.length; i++) {
     const [ta, a] = pts[i];
     const [tb, b] = pts[i + 1];
-    if (t >= ta && t <= tb) return rawMode ? (t - ta <= tb - t ? a : b) : a + ((b - a) * (t - ta)) / (tb - ta || 1);
+    if (t >= ta && t <= tb) return rawReadouts ? (t - ta <= tb - t ? a : b) : a + ((b - a) * (t - ta)) / (tb - ta || 1);
   }
   return NaN;
 }
@@ -3548,12 +3565,11 @@ function renderPanel(fallback: HTMLElement): void {
       if (k !== (data.wind?.model ?? "nwps")) controls?.setWaveModel?.(k);
     }),
   );
-  panel.querySelector<HTMLButtonElement>("[data-raw]")?.addEventListener("click", () => {
-    rawMode = !rawMode;
-    for (const s of [flow, waveFlow, windFlow]) s?.setRaw(rawMode);
+  panel.querySelector<HTMLButtonElement>("[data-smooth]")?.addEventListener("click", () => {
+    smoothLines = !smoothLines;
+    for (const s of [flow, waveFlow, windFlow]) s?.setRaw(linesRaw());
     renderPanel(fallback);
     announceFlow();
-    refreshPopup();
   });
   panel.querySelector<HTMLButtonElement>("[data-cells]")?.addEventListener("click", () => {
     cellEdges = !cellEdges;

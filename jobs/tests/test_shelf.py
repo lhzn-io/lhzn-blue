@@ -1,6 +1,7 @@
 """The Northeast U.S. Shelf (shelf.py) and its tiles (tiles.py): the pyramid, the blob format, curvilinear quads, the
 averaged wide view, and a whole publish into a local tile store with stand-in model reads."""
 
+import gzip
 import json
 
 import numpy as np
@@ -37,9 +38,31 @@ def test_blob_roundtrip_and_step_for_fast_water():
     assert d["step_cms"] == 3 and d["index"] == "u16" and d["steps"] == 2 and d["verts"] == 3
     np.testing.assert_allclose(d["node_xy"], nodes, atol=1e-5)
     assert d["elements_ix"].tolist() == tri.tolist() and d["levels"].tolist() == [0, 3]
-    np.testing.assert_allclose(d["u"], np.nan_to_num(u), atol=0.015)
-    np.testing.assert_allclose(d["v"], v, atol=0.015)
+    np.testing.assert_allclose(d["u"], np.nan_to_num(u), atol=0.00076)  # half of 3 / 20 cm/s
+    np.testing.assert_allclose(d["v"], v, atol=0.00076)
     assert tiles.step_cms(np.array([0.5]), np.array([-2.0])) == 2
+
+
+def test_slow_water_keeps_its_direction_and_old_blobs_are_read():
+    nodes = np.array([[-70.0, 40.0], [-69.9, 40.0], [-69.95, 40.1]])
+    tri = np.array([[0, 1, 2]])
+    turn = np.radians(np.arange(0, 360, 7))[:, None]
+    u, v = 0.05 * np.sin(turn), 0.05 * np.cos(turn)  # 5 cm/s, all round
+    blob = tiles.encode(nodes, tri, [0], u, v)
+
+    def off(d):
+        return np.degrees(np.abs(np.angle(np.exp(1j * (np.arctan2(d["u"], d["v"]) - turn))))).max()
+
+    assert off(tiles.decode(blob)) < 1
+    raw = gzip.decompress(blob)
+    n = int.from_bytes(raw[4:8], "little")
+    head = json.loads(raw[8 : 8 + n])
+    del head["fine"]
+    text = json.dumps(head).encode()
+    text += b" " * (-(8 + len(text)) % 4)
+    old = raw[:4] + len(text).to_bytes(4, "little") + text + raw[8 + n : len(raw) - u.size * 2]
+    d = tiles.decode(gzip.compress(old))
+    assert np.abs(d["u"] - u).max() <= 0.0105 and 5 < off(d) < 20
 
 
 def test_subset_renumbers_nodes():

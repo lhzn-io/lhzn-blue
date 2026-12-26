@@ -6,9 +6,11 @@
  * travel, as a sailor sees them) with a short tick on the side the waves travel toward.
  *
  * What is drawn, and how it stays faithful to the model:
- * - The lines are traced through the model's own cells (triangles, or each grid cell as two triangles). Cell values
- *   are averaged to the nodes and interpolated linearly inside each triangle, so a line bends smoothly; it stops at the
- *   edge of the model's water and never crosses land or a gap. A triangle given NaN (a measured field's hour without a
+ * - The lines are traced through the model's own cells (triangles, or each grid cell as two triangles). By default
+ *   (setRaw) nothing is interpolated in space: each line follows its own triangle's value, so it turns at the edges of
+ *   the model's cells, and each glyph reads the cell it sits in. Smoothed, cell values are averaged to the nodes and
+ *   interpolated linearly inside each triangle, so a line bends between cells more finely than the model resolves.
+ *   Either way it stops at the edge of the model's water and never crosses land or a gap. A triangle given NaN (a measured field's hour without a
  *   value there) is a gap: lines stop at its edge, and it adds nothing to its nodes' averages.
  * - Lines are SEP_PX apart on screen (the paper: the spacing has an optimum on screen, so the drawing changes with
  *   scale), and closer, down to SEP_MIN_PX, where the model's own cells are smaller than that on screen. Dense lines
@@ -20,12 +22,17 @@
  *   the spacing says nothing about wavelength (a 4 s wave is about 25 m long, far below map scale). Along each crest,
  *   on the side the waves travel toward, a glyph gives the value at that point as a wind barb does: a bar per unit and
  *   a triangle per five (their Fig. 11: feet of significant height). Without a glyph scale, a short tick instead.
- * - Raw (setRaw): no interpolation in space. Each line follows its own triangle's value, so it turns at the edges of the
- *   model's cells, and each glyph reads the cell it sits in.
  *
  * Drawn on a 2D canvas over the map, in one ink, and rebuilt when the frame, the view or the size changes.
  */
 import type maplibregl from "maplibre-gl";
+
+/** The link's choice of lines smoothed between cells: "lines=smooth". Without it they are raw. */
+export const smoothLink = (): boolean => new URLSearchParams(location.search).get("lines") === "smooth";
+
+/** Whether currents stored in steps of `cms` cm/s may be drawn raw. In coarser steps (files written before 2026-12-27: 2
+ * cm/s or more) a slow current has only a few directions, so raw lines would show the rounding, not the model. */
+export const rawLines = (cms: number): boolean => cms <= 0.5;
 
 export interface FlowMesh {
   nodes: [number, number][];
@@ -211,7 +218,7 @@ export class Streamlets {
   private nv: Float32Array;
   private tu: Float32Array; // triangle values, for raw mode
   private tv: Float32Array;
-  private raw = false;
+  private raw = true;
   private readonly glyph: number;
   private hasField = false;
   private lines: Line[] = [];

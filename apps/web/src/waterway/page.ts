@@ -2051,11 +2051,13 @@ let pendingOffset: { at: number; scale: "hours" | "days" | "any" } | null = (() 
 })();
 
 /** How the currents and waves layers draw, as fields.ts last announced it (lhzn-flow): "flow=arrows" or "anim=0",
- * and for waves "wshade=height" and "wl=0" (no wind lines); "raw=1" for no smoothing; "cells=1" for the cells' edges. */
+ * and for waves "wshade=height" and "wl=0" (no wind lines); "lines=smooth"; "raw=1" for readouts
+ * at the model's nearest hour; "cells=1" for the cells' edges. */
 let flowLink: [string, string][] = [
   ...(LINK.get("flow") === "arrows" ? [["flow", "arrows"]] : LINK.get("anim") === "0" ? [["anim", "0"]] : []),
   ...(LINK.get("wshade") === "height" ? [["wshade", "height"]] : []),
   ...(LINK.get("wl") === "0" ? [["wl", "0"]] : []),
+  ...(LINK.get("lines") === "smooth" ? [["lines", "smooth"]] : []),
   ...(LINK.get("raw") === "1" ? [["raw", "1"]] : []),
   ...(LINK.get("cells") === "1" ? [["cells", "1"]] : []),
 ] as [string, string][];

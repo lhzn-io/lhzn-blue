@@ -18,7 +18,7 @@
  * Data: the tile store (jobs: shelf.py, tiles.py), served from its own host. latest.json names the current files and
  * indexes the NECOFS tiles; days.json lists the archived days, each with its own index.json. Each blob is gzip of
  * "LHZT", a uint32 header length, a JSON header, float32 node lon, lat pairs, the element node indices (uint16 or
- * uint32), a uint8 arrow level per element, then per step one int8 per element east and one north, in step_cms cm/s.
+ * uint32), a uint8 arrow level per element, then per step one int8 per element east and one north (see shelf-tiles.ts).
  *
  * Measured currents: on archived days that have them (jobs: shelf_obs.py), the OOI Pioneer Array's moorings as gold
  * rings filled by measured speed with a gold arrow, the same on both maps, at the chosen depth; each caption gives its
@@ -44,7 +44,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import maplibregl from "maplibre-gl";
 import type { Feature, FeatureCollection } from "geojson";
 import { BASEMAP_STYLES } from "./basemap";
-import { Streamlets, type FlowMesh } from "./streamlets";
+import { rawLines, smoothLink, Streamlets, type FlowMesh } from "./streamlets";
 import { openSection, type SectionContext } from "./shelf-section";
 import { gunzip, parse, parseValues, tileBounds, type Cells, type Vals } from "./shelf-tiles";
 
@@ -584,6 +584,16 @@ let animate = ((): boolean => {
   }
 })();
 
+/** Lines smoothed between cells ("lines=smooth"); by default each follows its own cell's value. */
+let smooth = smoothLink();
+/** Whether the panel's lines follow each cell's own value: not where a file in view holds only coarse steps. */
+const rawPanel = (p: Panel) => !smooth && p.flowOf.every((c) => rawLines(c.k));
+/** The caption's note where the lines stay smoothed though the reader has not asked for it. */
+const coarseNote = (p: Panel): string => {
+  const k = smooth || !shown.has("lines") || !p.map ? 0 : Math.max(0, ...flowBlobs(p).map((c) => c.k));
+  return rawLines(k) ? "" : `; lines smoothed: stored in ${k} cm/s steps`;
+};
+
 /** The panel's streamlines at the current frame: a new mesh when the blobs drawn change, else only the vectors. */
 function drawFlow(p: Panel): void {
   if (p.map?.getLayer("arrows"))
@@ -604,6 +614,7 @@ function drawFlow(p: Panel): void {
     styleFlow(p);
     p.flow.setAnimate(animate);
   }
+  p.flow.setRaw(rawPanel(p));
   const j = stepOf(p);
   if (j < 0) return p.flow.setField(null, null);
   const g = p.flowMesh;
@@ -831,6 +842,7 @@ function writeUrl(): void {
   if (depth) q.set("depth", String(depth));
   if (field !== "currents") q.set("field", field);
   if (!animate) q.set("anim", "0");
+  if (smooth) q.set("lines", "smooth");
   if (!diffSteps) q.set("smooth", "1");
   const s = q.toString().replace(/%2C/g, ",");
   const url = `${location.pathname}${s ? `?${s}` : ""}${location.hash}`;
@@ -1091,6 +1103,16 @@ function wireLayers(): void {
     for (const p of panels) p.flow?.setAnimate(animate);
     writeUrl();
   });
+  const soft = $("smooth") as HTMLInputElement;
+  soft.checked = smooth;
+  soft.addEventListener("change", () => {
+    smooth = soft.checked;
+    for (const p of panels) {
+      p.flow?.setRaw(rawPanel(p));
+      p.cap.innerHTML = caption(p);
+    }
+    writeUrl();
+  });
   const steps = $("steps") as HTMLInputElement;
   steps.checked = diffSteps;
   steps.addEventListener("change", () => {
@@ -1101,8 +1123,10 @@ function wireLayers(): void {
   });
   const show = () => {
     for (const b of boxes) b.checked = shown.has(b.value as Layer);
-    anim.disabled = !shown.has("lines");
-    anim.parentElement!.classList.toggle("sh-off", !shown.has("lines"));
+    for (const b of [anim, soft]) {
+      b.disabled = !shown.has("lines");
+      b.parentElement!.classList.toggle("sh-off", !shown.has("lines"));
+    }
     $("key").classList.toggle("sh-off", !shown.has("color")); // the key, faint while the colors are off
   };
   show();
@@ -1451,7 +1475,7 @@ function caption(p: Panel): string {
     sub = `${p.unit}, ${nf.format(n)} in view${loading ? "; loading" : ""}`;
   } else if (lod === "native") sub = "averaged to DOPPIO cells; loading triangles";
   else sub = `averaged to DOPPIO cells${arrowsInstead(p) ? ", arrows" : ""}; zoom in${tooMany ? " further" : ""} for ${shown.has("lines") ? "streamlines" : "triangles"}`;
-  return `<span class="cap-label">${p.label}</span><span class="cap-sub">${sub}</span>${scoreLine(p)}`;
+  return `<span class="cap-label">${p.label}</span><span class="cap-sub">${sub}${coarseNote(p)}</span>${scoreLine(p)}`;
 }
 
 /** The panel's model against the day's moorings at the chosen depth: its vector RMS difference over their hours. */

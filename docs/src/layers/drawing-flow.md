@@ -7,8 +7,14 @@ fixed screen distance ({ref}`Ware, Kelley and Pilar, 2014 <ref-ware2014improving
 
 ## Streamlines (currents)
 
-- Lines follow the NECOFS triangles, or grid cells split into triangle pairs. Node values average the adjacent
-  cells; values inside a triangle interpolate linearly. A line stops at the model's water edge.
+- Lines follow the NECOFS triangles, or grid cells split into triangle pairs. Each line takes the value of the cell
+  it is in, so it turns at the cells' edges and shows the model's own resolution. A line stops at the model's water
+  edge.
+- "Smoothed" interpolates instead: node values average the adjacent cells, and values inside a triangle are linear. The
+  lines then bend between cells more finely than the model resolves.
+- Currents files written before 2026-12-27 hold each component in steps of 2 cm/s or more (5 cm/s where a file reaches
+  the Gulf Stream). A 2 cm/s step turns a 5 cm/s current by up to 16 degrees, so their lines stay smoothed. Later
+  files use steps one twentieth of that: 0.1 to 0.25 cm/s.
 - Lines are placed by the {ref}`Jobard and Lefer (1997) <ref-jobard1997evenly>` method, 44 px apart, or as close as
   22 px where model cells are smaller on screen. Denser lines indicate a finer mesh.
 - Streamlets sit at even travel-time intervals, so they bunch where flow is slow. Animated, they move at flow speed

@@ -28,7 +28,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import maplibregl from "maplibre-gl";
 import type { Feature, FeatureCollection } from "geojson";
 import { BASEMAP_STYLES } from "./basemap";
-import { Streamlets, type FlowMesh } from "./streamlets";
+import { smoothLink, Streamlets, type FlowMesh } from "./streamlets";
 import { gunzip, parse, parseValues, tileBounds, type Cells, type Vals } from "./shelf-tiles";
 
 const TILES = import.meta.env.DEV ? "/tiles/shelf/v1/" : "https://tiles.lhzn.blue/shelf/v1/";
@@ -342,6 +342,9 @@ let animate = ((): boolean => {
   }
 })();
 
+/** Lines smoothed between cells ("lines=smooth"); by default each follows its own cell's value. */
+let smooth = smoothLink();
+
 /** Wind lines as on the Sound's wind models page: light with a dark rim (dark on the dark theme), so wind never reads
  * as the currents' ink. */
 function styleFlow(p: Panel): void {
@@ -365,6 +368,7 @@ function drawFlow(p: Panel): void {
     p.flowOf = blobs;
     p.flow = new Streamlets(p.map!, p.flowMesh.mesh, { floor: 0.5, crossS: 2 }); // m/s, the Sound's wind settings
     styleFlow(p);
+    p.flow.setRaw(!smooth);
     p.flow.setAnimate(animate);
   }
   const j = stepOf(p);
@@ -833,7 +837,11 @@ function wireLayers(): void {
   const anim = $("anim") as HTMLInputElement;
   const animLabel = anim.closest("label")!;
   anim.checked = animate;
-  const sync = () => animLabel.classList.toggle("sh-off", !shown.has("lines"));
+  const soft = $("smooth") as HTMLInputElement;
+  soft.checked = smooth;
+  const sync = () => {
+    for (const l of [animLabel, soft.closest("label")!]) l.classList.toggle("sh-off", !shown.has("lines"));
+  };
   for (const box of $("layers").querySelectorAll<HTMLInputElement>("input[value]")) {
     const l = box.value as Layer;
     box.checked = shown.has(l);
@@ -860,6 +868,14 @@ function wireLayers(): void {
     const u = new URL(location.href);
     if (animate) u.searchParams.delete("anim");
     else u.searchParams.set("anim", "0");
+    history.replaceState(null, "", u);
+  });
+  soft.addEventListener("change", () => {
+    smooth = soft.checked;
+    for (const p of panels) p.flow?.setRaw(!smooth);
+    const u = new URL(location.href);
+    if (smooth) u.searchParams.set("lines", "smooth");
+    else u.searchParams.delete("lines");
     history.replaceState(null, "", u);
   });
   sync();

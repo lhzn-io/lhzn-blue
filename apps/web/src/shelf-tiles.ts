@@ -3,7 +3,7 @@
  *
  * - A cells blob: gzip of "LHZT", a uint32 header length, a JSON header, float32 node lon, lat pairs, the element node
  *   indices (uint16 or uint32), a uint8 arrow level per element, then per step one int8 per element east and one north,
- *   in step_cms cm/s.
+ *   in step_cms cm/s; then, where the header has "fine", the same again in step_cms / fine cm/s, to add to it.
  * - A value blob: gzip of "LHZS", a uint32 header length, a JSON header, then per field one uint8 per step and element
  *   (255: none), then per static field one little-endian uint16 per element (65535: none).
  * - Tiles: Web Mercator z/x/y keys; a pack holds them one after another, read by HTTP range.
@@ -20,7 +20,7 @@ export interface Cells {
   cy: Float32Array;
   steps: number;
   k: number; // cm/s per unit
-  q: Int8Array; // per step: m east, then m north
+  q: Int8Array | Int16Array; // per step: m east, then m north
 }
 
 /** A value blob: scalar fields for the elements of the cells blob with the same key, in its order. */
@@ -39,7 +39,7 @@ export async function gunzip(buf: ArrayBuffer): Promise<Uint8Array> {
 export function parse(raw: Uint8Array): Cells {
   if (String.fromCharCode(...raw.subarray(0, 4)) !== "LHZT") throw new Error("not a tile");
   const n = new DataView(raw.buffer, raw.byteOffset).getUint32(4, true);
-  const h = JSON.parse(new TextDecoder().decode(raw.subarray(8, 8 + n))) as { nodes: number; elements: number; verts: number; steps: number; step_cms: number; index: string };
+  const h = JSON.parse(new TextDecoder().decode(raw.subarray(8, 8 + n))) as { nodes: number; elements: number; verts: number; steps: number; step_cms: number; fine?: number; index: string };
   let off = raw.byteOffset + 8 + n;
   const take = (bytes: number) => {
     const b = raw.buffer.slice(off, off + bytes); // a copy, aligned for the typed arrays
@@ -50,7 +50,13 @@ export function parse(raw: Uint8Array): Cells {
   const big = h.index === "u32";
   const elems = big ? new Uint32Array(take(h.elements * h.verts * 4)) : new Uint16Array(take(h.elements * h.verts * 2));
   const levels = new Uint8Array(take(h.elements));
-  const q = new Int8Array(take(h.steps * 2 * h.elements));
+  const whole = new Int8Array(take(h.steps * 2 * h.elements));
+  const fine = h.fine ?? 1;
+  let q: Int8Array | Int16Array = whole;
+  if (fine > 1) {
+    const rest = new Int8Array(take(whole.length));
+    q = Int16Array.from(whole, (x, i) => x * fine + rest[i]);
+  }
   const cx = new Float32Array(h.elements);
   const cy = new Float32Array(h.elements);
   for (let i = 0; i < h.elements; i++) {
@@ -68,7 +74,7 @@ export function parse(raw: Uint8Array): Cells {
     cx[i] = x / k;
     cy[i] = y / k;
   }
-  return { m: h.elements, verts: h.verts, nodes, elems, levels, cx, cy, steps: h.steps, k: h.step_cms, q };
+  return { m: h.elements, verts: h.verts, nodes, elems, levels, cx, cy, steps: h.steps, k: h.step_cms / fine, q };
 }
 
 export function parseValues(raw: Uint8Array): Vals {

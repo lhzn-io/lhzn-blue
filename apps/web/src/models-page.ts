@@ -23,7 +23,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import maplibregl from "maplibre-gl";
 import type { Feature, FeatureCollection } from "geojson"; // types that come with maplibre-gl
 import { dualCells, pointLevels } from "./dual-cells";
-import { Streamlets, gridMesh, type FlowMesh } from "./streamlets";
+import { Streamlets, gridMesh, smoothLink, type FlowMesh } from "./streamlets";
 import { BASEMAP_STYLES } from "./basemap";
 
 const DATA = "/data/v1";
@@ -37,8 +37,8 @@ const ARROW = { light: "#1c2a48", dark: "#f4f1e8" };
 const PLAY_MS = 900;
 const VIEW_MODE: "wind" | "waves" = new URLSearchParams(location.search).get("view") === "waves" ? "waves" : "wind";
 const WAVES = VIEW_MODE === "waves";
-/** Raw ("raw=1"): the crests and their glyphs read each cell's own value, with no interpolation between cells. */
-let RAW = new URLSearchParams(location.search).get("raw") === "1";
+/** The lines, crests and glyphs read each cell's own value, or ("lines=smooth") one interpolated between cells. */
+let SMOOTH = smoothLink();
 /** Wind: streamlines through each model's own cells (the default), or an arrow per cell ("dir=arrows"). */
 let ARROWS = new URLSearchParams(location.search).get("dir") === "arrows";
 /** The wind lines' marks move, as on the Sound's map, unless the link says "anim=0" or the reader asks for reduced
@@ -472,7 +472,7 @@ function drawLines(p: Panel): void {
     p.crest.setStyle(light ? "#ffffff" : "#0b1424", light ? "#1c2a48" : "#f4f1e8", 0.55);
     p.crest.setAnimate(ANIMATE);
   }
-  p.crest.setRaw(RAW);
+  p.crest.setRaw(!SMOOTH);
   setCrests(p);
 }
 
@@ -572,7 +572,7 @@ const GLYPH_KEY =
   `<svg viewBox="0 0 12 10" width="12" height="10" aria-hidden="true"><path d="M1 9h10M6 9V4" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>1 ft ` +
   `<svg viewBox="0 0 12 10" width="12" height="10" aria-hidden="true"><path d="M1 9h10" stroke="currentColor" stroke-width="1.2"/><path d="M3.5 9L6 2.5 8.5 9z" fill="currentColor"/></svg>5 ft</span>`;
 
-let rawButton: HTMLSpanElement | null = null; // the raw switch, kept across legend redraws
+let smoothButton: HTMLSpanElement | null = null; // the smoothing switch, kept across legend redraws
 
 function legend(): void {
   if (WAVES) {
@@ -598,7 +598,7 @@ function legend(): void {
         legend();
         setFrame(frame);
       });
-    if (rawButton) $("key").append(rawButton);
+    if (smoothButton) $("key").append(smoothButton);
     return;
   }
   const steps = [0, 5, 10, 15, 20, 25, 30, 35];
@@ -621,7 +621,7 @@ function legend(): void {
       footText();
       for (const p of panels) drawLines(p);
     });
-  if (rawButton) $("key").append(rawButton);
+  if (smoothButton) $("key").append(smoothButton);
 }
 
 /** The note under the maps: how the direction is drawn. */
@@ -760,28 +760,27 @@ async function main(): Promise<void> {
     });
     $("play").addEventListener("click", () => setPlaying($("play").getAttribute("aria-pressed") !== "true"));
     {
-      // The no-smoothing switch (off by default), carried in the link as "raw=1".
-      const raw = document.createElement("button");
-      raw.type = "button";
-      raw.id = "raw";
-      raw.textContent = "raw";
-      raw.title = WAVES
-        ? "No smoothing or interpolation: the crests and glyphs read each model cell's own value"
-        : "No interpolation: each line reads its own cell's value and turns only at the cell's edges";
-      raw.setAttribute("aria-pressed", String(RAW));
-      raw.addEventListener("click", () => {
-        RAW = !RAW;
-        raw.setAttribute("aria-pressed", String(RAW));
-        for (const p of panels) p.crest?.setRaw(RAW);
+      // The smoothing switch (off by default), carried in the link as "lines=smooth".
+      const soft = document.createElement("button");
+      soft.type = "button";
+      soft.id = "smooth";
+      soft.textContent = "smoothed";
+      soft.title = `Interpolate the ${WAVES ? "crests and glyphs" : "lines"} between cells; off, each follows its own cell's value and turns at the cells' edges`;
+      soft.setAttribute("aria-pressed", String(SMOOTH));
+      soft.addEventListener("click", () => {
+        SMOOTH = !SMOOTH;
+        soft.setAttribute("aria-pressed", String(SMOOTH));
+        for (const p of panels) p.crest?.setRaw(!SMOOTH);
         const u = new URL(location.href);
-        if (RAW) u.searchParams.set("raw", "1");
-        else u.searchParams.delete("raw");
+        u.searchParams.delete("raw"); // links from before the lines were raw by default
+        if (SMOOTH) u.searchParams.set("lines", "smooth");
+        else u.searchParams.delete("lines");
         history.replaceState(null, "", u);
       });
-      rawButton = document.createElement("span");
-      rawButton.className = "field-range";
-      rawButton.append(raw);
-      $("key").append(rawButton);
+      smoothButton = document.createElement("span");
+      smoothButton.className = "field-range";
+      smoothButton.append(soft);
+      $("key").append(smoothButton);
     }
     setPlaying(false);
   }

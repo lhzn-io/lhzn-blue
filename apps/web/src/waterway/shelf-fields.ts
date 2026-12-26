@@ -82,9 +82,9 @@ export async function shelfCurrents(): Promise<{ mesh: CurrentsMesh; currents: C
   const n = triangles.length;
   const steps = Math.min(c.steps, d.steps);
   const comp = (s: number, part: 0 | 1) => {
-    const out = new Int16Array(n);
+    const out = new Float32Array(n);
     const base = (2 * s + part) * c.m;
-    for (let j = 0; j < n; j++) out[j] = Math.round(c.q[base + cellOf[j]] * c.k);
+    for (let j = 0; j < n; j++) out[j] = c.q[base + cellOf[j]] * c.k;
     return out;
   };
   const idx = Array.from({ length: steps }, (_, s) => s);
@@ -94,6 +94,7 @@ export async function shelfCurrents(): Promise<{ mesh: CurrentsMesh; currents: C
       t0: d.t0,
       step: d.step,
       steps,
+      step_cms: c.k,
       u: idx.map((s) => comp(s, 0)),
       v: idx.map((s) => comp(s, 1)),
       label: "DOPPIO",

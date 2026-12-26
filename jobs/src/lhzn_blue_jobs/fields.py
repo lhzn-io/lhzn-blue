@@ -18,8 +18,9 @@ Published layout (under ``<root>/v1/fields/``):
   from ``t0``: a model forecast, labelled as one. Gzipped; inside, ``LHZF``, a little-endian uint32 header length, a
   JSON header (the forecast's times, source and labels), then per time step one signed byte per element for the
   eastward component and then one for the northward, in steps of ``CURRENT_STEP_CMS`` cm/s (to 254 cm/s either way;
-  the Sound's fastest modelled surface current is about 230). About 0.85 MB gzipped, against 1.4 MB for the same
-  forecast as JSON in whole cm/s.
+  the Sound's fastest modelled surface current is about 230). ``encoding.rest`` in the header holds what that rounding
+  left, in the same order: signed bytes in steps of ``step_cms / fine``, base64. It sits in the header so a reader of
+  the bytes after it, as they were before 2026-12-27, still reads them.
 - ``sst-90d.bin``, ``chl-90d.bin``, ``kd490-90d.bin``: the last 90 days of each raster, one frame per UTC day (the
   composite at the day's end, or now for today), for playing the recent past. Gzipped; inside, ``LHZF``, a
   little-endian uint32 header length, a JSON header (grid, days, encoding, sources), then per frame one byte per
@@ -32,6 +33,7 @@ Published layout (under ``<root>/v1/fields/``):
 
 from __future__ import annotations
 
+import base64
 import gzip
 import json
 import logging
@@ -41,7 +43,7 @@ from datetime import date, datetime, time, timedelta, timezone
 import numpy as np
 import pandas as pd
 
-from . import coastwatch_guard, ledger, outages
+from . import coastwatch_guard, ledger, outages, tiles
 from .build import SCHEMA, Store, iso, now_utc
 
 log = logging.getLogger(__name__)
@@ -60,7 +62,7 @@ RASTERS = {
 CURRENT_HOURS_BACK = 24
 CURRENT_HOURS_AHEAD = 72
 CURRENT_STEP_HOURS = 2
-CURRENT_STEP_CMS = 2  # currents.bin's step: within 1 cm/s (0.02 kt) of the model's value
+CURRENT_STEP_CMS = 2  # currents.bin's coarse step; with the rest (tiles.FINE), within 0.05 cm/s of the model's value
 ARROW_LEVELS = 6
 ARROW_CELL_DEG = 0.08  # level 0: one arrow per 0.08 degree cell; each level halves the cell
 HISTORY_DAYS = 90
@@ -211,12 +213,14 @@ def decode_history(blob: bytes) -> tuple[dict, list[tuple[np.ndarray, np.ndarray
 
 def encode_currents(data: dict) -> bytes:
     """A currents forecast (as currents() returns it, in cm/s) as currents.bin; see the module's layout."""
-    q = lambda a: np.clip(np.round(np.asarray(a, dtype=np.float64) / CURRENT_STEP_CMS), -127, 127).astype(np.int8)  # noqa: E731
+    whole, rest = tiles.split(np.stack([data["u"], data["v"]], axis=1), CURRENT_STEP_CMS)
     header = {k: x for k, x in data.items() if k not in ("u", "v")}
-    header["encoding"] = {"step_cms": CURRENT_STEP_CMS, "type": "int8", "order": "per time step: east, then north"}
+    header["encoding"] = {
+        "step_cms": CURRENT_STEP_CMS, "type": "int8", "order": "per time step: east, then north",
+        "fine": tiles.FINE, "rest": base64.b64encode(rest.tobytes()).decode(),
+    }
     head = json.dumps(header, separators=(",", ":")).encode()
-    body = np.stack([q(data["u"]), q(data["v"])], axis=1).tobytes()
-    return gzip.compress(MAGIC + struct.pack("<I", len(head)) + head + body, compresslevel=9, mtime=0)
+    return gzip.compress(MAGIC + struct.pack("<I", len(head)) + head + whole.tobytes(), compresslevel=9, mtime=0)
 
 
 def decode_currents(blob: bytes) -> dict:
@@ -227,8 +231,11 @@ def decode_currents(blob: bytes) -> dict:
     (n,) = struct.unpack("<I", raw[4:8])
     data = json.loads(raw[8 : 8 + n])
     q = np.frombuffer(raw, dtype=np.int8, offset=8 + n).reshape(int(data["steps"]), 2, int(data["elements"]))
-    step = data["encoding"]["step_cms"]
-    data["u"], data["v"] = q[:, 0].astype(np.float64) * step, q[:, 1].astype(np.float64) * step
+    enc = data["encoding"]
+    text = enc.pop("rest", None)
+    rest = np.frombuffer(base64.b64decode(text), dtype=np.int8).reshape(q.shape) if text else None
+    uv = tiles.join(q, rest, enc["step_cms"], enc.get("fine", tiles.FINE))
+    data["u"], data["v"] = uv[:, 0], uv[:, 1]
     return data
 
 
@@ -356,7 +363,7 @@ def currents(end: datetime | None = None, bbox: list[float] = BBOX, step_hours: 
         "arrow_levels": ARROW_LEVELS,
     }
     times = pd.DatetimeIndex(ds["time"].values).tz_localize("UTC")  # forcingkit returns naive UTC
-    to_cm = lambda a: np.where(np.isfinite(a), np.round(a * 100.0), 0).astype(int)  # noqa: E731
+    to_cm = lambda a: np.where(np.isfinite(a), np.round(np.asarray(a, dtype=np.float64) * 100.0, 2), 0.0)  # noqa: E731
     data = {
         "schema": SCHEMA,
         "kind": "currents",

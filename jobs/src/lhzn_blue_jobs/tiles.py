@@ -7,12 +7,15 @@ named by run; `latest.json` (written last, cached for minutes) names the current
 
 Blob layout (one gzip member, little-endian), shared by a tile and a whole-domain file:
 
-    "LHZT", uint32 n, n bytes of JSON {nodes, elements, verts, steps, step_cms, index: "u16"|"u32"}, then
+    "LHZT", uint32 n, n bytes of JSON {nodes, elements, verts, steps, step_cms, fine, index: "u16"|"u32"}, then
     float32 node lon, lat pairs (nodes * 2); the element node indices (elements * verts, uint16 or uint32);
-    uint8 arrow level per element; then per time step one int8 per element east, then one north, in step_cms cm/s.
+    uint8 arrow level per element; then per time step one int8 per element east, then one north, in step_cms cm/s;
+    then the same again in step_cms / fine cm/s, what the first part's rounding left. The value is the sum.
 
 `step_cms` is chosen per blob so the fastest current in it fits int8 (2 cm/s for nearly all; more in the Bay of
-Fundy's tidal races and the Gulf Stream's core), so nothing is clipped.
+Fundy's tidal races and the Gulf Stream's core), so nothing is clipped. The first part alone (all that files written
+before 2026-12-27 hold, with no "fine") leaves a slow current only a few directions: at 5 cm/s its rounding turns it by
+up to 16 degrees. With the second part, under 1 degree. A reader of the first part alone is still right to half a step.
 
 Tiles are Web Mercator z/x/y tiles holding the elements whose centers fall in them, split into their four children
 while they hold more than MAX_TILE_ELEMENTS (down to MAX_ZOOM), so a tile stays small where a mesh is fine.
@@ -37,6 +40,7 @@ BASE_ZOOM = 8
 MAX_ZOOM = 13
 MAX_TILE_ELEMENTS = 6000
 DEFAULT_STEP_CMS = 2
+FINE = 20  # the second part's steps in one of the first's: 0.1 cm/s where step_cms is 2
 
 
 # ---------------------------------------------------------------------------------------------
@@ -84,6 +88,21 @@ def step_cms(u_ms: np.ndarray, v_ms: np.ndarray) -> int:
     return max(DEFAULT_STEP_CMS, int(np.ceil(peak / 127.0)))
 
 
+def split(x, step: float) -> tuple[np.ndarray, np.ndarray]:
+    """Values as two int8 parts: whole steps, and what is left in FINEths of a step (-FINE/2 to FINE/2). NaN is zero;
+    beyond 127 steps a value is held at 127."""
+    t = np.clip(np.round(np.nan_to_num(np.asarray(x, dtype=np.float64)) * FINE / step), -127 * FINE, 127 * FINE).astype(np.int16)
+    whole = np.round(t / FINE).astype(np.int8)
+    return whole, (t - whole.astype(np.int16) * FINE).astype(np.int8)
+
+
+def join(whole: np.ndarray, rest: np.ndarray | None, step: float, fine: int = FINE) -> np.ndarray:
+    """The values split() took apart; `rest` is None for a file without the second part."""
+    if rest is None:
+        return whole.astype(np.float64) * step
+    return (whole.astype(np.int16) * fine + rest) * (step / fine)
+
+
 def encode(nodes: np.ndarray, elements: np.ndarray, levels: np.ndarray, u_ms: np.ndarray, v_ms: np.ndarray) -> bytes:
     """One blob: nodes (n, 2) lon, lat; elements (m, verts) node indices; levels (m,) arrow levels; u, v (steps, m)
     in m/s (NaN as zero)."""
@@ -95,16 +114,17 @@ def encode(nodes: np.ndarray, elements: np.ndarray, levels: np.ndarray, u_ms: np
     k = step_cms(u_ms, v_ms)
     big = nodes.shape[0] > 65535
     head = json.dumps(
-        {"nodes": int(nodes.shape[0]), "elements": int(m), "verts": int(elements.shape[1]), "steps": int(steps), "step_cms": k, "index": "u32" if big else "u16"},
+        {"nodes": int(nodes.shape[0]), "elements": int(m), "verts": int(elements.shape[1]), "steps": int(steps), "step_cms": k, "fine": FINE, "index": "u32" if big else "u16"},
         separators=(",", ":"),
     ).encode()
-    q = lambda a: np.clip(np.round(np.nan_to_num(np.asarray(a, dtype=np.float64)) * 100.0 / k), -127, 127).astype(np.int8)  # noqa: E731
+    (u, du), (v, dv) = (split(np.asarray(a, dtype=np.float64) * 100.0, k) for a in (u_ms, v_ms))
     body = b"".join(
         [
             nodes.tobytes(),
             elements.astype(np.uint32 if big else np.uint16).tobytes(),
             np.asarray(levels, dtype=np.uint8).tobytes(),
-            np.stack([q(u_ms), q(v_ms)], axis=1).tobytes(),  # (steps, 2, m)
+            np.stack([u, v], axis=1).tobytes(),  # (steps, 2, m)
+            np.stack([du, dv], axis=1).tobytes(),
         ]
     )
     return gzip.compress(MAGIC + struct.pack("<I", len(head)) + head + body, compresslevel=9, mtime=0)
@@ -125,9 +145,12 @@ def decode(blob: bytes) -> dict:
     off += elements.nbytes
     levels = np.frombuffer(raw, np.uint8, h["elements"], off)
     off += levels.nbytes
-    q = np.frombuffer(raw, np.int8, h["steps"] * 2 * h["elements"], off).reshape(h["steps"], 2, h["elements"])
-    k = h["step_cms"] / 100.0
-    return {**h, "node_xy": nodes, "elements_ix": elements, "levels": levels, "u": q[:, 0] * k, "v": q[:, 1] * k}
+    shape = (h["steps"], 2, h["elements"])
+    size = int(np.prod(shape))
+    q = np.frombuffer(raw, np.int8, size, off).reshape(shape)
+    rest = np.frombuffer(raw, np.int8, size, off + size).reshape(shape) if h.get("fine") else None
+    uv = join(q, rest, h["step_cms"], h.get("fine", FINE)) / 100.0
+    return {**h, "node_xy": nodes, "elements_ix": elements, "levels": levels, "u": uv[:, 0], "v": uv[:, 1]}
 
 
 def encode_values(fields: dict[str, np.ndarray]) -> bytes:

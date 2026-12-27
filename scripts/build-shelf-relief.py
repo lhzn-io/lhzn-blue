@@ -65,7 +65,11 @@ def export(name: str, bounds, nx: int, ny: int) -> np.ndarray:
         "bbox": f"{w - dx / 2},{s - dy / 2},{e + dx / 2},{n + dy / 2}", "bboxSR": 4326, "imageSR": 4326,
         "size": f"{nx},{ny}", "format": "tiff", "pixelType": "F32", "noData": -99999,
         "interpolation": "RSP_BilinearInterpolation", "f": "image",
+        # Without this the service widens the box to the image's own proportions wherever a pixel is not square in
+        # degrees, as on the 1 km grid.
+        "adjustAspectRatio": "false",
     }
+    check_extent(name, params)
     for attempt in range(4):
         r = requests.get(SERVICE.format(name=name), params=params, headers=HEADERS, timeout=300)
         if r.ok and r.headers.get("content-type", "").startswith("image/tiff"):
@@ -78,6 +82,18 @@ def export(name: str, bounds, nx: int, ny: int) -> np.ndarray:
         raise RuntimeError(f"{name}: got {a.shape}, asked {(ny, nx)}")
     a[(a <= -11000) | (a >= 9000) | ~np.isfinite(a)] = np.nan
     return a[::-1].copy()
+
+
+def check_extent(name: str, params: dict) -> None:
+    """Stop unless the service's image covers the box asked for, to half a cell."""
+    r = requests.get(SERVICE.format(name=name), params={**params, "f": "json"}, headers=HEADERS, timeout=120)
+    r.raise_for_status()
+    got = [r.json()["extent"][k] for k in ("xmin", "ymin", "xmax", "ymax")]
+    want = [float(v) for v in params["bbox"].split(",")]
+    nx, ny = (int(v) for v in params["size"].split(","))
+    half = ((want[2] - want[0]) / nx / 2, (want[3] - want[1]) / ny / 2) * 2
+    if any(abs(g - w) > h for g, w, h in zip(got, want, half)):
+        raise RuntimeError(f"{name}: the image covers {got}, asked {want}")
 
 
 def quantise(z: np.ndarray) -> tuple[np.ndarray, float]:

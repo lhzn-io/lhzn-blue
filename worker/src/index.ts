@@ -10,6 +10,7 @@
 
 import buoys from "../../stations/stations.json";
 import shore from "../../stations/shore.json";
+import usgsTidal from "../../stations/usgs-tidal.json";
 import airports from "../../stations/asos.json";
 import rivers from "../../stations/rivers.json";
 import plotPages from "../../apps/web/src/waterway/plot-pages.json";
@@ -140,7 +141,7 @@ async function data(req: Request, env: Env, path: string): Promise<Response> {
 // observations).
 const ids = (...files: { stations: { id: string }[] }[]) => new Set(files.flatMap((f) => f.stations.map((s) => s.id.toLowerCase())));
 const WATERWAYS: Record<string, Set<string> | null> = {
-  "long-island-sound": ids(buoys, shore, airports, { stations: shore.meters }),
+  "long-island-sound": ids(buoys, shore, airports, { stations: shore.meters }, { stations: usgsTidal.gauges }),
   "piscataqua-region": null,
   "northeast-shelf/observations": null,
 };

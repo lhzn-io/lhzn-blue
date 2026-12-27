@@ -1098,6 +1098,13 @@ input[type="range"]:not(.tl-range):focus-visible { outline: 1px dotted var(--dim
 .ph-info { font: italic 600 9px/1 var(--sans); width: 13px; height: 13px; border-radius: 50%; border: 1px solid var(--rule); background: none; color: var(--dim); cursor: pointer; padding: 0; }
 .ph-foot { margin: 4px 0 0 28px; font: 9.5px/1.4 var(--mono); color: var(--dim); } /* the strip's reading, under the sliders */
 .ph-foot-k { color: var(--ink-mute); }
+/* A tide gauge's own level in the same place: observed in gold, the prediction as the thin line. */
+.tl-level .ph-track { height: 44px; }
+.tl-level .ph-flood, .tl-level .ph-ebb { white-space: nowrap; }
+.lv-obs { fill: none; stroke: var(--now); stroke-width: 1.4; vector-effect: non-scaling-stroke; }
+.lv-minor { stroke: var(--caution); stroke-width: 1; stroke-opacity: 0.7; vector-effect: non-scaling-stroke; }
+.lv-k-obs { color: var(--now); font-weight: 600; }
+.lv-k-pred { color: var(--ink); }
 
 /* The point readout's trend arrows and sparklines (after each model's value). */
 .pin-pop .pop-spark { vertical-align: -2px; margin-left: 6px; }

@@ -177,12 +177,12 @@ async function loadBins(st: MeterEntry): Promise<Bins> {
 
 /** What a station's page shows of its tide gauge at one instant t (epoch s): the observed and predicted levels, feet
  * above the gauge's datum (MLLW), null where there is none, and local mean sea level above that datum. */
-interface LevelNow { t: number; obs: number | null; hourly: boolean; pred: number | null; msl: number | null }
+export interface LevelNow { t: number; obs: number | null; hourly: boolean; pred: number | null; msl: number | null }
 
 /** The levels at the page's time `at` (null for now). An hourly mean stands for the middle of its hour, so a past hour
  * is shown then; the newest hour, still filling, is shown at the gauge's latest single reading. At now, a reading
  * older than DELAYED_HOURS is not shown as the present level. */
-function levelAt(d: StationData | undefined, id: string, at: number | null): LevelNow {
+export function levelAt(d: StationData | undefined, id: string, at: number | null): LevelNow {
   const now = Date.now() / 1000, HR = 3600;
   const r = d?.levelReading ? { t: Date.parse(d.levelReading.time) / 1000, ft: d.levelReading.ft } : null;
   const mean = (h: number) => {

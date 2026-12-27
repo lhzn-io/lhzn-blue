@@ -1514,12 +1514,20 @@ function wireStatusTabs(stations: StationData[]): void {
   });
 }
 
-/** The current-phase strip under the time bar (Tides, hours scale): loaded once, shown or hidden as the view and
- * scale change. The moon's phases are on the time bar's dates in every view. */
+/** The strip under the time bar (Tides, hours scale), shown or hidden as the view and scale change: a tide gauge's page
+ * has its own water level (level-strip.ts); the Sound's pages, the current at a reference point (phase.ts, loaded
+ * once). The moon's phases are on the time bar's dates in every view. */
 let phaseLoad: Promise<import("../phase").PhaseFile | null> | null = null;
+let levelStrip = false; // whether the gauge's strip has been loaded
 async function syncPhase(hours: boolean): Promise<void> {
   // A plot page keeps its height for the plot; a current meter's page has the same comparison, measured, in its plots.
-  const show = VK === "tides" && hours && !PLOT_PAGE && !meterPlace() && STATIONS.some((d) => d.kind === "meter" && d.meter?.phase !== false);
+  const gauge = () => STATIONS.find((d) => d.meta.id === STATION_ID && d.kind === "shore" && !!d.level);
+  const own = VK === "tides" && hours && !PLOT_PAGE && !!gauge();
+  if (own || levelStrip) {
+    levelStrip = true;
+    (await import("./level-strip")).setLevelStrip(own ? gauge : null);
+  }
+  const show = VK === "tides" && hours && !PLOT_PAGE && !own && !meterPlace() && STATIONS.some((d) => d.kind === "meter" && d.meter?.phase !== false);
   const ph = await import("../phase");
   if (show) phaseLoad ??= getJson<import("../phase").PhaseFile>(`${DATA}/current-phase.json`).catch(() => null);
   const u = WIND_UNITS[WU];
@@ -2895,6 +2903,7 @@ async function main(): Promise<void> {
       drawAll();
       void showAt(AT);
       statusGrid(stations);
+      if (levelStrip) void import("./level-strip").then((m) => m.redrawLevelStrip());
     });
     if (CFG.defaults.tideStation) void loadTides(); // a waterway without tide stations publishes no predictions
     void loadForecast();

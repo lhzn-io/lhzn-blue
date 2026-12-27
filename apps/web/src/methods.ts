@@ -514,7 +514,8 @@ METHODS["current-phase"] = {
     "NECOFS model's surface current (the light band); the fine line is NOAA's tidal current prediction; " +
     "the vertical line is the time bar's hour. The label reads the phase there and the next slack. Each point keeps a " +
     "fixed scale. Slack and strength differ by hours and knots along the Sound, so pick the point nearest your water; a " +
-    "click on the map gives the local current.",
+    "click on the map gives the local current. A tide gauge's own page has its water level there instead: observed in " +
+    "gold, the prediction as the fine line, and the NWS minor flood level.",
   method:
     "NOAA: CO-OPS tidal current predictions at harmonic stations LIS1001 (The Race), LIS1021 (Branford Reef), LIS1036 " +
     "(Execution Rocks) and LIS1038 (Throgs Neck Bridge), at the bin nearest the surface (6 to 14 ft), every 30 minutes, " +

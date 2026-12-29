@@ -83,8 +83,10 @@ def coops(client: Client) -> list[dict]:
         dep = json.loads(client.get(f"{COOPS_MD}/stations/{sid}/deployments.json", cache=True))
         good = [b for b in bins.get("bins") or [] if b.get("qc_flag") == 1] or (bins.get("bins") or [])
         spans = [[_day(d["deployed"]), _day(d["retrieved"]) or None] for d in dep.get("deployments") or [] if d.get("deployed")]
-        first = _day(dep.get("first_good_data")) or min((a for a, _ in spans), default=None)
-        last = _day(dep.get("last_good_data")) or (None if any(b is None for _, b in spans) else max((b for _, b in spans), default=None))
+        # The record runs from the first deployment to the last retrieval. CO-OPS's first and last good-data dates
+        # describe one deployment, so they stand in only where a deployment date is missing.
+        first = min((a for a, _ in spans), default=None) or _day(dep.get("first_good_data"))
+        last = max(b for _, b in spans) if spans and all(b for _, b in spans) else _day(dep.get("last_good_data"))
         live = "currents" in k["types"]
         flood = dep.get("flood_direction_degrees")
         kind = "survey" if "surveycurrents" in k["types"] else ("ports" if live else "ports-retired")

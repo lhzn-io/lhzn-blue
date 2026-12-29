@@ -329,6 +329,19 @@ def test_registry_merge_keeps_held_stations_and_dates_the_new_ones():
     assert got["built"] == "2026-12-26" and reg.merge(None, found) is found
 
 
+@pytest.mark.parametrize("retrieved, last", [("2022-11-11 15:00:00", "2022-11-11"), (None, "2018-10-29")])
+def test_registry_coops_record_spans_every_deployment_not_the_good_data_dates(retrieved, last):
+    from lhzn_blue_jobs import shelf_currents_registry as reg
+
+    station = {"id": "cb0701", "name": "Dominion Terminal", "lat": 36.96, "lng": -76.42}
+    dep = {"first_good_data": "2018-09-26 00:00:00", "last_good_data": "2018-10-29 00:00:00", "deployments": [
+        {"deployed": "2018-09-26 12:00:00", "retrieved": retrieved}, {"deployed": "2006-09-21 12:00:00", "retrieved": "2018-09-26 10:00:00"}]}
+    client = FakeClient([("type=historiccurrents", json.dumps({"stations": [station]})), ("stations.json", '{"stations": []}'),
+                         ("bins.json", json.dumps({"bins": [{"num": 1, "qc_flag": 1}]})), ("deployments.json", json.dumps(dep))])
+    (got,) = reg.coops(client)
+    assert (got["status"], got["first"], got["last"]) == ("ended", "2006-09-21", last)
+
+
 def test_live_merges_new_hours_into_the_year_file_and_keeps_the_gap(tmp_path):
     ts = tiles.TileStore(str(tmp_path))
     held = pd.date_range("2026-12-07T00:00Z", periods=3, freq="h")  # held through 02:00, then silent

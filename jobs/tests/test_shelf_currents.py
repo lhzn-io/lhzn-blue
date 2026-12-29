@@ -319,6 +319,33 @@ def test_publish_merge_keeps_the_stores_other_stations(tmp_path):
     assert got[0] == held[0] and got[1]["name"] == "B"
 
 
+def test_publish_keeps_the_hours_a_reporting_station_gained_since_the_pass(tmp_path):
+    ts = tiles.TileStore(str(tmp_path / "tiles"))
+    p = sc.Pass(tmp_path / "pass", FakeClient([]))
+    now = pd.Timestamp.now(tz="UTC").floor("h")
+    h = [now - pd.Timedelta(hours=k) for k in range(5, -1, -1)]
+    st = {"id": "m", "src": "coops", "name": "M", "status": "live", "axis_deg": 0.0, "axis": "north", "access": {"bins": [1, 2], "realtime_bin": 1}}
+
+    def hours(times, bin_, v):
+        return _hours([(t, bin_, 0.0, v, 1, np.nan) for t in times])
+
+    held = pd.concat([hours(h[1:], "1", 51.44)])  # the store: bin 1 to now, at 1 kt
+    for year in {t.year for t in h[1:]}:
+        doc = sc.year_doc(st, held, year, sc.bins_meta(st, held))
+        ts.put(f"{sc.PREFIX}/m/{year}.json", json.dumps(doc).encode(), 60, "application/json")
+    path = p.chunk("m", "x")
+    path.parent.mkdir(parents=True)
+    passed = pd.concat([hours([h[0], h[2], h[3]], "1", 102.88), hours(h[:4], "2", 102.88)])  # to h[3], at 2 kt
+    passed.to_csv(path, index=False, compression="gzip")
+    sc.publish(ts, p, [st], merge=True)
+    got = pd.concat([sc.doc_frame(json.loads(ts.get(f"{sc.PREFIX}/m/{y}.json"))) for y in {t.year for t in h}])
+    one = got[got["bin"] == "1"].set_index("time")["a"]
+    assert dict(one) == {h[0]: 200, h[2]: 200, h[3]: 100, h[4]: 100, h[5]: 100}  # h[1]: the pass holds none before its newest
+    assert list(got[got["bin"] == "2"]["a"]) == [200] * 4
+    entry = json.loads(ts.get(f"{sc.PREFIX}/stations.json"))["stations"][0]
+    assert entry["last"] == sc._stamp(h[5]) and entry["last_obs"]["kt"] == 1.0 and [b["key"] for b in entry["bins"]] == ["1", "2"]
+
+
 def test_registry_merge_keeps_held_stations_and_dates_the_new_ones():
     from lhzn_blue_jobs import shelf_currents_registry as reg
 

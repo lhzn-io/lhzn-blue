@@ -88,6 +88,8 @@ def _main() -> None:
                         help="shelf-currents-*: the first pass's chunks, request log and metadata cache (env LHZN_BLUE_CURRENTS_CACHE)")
     parser.add_argument("--budget", type=int, help="shelf-currents-history: at most this many requests this run")
     parser.add_argument("--only", help="shelf-currents-*: comma-separated station ids (default all)")
+    parser.add_argument("--refetch-from", help="shelf-currents-history: fetch the months from this day's on again (YYYY-MM-DD), "
+                                               "before publishing a pass that took hours")
     parser.add_argument("--profiles-from", help="shelf-currents-history: PORTS meters' past at their real-time bin only, "
                         "every bin from this day on (YYYY-MM-DD; default every bin throughout)")
     parser.add_argument("-v", "--verbose", action="store_true")
@@ -469,7 +471,8 @@ def _shelf_currents(args, store) -> list[str]:
     p = sc.Pass(cache, client)
     if args.command == "shelf-currents-history":
         profiles_from = pd.Timestamp(args.profiles_from, tz="UTC") if args.profiles_from else None
-        got = p.run(stations, pd.Timestamp.now(tz="UTC"), budget=args.budget, profiles_from=profiles_from)
+        got = p.run(stations, pd.Timestamp.now(tz="UTC"), budget=args.budget, profiles_from=profiles_from,
+                    refetch_from=pd.Timestamp(args.refetch_from, tz="UTC") if args.refetch_from else None)
         log.warning("shelf currents pass: %s; %s", got, client.summary())
         return [f"shelf currents: {got['failed']} units failed"] if got["failed"] else []
     if args.command == "shelf-currents-publish":

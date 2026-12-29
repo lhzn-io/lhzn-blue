@@ -577,23 +577,43 @@ def station_entry(st: dict, df: pd.DataFrame, bins: list[dict], years: list[int]
     return out
 
 
+def newer_hours(ts, st: dict, df: pd.DataFrame, now: pd.Timestamp) -> pd.DataFrame:
+    """The store's hours from each bin's newest hour in the pass on, as [time, bin, a, x, depth]: what the hourly poll
+    has added since the pass was fetched (the pass's newest hour may be partial, so the store's wins it)."""
+    newest = df.groupby(df["bin"].astype(str))["time"].max()
+    docs = [_get_json(ts, f"{PREFIX}/{st['id']}/{y}.json") for y in range(newest.min().year if len(newest) else now.year, now.year + 1)]
+    held = pd.concat([doc_frame(d) for d in docs], ignore_index=True)
+    depth = {b["key"]: b["depth_m"] for d in docs if d for b in d["bins"] if b.get("depth_m") is not None}
+    since = held["bin"].map(newest)
+    held = held[since.isna() | (held["time"] >= since)]
+    return held.assign(depth=held["bin"].map(depth).astype(float))
+
+
 def publish(ts, pass_: Pass, stations: list[dict], only_years: set[int] | None = None, merge: bool = False) -> dict:
     """Year files and the station list on the tile store. ``only_years`` limits the year files written (the live
-    job's current year). The station list is written whole from ``stations``; with ``merge`` (some stations only) the
+    job's current year). A reporting station keeps the hours the hourly poll has added since the pass was fetched
+    (``newer_hours``). The station list is written whole from ``stations``; with ``merge`` (some stations only) the
     list on the store, read again just before the write, keeps its other entries."""
     entries, written = [], 0
     for st in stations:
         df = pass_.hours(st["id"])
+        ax = ax_frame(st, df)
+        if st.get("status") == "live":
+            newer = newer_hours(ts, st, df, pd.Timestamp.now(tz="UTC"))
+            ax = pd.concat([ax, newer[["time", "bin", "a", "x"]]], ignore_index=True).drop_duplicates(["time", "bin"], keep="last")
+            df = pd.concat([df[["time", "bin", "depth"]], newer[["time", "bin", "depth"]]], ignore_index=True)
         bins = bins_meta(st, df) if not df.empty else []
         years = sorted({t.year for t in df["time"]}) if not df.empty else []
         for year in years:
             if only_years is not None and year not in only_years:
                 continue
-            doc = year_doc(st, df, year, bins)
+            doc = ax_year_doc(st, ax, year, bins)
             if doc:
                 ts.put(f"{PREFIX}/{st['id']}/{year}.json", json.dumps(doc, separators=(",", ":")).encode(), YEAR_MAX_AGE, "application/json")
                 written += 1
-        entries.append(station_entry(st, df, bins, years))
+        entry = station_entry(st, df, bins, years)
+        last = latest(st, ax) if st.get("status") == "live" else None
+        entries.append({**entry, "last_obs": last} if last else entry)
     if merge:
         mine = {e["id"]: e for e in entries}
         listed = (_get_json(ts, f"{PREFIX}/stations.json") or {}).get("stations", [])

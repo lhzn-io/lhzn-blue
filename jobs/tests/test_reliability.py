@@ -139,6 +139,17 @@ def test_records_pruned_after_record_days():
     assert st["rec"] == {} and st["days"]["2026-12-01"]["rt"] == 4  # the day's figures stay
 
 
+def test_day_figures_survive_nightly_pruning():
+    """A day keeps its full count on every later night, as its records are pruned a whole day at a time."""
+    st = reliability.new_state()
+    polled_before(st)
+    reliability.apply(st, short_entry(frame(D0, 96), D0, D0 + timedelta(days=1), D0 + timedelta(days=1, hours=1)), 900)
+    for night in range(1, reliability.RECORD_DAYS + 4):
+        reliability.summarize_records(st, D0 + timedelta(days=night, hours=14, minutes=30))
+        assert st["days"]["2026-12-01"]["rt"] == 96, night
+    assert st["rec"] == {}
+
+
 # --- fold end to end
 
 

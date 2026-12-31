@@ -317,7 +317,8 @@ def summarize_records(state: dict, now: datetime, hourly: bool = False) -> None:
         x = state["days"].setdefault(d, {})
         x.update(rt=len({r[3] for r in rows}) if hourly else len(rows), lat50=round(float(np.median(lat)), 1), lat95=round(float(np.percentile(lat, 95)), 1),
                  late=int(sum(r[1] for r in rows)), rr=int(sum(1 for r in rows if r[2])))
-    cut = now.timestamp() - RECORD_DAYS * 86400
+    # Whole days only: a cut inside a day would leave the next fold to count that day again from its last hours.
+    cut = datetime.combine((now - timedelta(days=RECORD_DAYS)).date(), time(), UTC).timestamp()
     state["rec"] = {kk: r for kk, r in state["rec"].items() if int(kk.split("|", 1)[0]) >= cut}
 
 

@@ -218,8 +218,9 @@ def fetch_coops(client: Client, st: dict, bin_: str, a: pd.Timestamp, b: pd.Time
 
 def fetch_erddap(client: Client, acc: dict, a: pd.Timestamp, b: pd.Timestamp) -> pd.DataFrame:
     """A month of an ERDDAP current dataset; ``access.form`` says how it publishes the current: ``uv`` (current_u,
-    current_v in cm/s, with current_direction_qc where the dataset has it: 0 kept), ``speed_dir`` (speed in m/s and
-    the direction toward) or ``ooi_adcp`` / ``ooi_point`` (east and north in m/s, screened as shelf_obs does)."""
+    current_v in cm/s, with current_speed_qc and current_direction_qc where the dataset has them: both 0 kept, since
+    the server's own u and v flags pass an hour whose speed failed), ``speed_dir`` (speed in m/s and the direction
+    toward) or ``ooi_adcp`` / ``ooi_point`` (east and north in m/s, screened as shelf_obs does)."""
     form = acc["form"]
     cols = acc["columns"]
     q = ",".join(cols) + f"&time>={_stamp(a)}&time<{_stamp(b)}"
@@ -238,9 +239,10 @@ def fetch_erddap(client: Client, acc: dict, a: pd.Timestamp, b: pd.Timestamp) ->
     t = pd.to_datetime(df["time"], utc=True)
     if form == "uv":
         u, v = df["current_u"].astype(float), df["current_v"].astype(float)
-        if "current_direction_qc" in df:
-            bad = df["current_direction_qc"].fillna(9) != 0
-            u, v = u.mask(bad), v.mask(bad)
+        for c in ("current_speed_qc", "current_direction_qc"):
+            if c in df:
+                bad = df[c].fillna(9) != 0
+                u, v = u.mask(bad), v.mask(bad)
         depth = df["depth"].astype(float) if "depth" in df else pd.Series(acc.get("depth_m", np.nan), index=df.index)
     elif form == "speed_dir":
         spd, dirn = cols[-2], cols[-1]

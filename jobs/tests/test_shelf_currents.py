@@ -118,6 +118,24 @@ def test_fetch_erddap_uv_keeps_qc_zero_only():
     assert df["u"].iloc[0] == 5.0 and np.isnan(df["u"].iloc[1])
 
 
+def test_fetch_erddap_uv_drops_an_hour_whose_speed_failed():
+    # NERACOOS B01, 2 m: a reading at the instrument's full scale has no speed and a failed speed flag, but its u and v
+    # are published and pass the direction flag
+    body = ("time,depth,current_u,current_v,current_speed_qc,current_direction_qc\nUTC,m,cm/s,cm/s,,\n"
+            "2026-11-01T00:00:00Z,2.0,5.0,-5.0,0,0\n2026-11-01T01:00:00Z,2.0,-12.3,299.8,1,0\n2026-11-01T02:00:00Z,2.0,5.0,-5.0,0,1\n")
+    acc = {"server": sc.NERACOOS, "dataset": "B01_surface_currents", "form": "uv",
+           "columns": ["time", "depth", "current_u", "current_v", "current_speed_qc", "current_direction_qc"]}
+    c = FakeClient([("B01_surface", body)])
+    df = sc.fetch_erddap(c, acc, pd.Timestamp("2026-11-01", tz="UTC"), pd.Timestamp("2026-12-01", tz="UTC"))
+    assert list(df["u"].notna()) == [True, False, False] and list(df["v"].notna()) == [True, False, False]
+    assert len(sc.hourly(df)) == 1  # a gap, not a zero
+
+
+def test_registry_asks_each_neracoos_dataset_for_both_flags():
+    sets = [d for s in sc.load() if s["id"].startswith("neracoos-") for d in s["access"]["datasets"] if d["form"] == "uv"]
+    assert sets and all({"current_speed_qc", "current_direction_qc"} <= set(d["columns"]) for d in sets)
+
+
 def test_fetch_erddap_speed_dir_in_meters_per_second():
     body = "time,depth,CurrSpd,CurrDirTo\nUTC,m,m/s,degree\n2026-11-01T00:09:55Z,4.0,0.5,90.0\n"
     acc = {"server": sc.NERACOOS, "dataset": "SFW01_Current", "form": "speed_dir", "columns": ["time", "depth", "CurrSpd", "CurrDirTo"]}

@@ -26102,6 +26102,7 @@
        "depth",
        "current_u",
        "current_v",
+       "current_speed_qc",
        "current_direction_qc"
       ],
       "first": "2001-07-10T03:00:00Z",
@@ -26116,6 +26117,7 @@
        "depth",
        "current_u",
        "current_v",
+       "current_speed_qc",
        "current_direction_qc"
       ],
       "first": "2001-07-10T03:00:00Z",
@@ -26151,6 +26153,7 @@
        "depth",
        "current_u",
        "current_v",
+       "current_speed_qc",
        "current_direction_qc"
       ],
       "first": "2001-07-09T22:00:00Z",
@@ -26165,6 +26168,7 @@
        "depth",
        "current_u",
        "current_v",
+       "current_speed_qc",
        "current_direction_qc"
       ],
       "first": "2001-07-09T22:00:00Z",
@@ -26200,6 +26204,7 @@
        "depth",
        "current_u",
        "current_v",
+       "current_speed_qc",
        "current_direction_qc"
       ],
       "first": "2001-07-09T12:00:00Z",
@@ -26214,6 +26219,7 @@
        "depth",
        "current_u",
        "current_v",
+       "current_speed_qc",
        "current_direction_qc"
       ],
       "first": "2001-07-09T12:00:00Z",
@@ -26249,6 +26255,7 @@
        "depth",
        "current_u",
        "current_v",
+       "current_speed_qc",
        "current_direction_qc"
       ],
       "first": "2001-07-08T01:00:00Z",
@@ -26263,6 +26270,7 @@
        "depth",
        "current_u",
        "current_v",
+       "current_speed_qc",
        "current_direction_qc"
       ],
       "first": "2001-07-08T01:00:00Z",
@@ -26298,6 +26306,7 @@
        "depth",
        "current_u",
        "current_v",
+       "current_speed_qc",
        "current_direction_qc"
       ],
       "first": "2003-01-16T02:00:00Z",
@@ -26312,6 +26321,7 @@
        "depth",
        "current_u",
        "current_v",
+       "current_speed_qc",
        "current_direction_qc"
       ],
       "first": "2001-07-24T19:00:00Z",
@@ -26347,6 +26357,7 @@
        "depth",
        "current_u",
        "current_v",
+       "current_speed_qc",
        "current_direction_qc"
       ],
       "first": "2003-07-09T04:00:00Z",
@@ -26361,6 +26372,7 @@
        "depth",
        "current_u",
        "current_v",
+       "current_speed_qc",
        "current_direction_qc"
       ],
       "first": "2003-07-09T04:00:00Z",
@@ -26396,6 +26408,7 @@
        "depth",
        "current_u",
        "current_v",
+       "current_speed_qc",
        "current_direction_qc"
       ],
       "first": "2004-06-03T20:00:00Z",
@@ -26410,6 +26423,7 @@
        "depth",
        "current_u",
        "current_v",
+       "current_speed_qc",
        "current_direction_qc"
       ],
       "first": "2004-06-03T20:00:00Z",

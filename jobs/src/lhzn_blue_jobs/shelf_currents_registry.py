@@ -119,7 +119,7 @@ def neracoos(client: Client) -> list[dict]:
         for suffix, form in (("doppler_currents", "uv"), ("surface_currents", "uv")):
             ds = f"{b}_{suffix}"
             g = _erddap_info(client, NERACOOS, ds)
-            cols = ["time", "depth", "current_u", "current_v"] + (["current_direction_qc"] if "current_direction_qc" in g["_vars"] else [])
+            cols = ["time", "depth", "current_u", "current_v"] + [c for c in ("current_speed_qc", "current_direction_qc") if c in g["_vars"]]
             datasets.append({"server": NERACOOS, "dataset": ds, "form": form, "columns": cols,
                              "first": g.get("time_coverage_start"), "last": g.get("time_coverage_end")})
             firsts.append(g["time_coverage_start"])

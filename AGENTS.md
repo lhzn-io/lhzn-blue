@@ -124,6 +124,7 @@ scripts/deploy-web.sh                                            # build site an
 scripts/setup-gcp.sh && scripts/deploy-jobs.sh && scripts/schedule-jobs.sh
 LEDGER_STORE=../out/ledger uv run lhzn-blue-jobs reliability --fold-only           # fold a local ledger
 uv run lhzn-blue-jobs reliability --refetch 'ndbc/44*' --start 2025-01 --end 2025-03  # count those months again from upstream, then fold
+uv run lhzn-blue-jobs shelf-currents-fill --only neracoos-i01 --span 2026-12-09:2026-12-29  # hours the shelf current-meter files lack and the operator holds: a dry run (--write adds them)
 cd jobs && uv run pytest                                          # job tests
 scripts/release-package.sh timecharts 0.2.0                      # build and pack; --publish for npm (npm login)
 uv run scripts/build-basemap.py                                  # rebuild the coast basemap styles (public/basemap)

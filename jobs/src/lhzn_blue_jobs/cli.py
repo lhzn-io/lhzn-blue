@@ -20,7 +20,7 @@ from . import build, ledger, merlin, outages, rivers, shore, tides, turbidity, u
 
 def _main() -> None:
     parser = argparse.ArgumentParser(prog="lhzn-blue-jobs")
-    parser.add_argument("command", choices=["history", "live", "latest", "fields", "shelf", "shelf-doppio", "shelf-wind", "shelf-waves", "shelf-mur", "waves-days", "held-days", "forecast-days", "shelf-days", "shelf-prov", "shelf-sst", "shelf-obs", "shelf-pane", "shelf-week", "station-panes", "snapshot", "forecast", "forecast-backfill", "gfs-backfill", "hrdps-backfill", "hrrr-history-seed", "hrrr-wind-backfill", "panels", "region-live", "region-daily", "region-wind", "region-fleet", "region-ndbc-backfill", "import-verification", "import-archive", "import-waves", "import-weather", "hfradar", "reliability", "shelf-currents-registry", "shelf-currents-history", "shelf-currents-publish", "shelf-currents-upstream"])
+    parser.add_argument("command", choices=["history", "live", "latest", "fields", "shelf", "shelf-doppio", "shelf-wind", "shelf-waves", "shelf-mur", "waves-days", "held-days", "forecast-days", "shelf-days", "shelf-prov", "shelf-sst", "shelf-obs", "shelf-pane", "shelf-week", "station-panes", "snapshot", "forecast", "forecast-backfill", "gfs-backfill", "hrdps-backfill", "hrrr-history-seed", "hrrr-wind-backfill", "panels", "region-live", "region-daily", "region-wind", "region-fleet", "region-ndbc-backfill", "import-verification", "import-archive", "import-waves", "import-weather", "hfradar", "reliability", "shelf-currents-registry", "shelf-currents-history", "shelf-currents-publish", "shelf-currents-upstream", "shelf-currents-fill"])
     parser.add_argument(
         "--out",
         default=os.environ.get("LHZN_BLUE_OUT", "out"),
@@ -30,7 +30,7 @@ def _main() -> None:
     parser.add_argument("--redo", action="store_true", help="shelf-sst: compare again the days that already have the satellite comparison")
     parser.add_argument(
         "--span",
-        help="shelf-days, shelf-prov, shelf-sst, shelf-obs, shelf-week: past UTC days FIRST:LAST (YYYY-MM-DD:YYYY-MM-DD, inclusive) for the shelf's day archive; hrrr-wind-backfill: the days of the map's HRRR wind day files to fill (tile store); shelf-mur: past MUR days for the shelf's SST time bar (tile store); region-ndbc-backfill: past days of the region's NDBC buoys' water temperature (ndbc-history.json)",
+        help="shelf-days, shelf-prov, shelf-sst, shelf-obs, shelf-week: past UTC days FIRST:LAST (YYYY-MM-DD:YYYY-MM-DD, inclusive) for the shelf's day archive; hrrr-wind-backfill: the days of the map's HRRR wind day files to fill (tile store); shelf-mur: past MUR days for the shelf's SST time bar (tile store); region-ndbc-backfill: past days of the region's NDBC buoys' water temperature (ndbc-history.json); shelf-currents-fill: the past days to compare with the operators' archives",
     )
     parser.add_argument(
         "--archive-dir",
@@ -88,6 +88,7 @@ def _main() -> None:
                         help="shelf-currents-*: the first pass's chunks, request log and metadata cache (env LHZN_BLUE_CURRENTS_CACHE)")
     parser.add_argument("--budget", type=int, help="shelf-currents-history: at most this many requests this run")
     parser.add_argument("--only", help="shelf-currents-*: comma-separated station ids (default all)")
+    parser.add_argument("--write", action="store_true", help="shelf-currents-fill: add the missing hours to the year files (default: a dry run)")
     parser.add_argument("--refetch-from", help="shelf-currents-history: fetch the months from this day's on again (YYYY-MM-DD), "
                                                "before publishing a pass that took hours")
     parser.add_argument("--profiles-from", help="shelf-currents-history: PORTS meters' past at their real-time bin only, "
@@ -445,8 +446,9 @@ def _shore(step, what: str = "shore") -> None:
 
 def _shelf_currents(args, store) -> list[str]:
     """shelf-currents-registry (stations/shelf-currents.json from the operators' metadata), shelf-currents-history
-    (the resumable first pass), shelf-currents-publish (year files and the station list on the tile store) and
-    shelf-currents-upstream (the pass's month counts for the coverage page, in the ledger store, LEDGER_STORE)."""
+    (the resumable first pass), shelf-currents-publish (year files and the station list on the tile store),
+    shelf-currents-upstream (the pass's month counts for the coverage page, in the ledger store, LEDGER_STORE) and
+    shelf-currents-fill (hours the year files lack and the operators now hold; a dry run unless --write)."""
     import json
 
     import pandas as pd
@@ -468,6 +470,22 @@ def _shelf_currents(args, store) -> list[str]:
     if args.only:
         keep = set(args.only.split(","))
         stations = [s for s in stations if s["id"] in keep]
+    if args.command == "shelf-currents-fill":
+        from . import shelf_currents_fill as fill
+
+        if not args.span:
+            return ["shelf currents fill: --span FIRST:LAST is needed"]
+        first, last = fill.span_days(args.span, pd.Timestamp.now(tz="UTC").date())
+        ts = tiles.store_for(store.root) if args.write else fill.PublicTiles(client)
+        if ts is None:
+            return ["shelf currents: no tile store configured (LHZN_BLUE_TILES)"]
+        if not args.only:
+            stations = [s for s in stations if s.get("status") == "live" and s["src"] in fill.SOURCES]
+        reports, faults = fill.run(ts, stations, first, last, client, do_write=args.write)
+        for r in reports:
+            print(json.dumps({"write": args.write, **r}))
+        log.warning("shelf currents fill: %s", client.summary())
+        return faults
     p = sc.Pass(cache, client)
     if args.command == "shelf-currents-history":
         profiles_from = pd.Timestamp(args.profiles_from, tz="UTC") if args.profiles_from else None

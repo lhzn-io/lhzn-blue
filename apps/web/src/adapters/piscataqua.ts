@@ -123,6 +123,7 @@ function shore(e: Entry, f: ShoreFrame | undefined, datum: string): StationData 
   d.met = f?.air_f || f?.wind_kt ? metOf(f, metObs(o)) : null;
   d.level = Hourly.fromArray(f?.t0, f?.level_ft);
   d.levelNow = o?.level_ft != null ? { time: o.time, ft: o.level_ft } : null;
+  d.levelReading = d.levelNow; // last_obs is a single reading, not the hour's mean
   d.tides = f?.tides ?? [];
   d.datum = datum;
   return d;

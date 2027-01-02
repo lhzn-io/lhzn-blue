@@ -27,7 +27,7 @@ def test_the_registry_lists_gangway_rocks_and_groton():
 def test_a_tide_gauges_seabed_is_moved_by_its_own_datums():
     """The registry's NAVD88 to mean sea level offset agrees with the gauge's own entry (feet above MLLW)."""
     ids = {s["id"]: s for s in sp.load()}
-    assert ids["KPTN"]["kind"] == ids["RYE"]["kind"] == "level"
+    assert {i for i, s in ids.items() if s["kind"] == "level"} >= {"KPTN", "RYE", "BRPT", "NWHV", "NLON", "SEAV"}
     gauges = {g["id"]: g for g in json.loads((sp.REGISTRY.parent / "usgs-tidal.json").read_text())["gauges"]}
     for s in ids.values():
         if s["kind"] == "level" and s["id"] in gauges:
@@ -35,6 +35,19 @@ def test_a_tide_gauges_seabed_is_moved_by_its_own_datums():
             assert (s["lat"], s["lon"]) == (g["lat"], g["lon"])
             off = (g["navd88_above_mllw_ft"] - g["msl_above_mllw_ft"]) * 0.3048
             assert math.isclose(s["dem"]["navd88_above_msl_m"], off, abs_tol=0.001)
+
+
+def test_a_tide_gauge_stands_where_its_page_has_it():
+    """Each NOAA gauge's position and number are its waterway registry's, which its page and its levels come from."""
+    root = sp.REGISTRY.parent
+    shore = {s["id"]: s for s in json.loads((root / "shore.json").read_text())["stations"]}
+    shore |= {s["id"]: s for s in json.loads((root / "piscataqua-region.json").read_text())["shore"]["stations"]}
+    noaa = [s for s in sp.load() if s["kind"] == "level" and s["level"]["label"] == "NOAA CO-OPS"]
+    assert len(noaa) >= 5
+    for s in noaa:
+        g = shore[s["id"]]
+        assert (s["lat"], s["lon"], s["name"]) == (g["lat"], g["lon"], g["name"])
+        assert g["coops_id"] in s["level"]["note"] and g["coops_id"] in s["dem"]["datum_station"]
 
 
 def test_the_box_is_half_m_either_way():

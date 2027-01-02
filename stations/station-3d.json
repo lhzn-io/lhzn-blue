@@ -87,6 +87,86 @@
         "step_m": 5
       },
       "view": {"exag": 20, "exagMax": 40, "focus": {"bearing": 150, "dist": 1500, "el": 20}}
+    },
+    {
+      "id": "BRPT",
+      "waterway": "long-island-sound",
+      "name": "Bridgeport",
+      "kind": "level",
+      "lat": 41.17582,
+      "lon": -73.18397,
+      "half_m": 2000,
+      "level": {
+        "label": "NOAA CO-OPS",
+        "note": "NOAA CO-OPS tide gauge 8467150.",
+        "predicted": "Predicted by NOAA."
+      },
+      "dem": {
+        "navd88_above_msl_m": 0.067,
+        "datum_station": "NOAA CO-OPS 8467150 Bridgeport",
+        "step_m": 5
+      },
+      "view": {"exag": 20, "exagMax": 40, "focus": {"bearing": 150, "dist": 1500, "el": 20}}
+    },
+    {
+      "id": "NWHV",
+      "waterway": "long-island-sound",
+      "name": "New Haven",
+      "kind": "level",
+      "lat": 41.2833,
+      "lon": -72.9083,
+      "half_m": 2000,
+      "level": {
+        "label": "NOAA CO-OPS",
+        "note": "NOAA CO-OPS tide gauge 8465705.",
+        "predicted": "Predicted by NOAA."
+      },
+      "dem": {
+        "navd88_above_msl_m": 0.09,
+        "datum_station": "NOAA VDatum at CO-OPS 8465705 New Haven",
+        "step_m": 5
+      },
+      "view": {"exag": 20, "exagMax": 40, "focus": {"bearing": 250, "dist": 1500, "el": 20}}
+    },
+    {
+      "id": "NLON",
+      "waterway": "long-island-sound",
+      "name": "New London",
+      "kind": "level",
+      "lat": 41.371666,
+      "lon": -72.09556,
+      "half_m": 2000,
+      "level": {
+        "label": "NOAA CO-OPS",
+        "note": "NOAA CO-OPS tide gauge 8461490.",
+        "predicted": "Predicted by NOAA."
+      },
+      "dem": {
+        "navd88_above_msl_m": 0.092,
+        "datum_station": "NOAA CO-OPS 8461490 New London",
+        "step_m": 5
+      },
+      "view": {"exag": 20, "exagMax": 40, "focus": {"bearing": 100, "dist": 1500, "el": 20}}
+    },
+    {
+      "id": "SEAV",
+      "waterway": "piscataqua-region",
+      "name": "Seavey Island",
+      "kind": "level",
+      "lat": 43.0797,
+      "lon": -70.7411,
+      "half_m": 2000,
+      "level": {
+        "label": "NOAA CO-OPS",
+        "note": "NOAA CO-OPS tide gauge 8419870.",
+        "predicted": "Predicted by NOAA."
+      },
+      "dem": {
+        "navd88_above_msl_m": 0.077,
+        "datum_station": "NOAA CO-OPS 8419870 Seavey Island",
+        "step_m": 5
+      },
+      "view": {"exag": 20, "exagMax": 40, "focus": {"bearing": 215, "dist": 1500, "el": 20}}
     }
   ]
 }
